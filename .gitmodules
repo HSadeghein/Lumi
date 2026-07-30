@@ -1,0 +1,4 @@
+[submodule "extern/SDL_shadercross"]
+	path = extern/SDL_shadercross
+	url = https://github.com/libsdl-org/SDL_shadercross
+	branch = main
