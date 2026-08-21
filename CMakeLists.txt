@@ -38,25 +38,32 @@ set(SDLSHADERCROSS_DXC ON CACHE BOOL "" FORCE)
 set(ENABLE_SPIRV_CODEGEN ON CACHE BOOL "" FORCE)
 add_subdirectory(extern/SDL_shadercross)
 
-add_executable(TestSDL
-    src/main.cpp
-    src/app/App.cpp
-    src/game/Game.cpp
-    src/input/Input.cpp
-    src/render/Renderer.cpp
-    src/render/Camera.cpp
-    src/render/RenderResources.cpp
-    src/render/SDLBackend.cpp
-    src/assets/Assets.cpp
-    src/assets/TextureData.cpp
-    src/assets/ShaderData.cpp
-    src/assets/BufferData.cpp
+# Engine: SDL backend, rendering, assets, and input. Platform/GPU-facing code
+# that knows nothing about this specific game; games link against it and only
+# provide gameplay logic (game.cpp) and the App/main wiring.
+add_library(Lumi STATIC
+    src/input/input.cpp
+    src/render/renderer.cpp
+    src/render/camera.cpp
+    src/render/render_resources.cpp
+    src/render/sdl_backend.cpp
+    src/assets/assets.cpp
+    src/assets/texture_data.cpp
+    src/assets/shader_data.cpp
+    src/assets/buffer_data.cpp
     src/assets/stb_impl.cpp
 )
 
-target_include_directories(TestSDL PRIVATE src ${stb_SOURCE_DIR})
+target_include_directories(Lumi PUBLIC src ${stb_SOURCE_DIR})
+target_link_libraries(Lumi PUBLIC SDL3::SDL3-static SDL3_shadercross::SDL3_shadercross)
 
-target_link_libraries(TestSDL PRIVATE SDL3::SDL3-static SDL3_shadercross::SDL3_shadercross)
+add_executable(TestSDL
+    src/main.cpp
+    src/app/app.cpp
+    src/game/game.cpp
+)
+
+target_link_libraries(TestSDL PRIVATE Lumi)
 
 if(WIN32)
     # Ensure runtime uses the vendored DXC built with SPIR-V codegen support.

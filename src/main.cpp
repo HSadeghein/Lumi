@@ -1,18 +1,18 @@
-#include "app/App.hpp"
+#include "app/app.hpp"
 
 int main(int argc, char* argv[])
 {
     (void)argc;
     (void)argv;
 
-    AppState app;
-    if (!AppInit(app))
+    app_state app;
+    if (!app_init(app))
     {
-        AppShutdown(app);
+        app_shutdown(app);
         return 1;
     }
 
-    AppRun(app);
-    AppShutdown(app);
+    app_run(app);
+    app_shutdown(app);
     return 0;
 }
