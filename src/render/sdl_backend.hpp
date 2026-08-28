@@ -23,6 +23,10 @@ class sdl_backend : public backend {
 
     // ---- Timing / events -----------------------------------------------
     static Uint64 get_ticks();
+    // Directory the executable lives in, with a trailing separator. Asset paths
+    // are built from this rather than the working directory, which depends on
+    // how the game was launched.
+    static std::string get_base_path();
     bool          poll_event(SDL_Event& event);
     const bool*   get_keyboard_state(int* count) const;
 

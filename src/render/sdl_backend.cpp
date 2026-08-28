@@ -68,6 +68,13 @@ Uint64 sdl_backend::get_ticks()
     return SDL_GetTicks();
 }
 
+std::string sdl_backend::get_base_path()
+{
+    // SDL owns the returned string; it stays valid for the process lifetime.
+    const char* base = SDL_GetBasePath();
+    return base ? std::string(base) : std::string();
+}
+
 bool sdl_backend::poll_event(SDL_Event& event)
 {
     return SDL_PollEvent(&event);

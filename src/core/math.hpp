@@ -174,8 +174,11 @@ struct float4x4 {
         return result;
     }
 
-    // Right-handed orthographic projection, matching the OpenGL-style clip
-    // space convention SDL's own GPU test suite relies on across backends.
+    // Right-handed orthographic projection mapping depth to [0, 1], the clip
+    // space every SDL_GPU backend uses (D3D12, Vulkan and Metal all agree here;
+    // only OpenGL's default is [-1, 1]). Emitting the OpenGL range instead puts
+    // the whole scene at a negative depth that clamps to 0, which leaves the
+    // depth buffer uniform and makes the last primitive drawn win every pixel.
     [[nodiscard]] static constexpr float4x4 orthographic(
         float left, float right, float bottom, float top, float near_plane,
         float far_plane)
@@ -183,10 +186,10 @@ struct float4x4 {
         float4x4 result;
         result.m[0]  = 2.0f / (right - left);
         result.m[5]  = 2.0f / (top - bottom);
-        result.m[10] = -2.0f / (far_plane - near_plane);
+        result.m[10] = -1.0f / (far_plane - near_plane);
         result.m[12] = -(right + left) / (right - left);
         result.m[13] = -(top + bottom) / (top - bottom);
-        result.m[14] = -(far_plane + near_plane) / (far_plane - near_plane);
+        result.m[14] = -near_plane / (far_plane - near_plane);
         result.m[15] = 1.0f;
         return result;
     }

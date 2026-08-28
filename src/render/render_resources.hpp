@@ -20,6 +20,14 @@ struct gpu_mesh {
     uint32_t                    vertex_count  = 0;
     uint32_t                    index_count   = 0;
     std::vector<mesh_primitive> primitives;
+    // Copied alongside the primitives so a draw can look up its base color
+    // without holding on to the mesh_data the buffers came from.
+    std::vector<mesh_material>  materials;
+    // Bounds of the uploaded vertices, in the model's own units. A caller needs
+    // them to scale the model into world space, and cannot read them back off
+    // the GPU buffers.
+    float3                      bounds_min;
+    float3                      bounds_max;
 };
 
 class render_resources {

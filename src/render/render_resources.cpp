@@ -194,6 +194,9 @@ const gpu_mesh* render_resources::get_or_upload_mesh(assets& asset_store,
     mesh.vertex_count = static_cast<uint32_t>(md->vertices().size());
     mesh.index_count  = static_cast<uint32_t>(md->indices().size());
     mesh.primitives   = md->primitives();
+    mesh.materials    = md->materials();
+    mesh.bounds_min   = md->bounds_min();
+    mesh.bounds_max   = md->bounds_max();
 
     return &meshes_.insert_or_assign(name, std::move(mesh)).first->second;
 }

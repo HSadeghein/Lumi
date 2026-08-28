@@ -88,6 +88,16 @@ add_executable(TestSDL
 
 target_link_libraries(TestSDL PRIVATE Lumi)
 
+# Models/textures are loaded relative to the executable (sdl_backend::get_base_path),
+# so the art tree is staged next to it rather than being read out of the source dir.
+add_custom_command(TARGET TestSDL POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_SOURCE_DIR}/art"
+        "$<TARGET_FILE_DIR:TestSDL>/art"
+    COMMENT "Staging art/ next to TestSDL.exe"
+    VERBATIM
+)
+
 if(WIN32)
     # Ensure runtime uses the vendored DXC built with SPIR-V codegen support.
     set(DXC_RUNTIME_BIN_DIR "${CMAKE_BINARY_DIR}/extern/SDL_shadercross/external/DirectXShaderCompiler/bin")

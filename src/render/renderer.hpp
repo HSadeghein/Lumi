@@ -5,9 +5,11 @@
 #include <cstdint>
 #include <vector>
 
+#include "assets/assets.hpp"
 #include "core/math.hpp"
 #include "game/game.hpp"
 #include "render/camera.hpp"
+#include "render/render_resources.hpp"
 #include "render/sdl_backend.hpp"
 
 namespace lumi {
@@ -30,6 +32,10 @@ struct render_list {
 // once via renderer_init and destroyed via renderer_shutdown.
 struct gpu_render_state {
     SDL_GPUGraphicsPipeline* pipeline        = nullptr;
+    // Second pipeline for loaded meshes: same targets and depth state as the
+    // box pipeline, but the mesh_vertex layout and a lit shader instead of the
+    // box shader's flat per-face colors.
+    SDL_GPUGraphicsPipeline* mesh_pipeline   = nullptr;
     SDL_GPUBuffer*           vertex_buffer   = nullptr;
     SDL_GPUTransferBuffer*   transfer_buffer = nullptr;
     // Depth buffer for the 3D world; (re)created to match the window size.
@@ -46,10 +52,16 @@ struct gpu_render_state {
 // Releases the pipeline/buffers created by renderer_init.
 void renderer_shutdown(sdl_backend& backend, gpu_render_state& state);
 
-// Renders one frame: builds the floor/player boxes in world space, uploads
-// them to the GPU, and draws them through a fixed-angle orthographic camera
-// that follows the player.
+// Name the player mesh is registered under in `assets`; app_init loads the
+// glTF file into this slot. When it is missing the player falls back to the
+// procedural box, so the game still runs without its art.
+inline constexpr const char* kPlayerMeshName = "player";
+
+// Renders one frame: builds the floor box in world space, uploads it to the
+// GPU, draws the player as the loaded mesh (or a box if none loaded), and
+// presents through a fixed-angle orthographic camera that follows the player.
 void renderer_draw_game(sdl_backend& backend, gpu_render_state& state,
+                        render_resources& resources, assets& asset_store,
                         const game_state& game);
 
 }  // namespace lumi

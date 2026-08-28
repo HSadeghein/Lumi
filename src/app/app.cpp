@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 #include "render/renderer.hpp"
 
@@ -67,6 +68,17 @@ bool app_init(app_state& app)
     // render_resources acquires the GPU device here; destructor releases all handles.
     app.resources = std::make_unique<lumi::render_resources>(app.backend);
 
+    // Resolved against the executable's directory rather than the working
+    // directory, since CMake stages art/ next to the binary and the game may be
+    // launched from anywhere. A missing model is not fatal — the renderer draws
+    // the player as a box instead.
+    const std::string player_mesh_path =
+        lumi::sdl_backend::get_base_path() + "art/meshes/Cube.glb";
+    if (!app.assets.load_mesh(lumi::kPlayerMeshName, player_mesh_path)) {
+        SDL_Log("Could not load player mesh '%s'; falling back to a box",
+                player_mesh_path.c_str());
+    }
+
     game_init(app.game);
     SDL_Log("Using GPU driver: %s", app.backend.get_device_driver());
     return true;
@@ -119,7 +131,8 @@ void app_run(app_state& app)
         const float      alpha = accumulator / kFixedDeltaSeconds;
         const game_state view  = lerp_game_state(previous_game, app.game, alpha);
 
-        lumi::renderer_draw_game(app.backend, app.render_state, view);
+        lumi::renderer_draw_game(app.backend, app.render_state, *app.resources,
+                                 app.assets, view);
     }
 }
 
