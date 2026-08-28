@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(TestSDL LANGUAGES CXX)
+project(TestSDL LANGUAGES CXX C)
 
 include(FetchContent)
 
@@ -27,6 +27,19 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(stb)
 
+# tinygltf v3: the mainline loader is a C11 library shipped as loose sources
+# (tiny_gltf_v3.c + headers) with no library target of its own, so the .c file is
+# compiled straight into Lumi below.
+FetchContent_Declare(
+    tinygltf
+    GIT_REPOSITORY https://github.com/syoyo/tinygltf
+    GIT_TAG v3.0.1
+    GIT_SHALLOW TRUE
+)
+set(TINYGLTF3_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(TINYGLTF3_INSTALL OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(tinygltf)
+
 # SDL_shadercross is vendored as a git submodule (extern/SDL_shadercross) instead of
 # FetchContent so its nested submodules (SPIRV-Cross, SPIRV-Tools, DirectXShaderCompiler)
 # can be managed with `git submodule update --init --recursive`.
@@ -52,9 +65,19 @@ add_library(Lumi STATIC
     src/assets/shader_data.cpp
     src/assets/buffer_data.cpp
     src/assets/stb_impl.cpp
+    src/assets/mesh_data.cpp
+    src/assets/gltf.cpp
+    ${tinygltf_SOURCE_DIR}/tiny_gltf_v3.c
 )
 
-target_include_directories(Lumi PUBLIC src ${stb_SOURCE_DIR})
+# tinygltf v3 is C11; only the .c file is affected by these.
+set_target_properties(Lumi PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+# Gives tg3_parse_file() its stdio-backed filesystem callbacks, which is also
+# what resolves a .gltf's external .bin buffers and image files.
+set_source_files_properties(${tinygltf_SOURCE_DIR}/tiny_gltf_v3.c
+    PROPERTIES COMPILE_DEFINITIONS TINYGLTF3_ENABLE_FS)
+
+target_include_directories(Lumi PUBLIC src ${stb_SOURCE_DIR} ${tinygltf_SOURCE_DIR})
 target_link_libraries(Lumi PUBLIC SDL3::SDL3-static SDL3_shadercross::SDL3_shadercross)
 
 add_executable(TestSDL

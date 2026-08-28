@@ -310,7 +310,7 @@ void renderer_draw_game(sdl_backend& backend, gpu_render_state& state,
     backend.upload_to_buffer(copy_pass, source, destination, true);
     backend.end_copy_pass(copy_pass);
 
-    const mat4 view_projection = camera_compute_view_projection(
+    const float4x4 view_projection = camera_compute_view_projection(
         state.camera, game, static_cast<float>(window_width),
         static_cast<float>(window_height));
     backend.push_vertex_uniform_data(cmd_buf, 0, view_projection.m,

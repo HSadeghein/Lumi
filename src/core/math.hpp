@@ -5,14 +5,14 @@
 namespace lumi {
 
 // ---------------------------------------------------------------------------
-// vec2
+// float2
 // ---------------------------------------------------------------------------
 
-struct vec2 {
+struct float2 {
     float x = 0.0f;
     float y = 0.0f;
 
-    [[nodiscard]] constexpr float dot(const vec2& rhs) const
+    [[nodiscard]] constexpr float dot(const float2& rhs) const
     {
         return x * rhs.x + y * rhs.y;
     }
@@ -23,27 +23,27 @@ struct vec2 {
 
     // Returns the zero vector for a zero-length input rather than NaNs, so a
     // degenerate direction can't silently poison a whole transform chain.
-    [[nodiscard]] vec2 normalized() const
+    [[nodiscard]] float2 normalized() const
     {
         const float len = length();
-        return len > 0.0f ? vec2{x / len, y / len} : vec2{};
+        return len > 0.0f ? float2{x / len, y / len} : float2{};
     }
 
-    constexpr vec2& operator+=(const vec2& rhs)
+    constexpr float2& operator+=(const float2& rhs)
     {
         x += rhs.x;
         y += rhs.y;
         return *this;
     }
 
-    constexpr vec2& operator-=(const vec2& rhs)
+    constexpr float2& operator-=(const float2& rhs)
     {
         x -= rhs.x;
         y -= rhs.y;
         return *this;
     }
 
-    constexpr vec2& operator*=(float scalar)
+    constexpr float2& operator*=(float scalar)
     {
         x *= scalar;
         y *= scalar;
@@ -51,46 +51,46 @@ struct vec2 {
     }
 };
 
-[[nodiscard]] constexpr vec2 operator+(const vec2& a, const vec2& b)
+[[nodiscard]] constexpr float2 operator+(const float2& a, const float2& b)
 {
     return {a.x + b.x, a.y + b.y};
 }
 
-[[nodiscard]] constexpr vec2 operator-(const vec2& a, const vec2& b)
+[[nodiscard]] constexpr float2 operator-(const float2& a, const float2& b)
 {
     return {a.x - b.x, a.y - b.y};
 }
 
-[[nodiscard]] constexpr vec2 operator-(const vec2& v)
+[[nodiscard]] constexpr float2 operator-(const float2& v)
 {
     return {-v.x, -v.y};
 }
 
-[[nodiscard]] constexpr vec2 operator*(const vec2& v, float scalar)
+[[nodiscard]] constexpr float2 operator*(const float2& v, float scalar)
 {
     return {v.x * scalar, v.y * scalar};
 }
 
-[[nodiscard]] constexpr vec2 operator*(float scalar, const vec2& v)
+[[nodiscard]] constexpr float2 operator*(float scalar, const float2& v)
 {
     return v * scalar;
 }
 
 // ---------------------------------------------------------------------------
-// vec3
+// float3
 // ---------------------------------------------------------------------------
 
-struct vec3 {
+struct float3 {
     float x = 0.0f;
     float y = 0.0f;
     float z = 0.0f;
 
-    [[nodiscard]] constexpr float dot(const vec3& rhs) const
+    [[nodiscard]] constexpr float dot(const float3& rhs) const
     {
         return x * rhs.x + y * rhs.y + z * rhs.z;
     }
 
-    [[nodiscard]] constexpr vec3 cross(const vec3& rhs) const
+    [[nodiscard]] constexpr float3 cross(const float3& rhs) const
     {
         return {y * rhs.z - z * rhs.y, z * rhs.x - x * rhs.z,
                 x * rhs.y - y * rhs.x};
@@ -100,14 +100,14 @@ struct vec3 {
 
     [[nodiscard]] float length() const { return std::sqrt(length_squared()); }
 
-    // See vec2::normalized for the zero-length behaviour.
-    [[nodiscard]] vec3 normalized() const
+    // See float2::normalized for the zero-length behaviour.
+    [[nodiscard]] float3 normalized() const
     {
         const float len = length();
-        return len > 0.0f ? vec3{x / len, y / len, z / len} : vec3{};
+        return len > 0.0f ? float3{x / len, y / len, z / len} : float3{};
     }
 
-    constexpr vec3& operator+=(const vec3& rhs)
+    constexpr float3& operator+=(const float3& rhs)
     {
         x += rhs.x;
         y += rhs.y;
@@ -115,7 +115,7 @@ struct vec3 {
         return *this;
     }
 
-    constexpr vec3& operator-=(const vec3& rhs)
+    constexpr float3& operator-=(const float3& rhs)
     {
         x -= rhs.x;
         y -= rhs.y;
@@ -123,7 +123,7 @@ struct vec3 {
         return *this;
     }
 
-    constexpr vec3& operator*=(float scalar)
+    constexpr float3& operator*=(float scalar)
     {
         x *= scalar;
         y *= scalar;
@@ -132,56 +132,55 @@ struct vec3 {
     }
 };
 
-[[nodiscard]] constexpr vec3 operator+(const vec3& a, const vec3& b)
+[[nodiscard]] constexpr float3 operator+(const float3& a, const float3& b)
 {
     return {a.x + b.x, a.y + b.y, a.z + b.z};
 }
 
-[[nodiscard]] constexpr vec3 operator-(const vec3& a, const vec3& b)
+[[nodiscard]] constexpr float3 operator-(const float3& a, const float3& b)
 {
     return {a.x - b.x, a.y - b.y, a.z - b.z};
 }
 
-[[nodiscard]] constexpr vec3 operator-(const vec3& v)
+[[nodiscard]] constexpr float3 operator-(const float3& v)
 {
     return {-v.x, -v.y, -v.z};
 }
 
-[[nodiscard]] constexpr vec3 operator*(const vec3& v, float scalar)
+[[nodiscard]] constexpr float3 operator*(const float3& v, float scalar)
 {
     return {v.x * scalar, v.y * scalar, v.z * scalar};
 }
 
-[[nodiscard]] constexpr vec3 operator*(float scalar, const vec3& v)
+[[nodiscard]] constexpr float3 operator*(float scalar, const float3& v)
 {
     return v * scalar;
 }
 
 // ---------------------------------------------------------------------------
-// mat4
+// float4x4
 // ---------------------------------------------------------------------------
 
 // Column-major 4x4 matrix: m[col * 4 + row]. Matches the layout HLSL's
 // mul(matrix, vector) expects when the matrix is uploaded as a raw float
 // array (see SDL's testgpu_spinning_cube.c for the reference convention).
-struct mat4 {
+struct float4x4 {
     float m[16] = {};
 
-    [[nodiscard]] static constexpr mat4 identity()
+    [[nodiscard]] static constexpr float4x4 identity()
     {
-        mat4 result;
+        float4x4 result;
         result.m[0] = result.m[5] = result.m[10] = result.m[15] = 1.0f;
         return result;
     }
 
     // Right-handed orthographic projection, matching the OpenGL-style clip
     // space convention SDL's own GPU test suite relies on across backends.
-    [[nodiscard]] static constexpr mat4 orthographic(float left, float right,
-                                                     float bottom, float top,
-                                                     float near_plane,
-                                                     float far_plane)
+    [[nodiscard]] static constexpr float4x4 orthographic(
+        float left, float right, float bottom, float top, float near_plane,
+        float far_plane)
     {
-        mat4 result;
+        float4x4 result;
         result.m[0]  = 2.0f / (right - left);
         result.m[5]  = 2.0f / (top - bottom);
         result.m[10] = -2.0f / (far_plane - near_plane);
@@ -193,14 +192,15 @@ struct mat4 {
     }
 
     // Right-handed look-at view matrix.
-    [[nodiscard]] static mat4 look_at(const vec3& eye, const vec3& center,
-                                      const vec3& up)
+    [[nodiscard]] static float4x4 look_at(const float3& eye,
+                                          const float3& center,
+                                          const float3& up)
     {
-        const vec3 forward = (eye - center).normalized();
-        const vec3 right   = up.cross(forward).normalized();
-        const vec3 real_up = forward.cross(right);
+        const float3 forward = (eye - center).normalized();
+        const float3 right   = up.cross(forward).normalized();
+        const float3 real_up = forward.cross(right);
 
-        mat4 result;
+        float4x4 result;
         result.m[0] = right.x;
         result.m[1] = real_up.x;
         result.m[2] = forward.x;
@@ -226,9 +226,9 @@ struct mat4 {
     // Raw column-major floats, ready to push as a shader uniform.
     [[nodiscard]] constexpr const float* data() const { return m; }
 
-    [[nodiscard]] constexpr mat4 operator*(const mat4& rhs) const
+    [[nodiscard]] constexpr float4x4 operator*(const float4x4& rhs) const
     {
-        mat4 result;
+        float4x4 result;
         for (int col = 0; col < 4; ++col) {
             for (int row = 0; row < 4; ++row) {
                 float sum = 0.0f;
@@ -240,7 +240,7 @@ struct mat4 {
         return result;
     }
 
-    constexpr mat4& operator*=(const mat4& rhs)
+    constexpr float4x4& operator*=(const float4x4& rhs)
     {
         *this = *this * rhs;
         return *this;

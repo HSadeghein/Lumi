@@ -100,6 +100,12 @@ class sdl_backend : public backend {
     void bind_vertex_buffers(SDL_GPURenderPass* pass, Uint32 first_slot,
                              const SDL_GPUBufferBinding* bindings,
                              Uint32                      num_bindings);
+    void bind_index_buffer(SDL_GPURenderPass*          pass,
+                           const SDL_GPUBufferBinding& binding,
+                           SDL_GPUIndexElementSize     element_size);
+    void draw_indexed_primitives(SDL_GPURenderPass* pass, Uint32 num_indices,
+                                 Uint32 num_instances, Uint32 first_index,
+                                 Sint32 vertex_offset, Uint32 first_instance);
     void draw_primitives(SDL_GPURenderPass* pass, Uint32 num_vertices,
                          Uint32 num_instances, Uint32 first_vertex,
                          Uint32 first_instance);

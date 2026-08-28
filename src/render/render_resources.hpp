@@ -3,11 +3,24 @@
 #include <cstdint>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #include "assets/assets.hpp"
 #include "render/sdl_backend.hpp"
 
 namespace lumi {
+
+// A mesh_data uploaded to the GPU: one vertex buffer, one 32-bit index buffer,
+// and the primitive ranges to issue draws over. The ranges index into the same
+// buffers, so drawing a whole model is one binding plus one indexed draw per
+// primitive.
+struct gpu_mesh {
+    SDL_GPUBuffer*              vertex_buffer = nullptr;
+    SDL_GPUBuffer*              index_buffer  = nullptr;
+    uint32_t                    vertex_count  = 0;
+    uint32_t                    index_count   = 0;
+    std::vector<mesh_primitive> primitives;
+};
 
 class render_resources {
    public:
@@ -30,6 +43,10 @@ class render_resources {
     SDL_GPUTexture* get_or_upload_texture(assets&            asset_store,
                                           const std::string& name);
 
+    // Uploads mesh from assets on first call; returns cached handles after that.
+    const gpu_mesh* get_or_upload_mesh(assets&            asset_store,
+                                       const std::string& name);
+
     // Uploads shader from assets on first call; returns cached handle after that.
     SDL_GPUShader* get_or_upload_shader(assets&                   asset_store,
                                         const std::string&        name,
@@ -40,6 +57,7 @@ class render_resources {
 
     std::unordered_map<std::string, SDL_GPUTexture*> textures_;
     std::unordered_map<std::string, SDL_GPUShader*>  shaders_;
+    std::unordered_map<std::string, gpu_mesh>        meshes_;
 };
 
 }  // namespace lumi

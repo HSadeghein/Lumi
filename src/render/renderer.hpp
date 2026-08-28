@@ -14,8 +14,8 @@ namespace lumi {
 
 struct draw_cmd {           // 32 bytes, self-contained
     uint64_t sort_key;      // [layer:8][lane:8][texture_id:16][depth:32]
-    vec3     pos;
-    vec2     size;
+    float3   pos;
+    float2   size;
     uint16_t texture_id;
     uint16_t frame_id;      // atlas sub-rect
     uint32_t tint;          // RGBA8

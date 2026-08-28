@@ -6,6 +6,8 @@
 
 #include <stb_image.h>
 
+#include "assets/gltf.hpp"
+
 namespace lumi {
 
 // ---- Textures ---------------------------------------------------------------
@@ -120,6 +122,38 @@ void assets::unload_buffer(const std::string& name)
     buffers_.erase(name);
 }
 
+// ---- Meshes -----------------------------------------------------------------
+
+bool assets::load_mesh(const std::string& name, const std::string& path)
+{
+    mesh_data mesh;
+    if (!load_gltf_mesh(path, mesh)) {
+        fprintf(stderr, "assets: failed to load mesh '%s' from '%s'\n",
+                name.c_str(), path.c_str());
+        return false;
+    }
+
+    meshes_.insert_or_assign(name, std::move(mesh));
+    return true;
+}
+
+mesh_data* assets::get_mesh(const std::string& name)
+{
+    auto it = meshes_.find(name);
+    return it != meshes_.end() ? &it->second : nullptr;
+}
+
+const mesh_data* assets::get_mesh(const std::string& name) const
+{
+    auto it = meshes_.find(name);
+    return it != meshes_.end() ? &it->second : nullptr;
+}
+
+void assets::unload_mesh(const std::string& name)
+{
+    meshes_.erase(name);
+}
+
 // ---- Misc -------------------------------------------------------------------
 
 void assets::clear()
@@ -127,6 +161,7 @@ void assets::clear()
     textures_.clear();
     shaders_.clear();
     buffers_.clear();
+    meshes_.clear();
 }
 
 }  // namespace lumi

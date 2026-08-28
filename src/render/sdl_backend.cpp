@@ -341,6 +341,21 @@ void sdl_backend::bind_vertex_buffers(SDL_GPURenderPass* pass,
     SDL_BindGPUVertexBuffers(pass, first_slot, bindings, num_bindings);
 }
 
+void sdl_backend::bind_index_buffer(SDL_GPURenderPass*          pass,
+                                    const SDL_GPUBufferBinding& binding,
+                                    SDL_GPUIndexElementSize     element_size)
+{
+    SDL_BindGPUIndexBuffer(pass, &binding, element_size);
+}
+
+void sdl_backend::draw_indexed_primitives(
+    SDL_GPURenderPass* pass, Uint32 num_indices, Uint32 num_instances,
+    Uint32 first_index, Sint32 vertex_offset, Uint32 first_instance)
+{
+    SDL_DrawGPUIndexedPrimitives(pass, num_indices, num_instances, first_index,
+                                 vertex_offset, first_instance);
+}
+
 void sdl_backend::draw_primitives(SDL_GPURenderPass* pass, Uint32 num_vertices,
                                   Uint32 num_instances, Uint32 first_vertex,
                                   Uint32 first_instance)

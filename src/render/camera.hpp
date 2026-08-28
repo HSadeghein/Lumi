@@ -19,8 +19,9 @@ struct camera {
 
 // Builds the combined view-projection matrix for the current frame, framing
 // the player while staying within the floor's horizontal bounds.
-mat4 camera_compute_view_projection(const camera& cam, const game_state& game,
-                                    float viewport_width,
-                                    float viewport_height);
+float4x4 camera_compute_view_projection(const camera&     cam,
+                                        const game_state& game,
+                                        float             viewport_width,
+                                        float             viewport_height);
 
 }  // namespace lumi
