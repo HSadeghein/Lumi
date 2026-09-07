@@ -1,0 +1,9 @@
+# clangd never produces object files, so drop the MSVC output flags.
+# If clangd ever has to interpolate a command for a file that is not in
+# compile_commands.json, a leftover /Fo turns into:
+#   Cannot specify '/Fo....obj' when compiling multiple source files
+CompileFlags:
+  CompilationDatabase: build
+  Remove:
+    - /Fo*
+    - /Fd*

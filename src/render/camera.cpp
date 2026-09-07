@@ -5,11 +5,74 @@
 
 namespace lumi {
 
-float4x4 camera_compute_view_projection(const camera&     cam,
-                                        const game_state& game,
-                                        float             viewport_width,
-                                        float             viewport_height)
+namespace {
+
+constexpr float kPi = 3.14159265f;
+
+void camera_update_fly(camera& cam, const input_state& input,
+                       float delta_seconds)
 {
+    cam.fly_yaw_degrees += input.mouse_delta_x * cam.fly_degrees_per_pixel;
+    cam.fly_pitch_degrees = std::clamp(
+        cam.fly_pitch_degrees - input.mouse_delta_y * cam.fly_degrees_per_pixel,
+        -89.0f, 89.0f);
+
+    const float yaw_radians   = cam.fly_yaw_degrees * (kPi / 180.0f);
+    const float pitch_radians = cam.fly_pitch_degrees * (kPi / 180.0f);
+    const float3 forward =
+        float3{std::cos(pitch_radians) * std::cos(yaw_radians),
+               std::sin(pitch_radians),
+               std::cos(pitch_radians) * std::sin(yaw_radians)}
+            .normalized();
+    const float3 right = forward.cross(cam.up).normalized();
+
+    float3 move{};
+    if (input.fly_forward)
+        move += forward;
+    if (input.fly_backward)
+        move -= forward;
+    if (input.move_right)
+        move += right;
+    if (input.move_left)
+        move -= right;
+    if (input.fly_up)
+        move += cam.up;
+    if (input.fly_down)
+        move -= cam.up;
+    if (move.length_squared() > 0.0f)
+        cam.fly_position +=
+            move.normalized() * cam.fly_move_units_per_sec * delta_seconds;
+
+    cam.eye    = cam.fly_position;
+    cam.target = cam.eye + forward;
+    cam.view   = float4x4::look_at(cam.eye, cam.target, cam.up);
+
+    const float aspect =
+        cam.viewport_height > 0.0f ? cam.viewport_width / cam.viewport_height
+                                   : 1.0f;
+    cam.projection = float4x4::perspective(
+        cam.fly_fov_degrees * (kPi / 180.0f), aspect, cam.near_plane,
+        cam.far_plane);
+}
+
+}  // namespace
+
+void camera_update(camera& cam, const game_state& game,
+                   const input_state& input, float delta_seconds,
+                   float viewport_width, float viewport_height)
+{
+    cam.viewport_width  = viewport_width;
+    cam.viewport_height = viewport_height;
+
+    // cam.free_mode is toggled by the caller, before the fixed-step loop runs,
+    // so the same frame that enters free-fly mode also stops feeding its keys
+    // to the player. This function only ever reads it.
+    if (cam.free_mode) {
+        camera_update_fly(cam, input, delta_seconds);
+        cam.view_projection = cam.projection * cam.view;
+        return;
+    }
+
     const float floor_left  = game.floor.x;
     const float floor_right = game.floor.x + game.floor.w;
     const float player_center_x = game.player.x + game.player.w * 0.5f;
@@ -23,25 +86,47 @@ float4x4 camera_compute_view_projection(const camera&     cam,
         target_x = (floor_left + floor_right) * 0.5f;
     }
 
-    const float3 target = {target_x, cam.focus_height, 0.0f};
+    cam.target = {target_x, cam.focus_height, 0.0f};
 
-    const float  pitch_radians = cam.pitch_degrees * (3.14159265f / 180.0f);
-    const float3 eye = {target.x,
-                        target.y + std::sin(pitch_radians) * cam.distance,
-                        target.z + std::cos(pitch_radians) * cam.distance};
+    const float pitch_radians = cam.pitch_degrees * (3.14159265f / 180.0f);
+    cam.eye = {cam.target.x,
+               cam.target.y + std::sin(pitch_radians) * cam.distance,
+               cam.target.z + std::cos(pitch_radians) * cam.distance};
 
-    const float4x4 view =
-        float4x4::look_at(eye, target, float3{0.0f, 1.0f, 0.0f});
+    cam.view = float4x4::look_at(cam.eye, cam.target, cam.up);
 
     // Compensate the vertical tilt so the focus plane keeps its original
     // world-unit-to-pixel scale, matching how the scene looked before it
     // gained real depth.
     const float half_height = (viewport_height * 0.5f) / std::cos(pitch_radians);
-    const float4x4 projection =
+    cam.projection =
         float4x4::orthographic(-half_view_width, half_view_width, -half_height,
                                half_height, cam.near_plane, cam.far_plane);
 
-    return projection * view;
+    cam.view_projection = cam.projection * cam.view;
+}
+
+camera_constants camera_gpu_constants(const camera& cam)
+{
+    // A zero viewport (a minimized window never reaches the draw path, but a
+    // camera that was never updated would) would otherwise hand the shaders
+    // infinities in the reciprocal fields.
+    const float inverse_width =
+        cam.viewport_width > 0.0f ? 1.0f / cam.viewport_width : 0.0f;
+    const float inverse_height =
+        cam.viewport_height > 0.0f ? 1.0f / cam.viewport_height : 0.0f;
+
+    camera_constants constants{};
+    constants.view            = cam.view;
+    constants.projection      = cam.projection;
+    constants.view_projection = cam.view_projection;
+    constants.eye_position    = float4::from(cam.eye, 1.0f);
+    constants.target_position = float4::from(cam.target, 1.0f);
+    constants.viewport        = {cam.viewport_width, cam.viewport_height,
+                                 inverse_width, inverse_height};
+    constants.depth_range     = {cam.near_plane, cam.far_plane,
+                                 cam.far_plane - cam.near_plane, 0.0f};
+    return constants;
 }
 
 }  // namespace lumi

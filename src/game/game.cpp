@@ -4,7 +4,7 @@
 
 void game_init(game_state& game)
 {
-    game.player = { 120.0f, 336.0f, -12.0f, 48.0f, 64.0f, 24.0f };
+    game.player = { 120.0f, 336.0f, -12.0f, 48.0f, 48.0f, 48.0f };
     game.floor = { 0.0f, -80.0f, -100.0f, 2400.0f, 80.0f, 200.0f };
     game.velocity_y = 0.0f;
     game.move_speed = 260.0f;

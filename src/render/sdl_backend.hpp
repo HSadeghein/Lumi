@@ -3,65 +3,69 @@
 #include <cstdint>
 #include <string>
 
-#include "backend.hpp"
 #include <SDL3/SDL.h>
 #include <SDL3_shadercross/SDL_shadercross.h>
+#include "backend.hpp"
 
 namespace lumi {
 
-// Owns the SDL window and GPU device, and is the sole place in the codebase
-// that calls into SDL directly. Everything else (renderer, render_resources,
-// input, app) goes through this class instead of touching SDL_* itself.
+// Owns the SDL window and GPU device, and is the sole place renderer.cpp is
+// allowed to touch SDL directly - renderer.cpp calls only lumi:: functions
+// (this class, plus the free functions in render_resources.hpp/gpu_upload.hpp),
+// never a bare SDL_* symbol. Those other two files are themselves allowed to
+// call SDL directly: they *are* the wrapping layer for asset upload, in the
+// same way this class is the wrapping layer for pipelines/passes/draw calls.
 class sdl_backend : public backend {
    public:
     bool init(backend_context context) override;
     void shutdown() override;
 
-    SDL_Window*    window() const { return window_; }
-    SDL_GPUDevice* device() const { return device_; }
+    SDL_Window*    window() const { return m_window; }
+    SDL_GPUDevice* device() const { return m_device; }
     const char*    get_device_driver() const;
 
-    // ---- Timing / events -----------------------------------------------
+    // ---- Timing / platform -----------------------------------------------
     static Uint64 get_ticks();
     // Directory the executable lives in, with a trailing separator. Asset paths
     // are built from this rather than the working directory, which depends on
     // how the game was launched.
     static std::string get_base_path();
-    bool          poll_event(SDL_Event& event);
-    const bool*   get_keyboard_state(int* count) const;
 
     // ---- Shader compilation (SDL_shadercross) ---------------------------
-    bool compile_hlsl(std::string const& source, std::string const& entry_point,
-                      std::string const& target, void** bytecode,
-                      size_t* bytecode_size);
+    // Directory assets/shaders is staged into next to the executable; shader
+    // file names passed to compile_graphics_shader_hlsl_file resolve here.
+    static std::string get_shader_dir();
+
+    // Directory the shared CPU/GPU headers (src/shared) are staged into next to
+    // the executable; pass it as `include_dir` so a shader can #include them.
+    static std::string get_shader_include_dir();
+
+    // `include_dir` is what the HLSL compiler resolves #include against; empty
+    // means the shader includes nothing. `debug_name` is what the shader is
+    // called in compiler diagnostics and in tools like RenderDoc; without it
+    // DXC labels every error with its placeholder name, "hlsl.hlsl".
     SDL_GPUShader* compile_graphics_shader_hlsl(
         std::string const& source, std::string const& entry_point,
-        SDL_ShaderCross_ShaderStage stage, uint32_t num_uniform_buffers);
+        SDL_ShaderCross_ShaderStage stage, uint32_t num_uniform_buffers,
+        std::string const& include_dir = {},
+        std::string const& debug_name  = {});
 
-    // ---- Pipelines / shaders ---------------------------------------------
+    // Same, but reads the HLSL from `file_name` inside get_shader_dir() and
+    // always resolves #include against get_shader_include_dir(). Returns
+    // nullptr (after logging) if the file cannot be read.
+    SDL_GPUShader* compile_graphics_shader_hlsl_file(
+        std::string const& file_name, std::string const& entry_point,
+        SDL_ShaderCross_ShaderStage stage, uint32_t num_uniform_buffers);
+    void release_shader(SDL_GPUShader* shader);
+
+    // ---- Pipelines ---------------------------------------------------------
+    SDL_GPUTextureFormat get_swapchain_texture_format() const;
+
     SDL_GPUGraphicsPipeline* create_graphics_pipeline(
         const SDL_GPUGraphicsPipelineCreateInfo& info);
     void release_graphics_pipeline(SDL_GPUGraphicsPipeline* pipeline);
 
-    SDL_GPUComputePipeline* create_compute_pipeline(
-        uint8_t* bytecode, size_t bytecode_size,
-        std::string const& entry_point, SDL_GPUShaderFormat format,
-        uint32_t samplers_count, uint32_t readonly_textures_count,
-        uint32_t read_only_buffers_count, uint32_t rw_textures_count,
-        uint32_t rw_buffers_count, uint32_t uniform_buffers_count,
-        uint32_t thread_count_x, uint32_t thread_count_y,
-        uint32_t thread_count_z);
-    void release_compute_pipeline(SDL_GPUComputePipeline* pipeline);
-
-    void bind_compute_pass(SDL_GPUComputePass*     pass,
-                           SDL_GPUComputePipeline* pipeline,
-                           uint32_t group_count_x, uint32_t group_count_y,
-                           uint32_t group_count_z);
-
-    SDL_GPUShader* create_shader(const SDL_GPUShaderCreateInfo& info);
-    void           release_shader(SDL_GPUShader* shader);
-
-    // ---- Buffers / textures -----------------------------------------------
+    // ---- Buffers / textures -------------------------------------------------
     SDL_GPUBuffer* create_buffer(const SDL_GPUBufferCreateInfo& info);
     void           release_buffer(SDL_GPUBuffer* buffer);
 
@@ -74,28 +78,27 @@ class sdl_backend : public backend {
     SDL_GPUTexture* create_texture(const SDL_GPUTextureCreateInfo& info);
     void            release_texture(SDL_GPUTexture* texture);
 
-    // ---- Command buffer / passes -------------------------------------------
+    // ---- Command buffer / passes ---------------------------------------------
     SDL_GPUCommandBuffer* acquire_command_buffer();
     bool                  submit_command_buffer(SDL_GPUCommandBuffer* cmd_buf);
     void                  cancel_command_buffer(SDL_GPUCommandBuffer* cmd_buf);
     bool wait_and_acquire_swapchain_texture(SDL_GPUCommandBuffer* cmd_buf,
                                             SDL_GPUTexture**      texture,
                                             Uint32* width, Uint32* height);
-
-    SDL_GPUTextureFormat get_swapchain_texture_format() const;
     void get_window_size_in_pixels(int* width, int* height) const;
+    // Captures the cursor and reports motion as unbounded deltas instead of
+    // clamped screen positions, and hides the cursor - what a free-fly camera
+    // wants while active.
+    void set_relative_mouse_mode(bool enabled);
 
     SDL_GPUCopyPass* begin_copy_pass(SDL_GPUCommandBuffer* cmd_buf);
     void             end_copy_pass(SDL_GPUCopyPass* pass);
     void upload_to_buffer(SDL_GPUCopyPass*                     pass,
                           const SDL_GPUTransferBufferLocation& source,
                           const SDL_GPUBufferRegion& destination, bool cycle);
-    void upload_to_texture(SDL_GPUCopyPass*                  pass,
-                           const SDL_GPUTextureTransferInfo& source,
-                           const SDL_GPUTextureRegion& destination, bool cycle);
 
     SDL_GPURenderPass* begin_render_pass(
-        SDL_GPUCommandBuffer* cmd_buf,
+        SDL_GPUCommandBuffer*         cmd_buf,
         const SDL_GPUColorTargetInfo* color_targets, Uint32 num_color_targets,
         const SDL_GPUDepthStencilTargetInfo* depth_target);
     void end_render_pass(SDL_GPURenderPass* pass);
@@ -117,7 +120,7 @@ class sdl_backend : public backend {
                                   const void* data, Uint32 size);
 
    private:
-    SDL_Window*    window_ = nullptr;
-    SDL_GPUDevice* device_ = nullptr;
+    SDL_Window*    m_window = nullptr;
+    SDL_GPUDevice* m_device = nullptr;
 };
 }  // namespace lumi

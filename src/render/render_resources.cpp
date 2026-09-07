@@ -1,6 +1,6 @@
 #include "render/render_resources.hpp"
 
-#include <cstring>
+#include "render/gpu_upload.hpp"
 
 namespace lumi {
 
@@ -8,17 +8,19 @@ render_resources::render_resources(sdl_backend& backend) : backend_(backend) {}
 
 render_resources::~render_resources()
 {
+    SDL_GPUDevice* device = backend_.device();
+
     for (auto& [name, tex] : textures_)
-        backend_.release_texture(tex);
+        SDL_ReleaseGPUTexture(device, tex);
     textures_.clear();
 
     for (auto& [name, shader] : shaders_)
-        backend_.release_shader(shader);
+        SDL_ReleaseGPUShader(device, shader);
     shaders_.clear();
 
     for (auto& [name, mesh] : meshes_) {
-        backend_.release_buffer(mesh.vertex_buffer);
-        backend_.release_buffer(mesh.index_buffer);
+        SDL_ReleaseGPUBuffer(device, mesh.vertex_buffer);
+        SDL_ReleaseGPUBuffer(device, mesh.index_buffer);
     }
     meshes_.clear();
 }
@@ -38,6 +40,8 @@ SDL_GPUTexture* render_resources::get_or_upload_texture(
         return nullptr;
     }
 
+    SDL_GPUDevice* device = backend_.device();
+
     SDL_GPUTextureCreateInfo texture_info{};
     texture_info.type                 = SDL_GPU_TEXTURETYPE_2D;
     texture_info.format               = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
@@ -47,7 +51,7 @@ SDL_GPUTexture* render_resources::get_or_upload_texture(
     texture_info.layer_count_or_depth = 1;
     texture_info.num_levels           = 1;
 
-    SDL_GPUTexture* texture = backend_.create_texture(texture_info);
+    SDL_GPUTexture* texture = SDL_CreateGPUTexture(device, &texture_info);
     if (!texture) {
         SDL_LogError(
             SDL_LOG_CATEGORY_APPLICATION,
@@ -56,45 +60,8 @@ SDL_GPUTexture* render_resources::get_or_upload_texture(
         return nullptr;
     }
 
-    const Uint32 data_size = td->width() * td->height() * 4;
-
-    SDL_GPUTransferBufferCreateInfo transfer_info{};
-    transfer_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    transfer_info.size  = data_size;
-
-    SDL_GPUTransferBuffer* transfer_buffer =
-        backend_.create_transfer_buffer(transfer_info);
-    if (!transfer_buffer) {
-        SDL_LogError(
-            SDL_LOG_CATEGORY_APPLICATION,
-            "render_resources: create_transfer_buffer failed for '%s': %s",
-            name.c_str(), SDL_GetError());
-        backend_.release_texture(texture);
-        return nullptr;
-    }
-
-    void* mapped = backend_.map_transfer_buffer(transfer_buffer, false);
-    std::memcpy(mapped, td->pixels().data(), data_size);
-    backend_.unmap_transfer_buffer(transfer_buffer);
-
-    SDL_GPUCommandBuffer* cmd_buf   = backend_.acquire_command_buffer();
-    SDL_GPUCopyPass*      copy_pass = backend_.begin_copy_pass(cmd_buf);
-
-    SDL_GPUTextureTransferInfo source{};
-    source.transfer_buffer = transfer_buffer;
-    source.offset          = 0;
-
-    SDL_GPUTextureRegion destination{};
-    destination.texture = texture;
-    destination.w       = td->width();
-    destination.h       = td->height();
-    destination.d       = 1;
-
-    backend_.upload_to_texture(copy_pass, source, destination, false);
-    backend_.end_copy_pass(copy_pass);
-    backend_.submit_command_buffer(cmd_buf);
-
-    backend_.release_transfer_buffer(transfer_buffer);
+    upload_to_gpu_texture_rgba8(device, texture, td->width(), td->height(),
+                                td->pixels().data());
 
     textures_[name] = texture;
     return texture;
@@ -115,6 +82,8 @@ const gpu_mesh* render_resources::get_or_upload_mesh(assets& asset_store,
         return nullptr;
     }
 
+    SDL_GPUDevice* device = backend_.device();
+
     const Uint32 vertex_bytes =
         static_cast<Uint32>(md->vertices().size() * sizeof(mesh_vertex));
     const Uint32 index_bytes =
@@ -129,67 +98,25 @@ const gpu_mesh* render_resources::get_or_upload_mesh(assets& asset_store,
     index_info.size  = index_bytes;
 
     gpu_mesh mesh;
-    mesh.vertex_buffer = backend_.create_buffer(vertex_info);
-    mesh.index_buffer  = backend_.create_buffer(index_info);
+    mesh.vertex_buffer = SDL_CreateGPUBuffer(device, &vertex_info);
+    mesh.index_buffer  = SDL_CreateGPUBuffer(device, &index_info);
 
-    // Both buffers ride in on one transfer buffer, vertices first.
-    SDL_GPUTransferBufferCreateInfo transfer_info{};
-    transfer_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    transfer_info.size  = vertex_bytes + index_bytes;
-
-    SDL_GPUTransferBuffer* transfer_buffer =
-        backend_.create_transfer_buffer(transfer_info);
-
-    if (!mesh.vertex_buffer || !mesh.index_buffer || !transfer_buffer) {
+    if (!mesh.vertex_buffer || !mesh.index_buffer) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "render_resources: buffer creation failed for mesh "
                      "'%s': %s",
                      name.c_str(), SDL_GetError());
         if (mesh.vertex_buffer)
-            backend_.release_buffer(mesh.vertex_buffer);
+            SDL_ReleaseGPUBuffer(device, mesh.vertex_buffer);
         if (mesh.index_buffer)
-            backend_.release_buffer(mesh.index_buffer);
-        if (transfer_buffer)
-            backend_.release_transfer_buffer(transfer_buffer);
+            SDL_ReleaseGPUBuffer(device, mesh.index_buffer);
         return nullptr;
     }
 
-    uint8_t* mapped = static_cast<uint8_t*>(
-        backend_.map_transfer_buffer(transfer_buffer, false));
-    std::memcpy(mapped, md->vertices().data(), vertex_bytes);
-    std::memcpy(mapped + vertex_bytes, md->indices().data(), index_bytes);
-    backend_.unmap_transfer_buffer(transfer_buffer);
-
-    SDL_GPUCommandBuffer* cmd_buf   = backend_.acquire_command_buffer();
-    SDL_GPUCopyPass*      copy_pass = backend_.begin_copy_pass(cmd_buf);
-
-    SDL_GPUTransferBufferLocation vertex_source{};
-    vertex_source.transfer_buffer = transfer_buffer;
-    vertex_source.offset          = 0;
-
-    SDL_GPUBufferRegion vertex_destination{};
-    vertex_destination.buffer = mesh.vertex_buffer;
-    vertex_destination.offset = 0;
-    vertex_destination.size   = vertex_bytes;
-
-    backend_.upload_to_buffer(copy_pass, vertex_source, vertex_destination,
-                              false);
-
-    SDL_GPUTransferBufferLocation index_source{};
-    index_source.transfer_buffer = transfer_buffer;
-    index_source.offset          = vertex_bytes;
-
-    SDL_GPUBufferRegion index_destination{};
-    index_destination.buffer = mesh.index_buffer;
-    index_destination.offset = 0;
-    index_destination.size   = index_bytes;
-
-    backend_.upload_to_buffer(copy_pass, index_source, index_destination,
-                              false);
-    backend_.end_copy_pass(copy_pass);
-    backend_.submit_command_buffer(cmd_buf);
-
-    backend_.release_transfer_buffer(transfer_buffer);
+    upload_to_gpu_buffer(device, mesh.vertex_buffer, md->vertices().data(),
+                        vertex_bytes);
+    upload_to_gpu_buffer(device, mesh.index_buffer, md->indices().data(),
+                        index_bytes);
 
     mesh.vertex_count = static_cast<uint32_t>(md->vertices().size());
     mesh.index_count  = static_cast<uint32_t>(md->indices().size());
@@ -226,7 +153,7 @@ SDL_GPUShader* render_resources::get_or_upload_shader(
     info.num_samplers        = desc.sampler_count;
     info.num_uniform_buffers = desc.uniform_buffers;
 
-    SDL_GPUShader* shader = backend_.create_shader(info);
+    SDL_GPUShader* shader = SDL_CreateGPUShader(backend_.device(), &info);
     if (!shader) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "render_resources: create_shader failed for '%s': %s",

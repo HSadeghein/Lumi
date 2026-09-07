@@ -1,8 +1,12 @@
 #include "render/renderer.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <filesystem>
 #include <vector>
+
+#include "shared/object_constants.h"
 
 namespace {
 
@@ -15,115 +19,46 @@ struct vertex {
 // per triangle.
 constexpr Uint32 kMaxVertices = 2 * 6 * 2 * 3;
 
-const char* kVertexShaderSource = R"(
-cbuffer UniformBlock : register(b0, space1)
-{
-    float4x4 ViewProjection;
-};
+// Shader source lives in assets/shaders/*.hlsl, staged next to the executable
+// by CMake and read at startup; these are the file names inside that directory.
+constexpr const char* kBoxVertexShaderFile    = "box.vert.hlsl";
+constexpr const char* kBoxFragmentShaderFile  = "box.frag.hlsl";
+constexpr const char* kMeshVertexShaderFile   = "mesh.vert.hlsl";
+constexpr const char* kMeshFragmentShaderFile = "mesh.frag.hlsl";
 
-struct Input
+// Write time of one file in the shader directory, as a raw tick count. A file
+// that cannot be stat'd reads as 0, which makes a deleted-then-restored shader
+// register as changed rather than wedging the reload.
+int64_t shader_file_write_time(const char* file)
 {
-    float3 Position : TEXCOORD0;
-    float4 Color : TEXCOORD1;
-};
-
-struct Output
-{
-    float4 Color : TEXCOORD0;
-    float4 Position : SV_Position;
-};
-
-Output main(Input input)
-{
-    Output output;
-    output.Color = input.Color;
-    output.Position = mul(ViewProjection, float4(input.Position, 1.0f));
-    return output;
+    std::error_code error;
+    const auto      stamp = std::filesystem::last_write_time(
+        std::filesystem::path(lumi::sdl_backend::get_shader_dir()) / file, error);
+    return error ? 0 : static_cast<int64_t>(stamp.time_since_epoch().count());
 }
-)";
 
-const char* kFragmentShaderSource = R"(
-struct Input
+// Newest write time across the shared CPU/GPU headers. The whole directory is
+// folded together rather than parsing #include lines: those headers are shared
+// with the C++ side, so editing one changes what the shaders compile to without
+// any .hlsl file being touched.
+int64_t shared_header_write_time()
 {
-    float4 Color : TEXCOORD0;
-};
+    std::error_code error;
+    int64_t         newest = 0;
 
-float4 main(Input input) : SV_Target0
-{
-    return input.Color;
+    std::filesystem::directory_iterator include_dir(
+        lumi::sdl_backend::get_shader_include_dir(), error);
+    if (error)
+        return 0;
+
+    for (const auto& entry : include_dir) {
+        const auto stamp = std::filesystem::last_write_time(entry.path(), error);
+        if (!error)
+            newest = std::max(
+                newest, static_cast<int64_t>(stamp.time_since_epoch().count()));
+    }
+    return newest;
 }
-)";
-
-// Uniforms the mesh pipeline reads. Laid out to match the cbuffer below:
-// every member is a multiple of 16 bytes, so HLSL's packing rules place them
-// at the same offsets this struct does.
-struct mesh_uniforms {
-    float view_projection[16];
-    float model[16];
-    // xyz scales normals back after the model matrix' non-uniform scale; w is
-    // padding to keep the float4 alignment the cbuffer expects.
-    float normal_scale[4];
-    float base_color[4];
-};
-
-const char* kMeshVertexShaderSource = R"(
-cbuffer UniformBlock : register(b0, space1)
-{
-    float4x4 ViewProjection;
-    float4x4 Model;
-    float4 NormalScale;
-    float4 BaseColor;
-};
-
-struct Input
-{
-    float3 Position : TEXCOORD0;
-    float3 Normal : TEXCOORD1;
-    float2 UV : TEXCOORD2;
-    float4 Color : TEXCOORD3;
-};
-
-struct Output
-{
-    float4 Color : TEXCOORD0;
-    float3 Normal : TEXCOORD1;
-    float4 Position : SV_Position;
-};
-
-Output main(Input input)
-{
-    Output output;
-    float4 world = mul(Model, float4(input.Position, 1.0f));
-    output.Position = mul(ViewProjection, world);
-    // The model matrix only ever scales and translates here, so the inverse
-    // transpose reduces to dividing each axis by its scale.
-    output.Normal = normalize(input.Normal * NormalScale.xyz);
-    output.Color = input.Color * BaseColor;
-    return output;
-}
-)";
-
-// Hemisphere ambient plus one fixed directional light, matching the direction
-// the box shader's hand-picked per-face brightnesses imply: the scene reads the
-// same whether a shape came from a box or from a mesh.
-const char* kMeshFragmentShaderSource = R"(
-struct Input
-{
-    float4 Color : TEXCOORD0;
-    float3 Normal : TEXCOORD1;
-};
-
-float4 main(Input input) : SV_Target0
-{
-    float3 normal = normalize(input.Normal);
-    float3 light_direction = normalize(float3(-0.3f, 0.9f, -0.35f));
-    // abs() rather than saturate(): the pipeline does not cull, so a face seen
-    // from behind should still be lit rather than falling to pure ambient.
-    float diffuse = abs(dot(normal, light_direction));
-    float brightness = 0.4f + 0.6f * diffuse;
-    return float4(input.Color.rgb * brightness, input.Color.a);
-}
-)";
 
 // Appends one face (two triangles, wound counter-clockwise when viewed from
 // outside the box) shaded by a fixed brightness so the faces read as
@@ -210,31 +145,66 @@ SDL_GPUTexture* create_depth_texture(sdl_backend& backend, Uint32 width,
     create_info.sample_count         = SDL_GPU_SAMPLECOUNT_1;
     create_info.usage                = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
 
-    SDL_GPUTexture* texture = backend.create_texture(create_info);
-    if (!texture)
-        SDL_Log("Failed to create depth texture: %s", SDL_GetError());
-    return texture;
+    return backend.create_texture(create_info);
+}
+
+// Builds the pipeline that draws the procedural floor/player boxes from stages
+// the caller already compiled. Split out of renderer_init so a shader reload
+// can rebuild it on its own, leaving the buffers and depth texture alone; the
+// shaders stay owned by the caller, which reuses them across reloads.
+SDL_GPUGraphicsPipeline* create_box_pipeline(sdl_backend& backend,
+                                             SDL_GPUShader* vertex_shader,
+                                             SDL_GPUShader* fragment_shader)
+{
+    SDL_GPUVertexBufferDescription vertex_buffer_desc{};
+    vertex_buffer_desc.slot               = 0;
+    vertex_buffer_desc.pitch              = sizeof(vertex);
+    vertex_buffer_desc.input_rate         = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+    vertex_buffer_desc.instance_step_rate = 0;
+
+    SDL_GPUVertexAttribute attributes[2]{};
+    attributes[0].location    = 0;
+    attributes[0].buffer_slot = 0;
+    attributes[0].format      = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
+    attributes[0].offset      = offsetof(vertex, x);
+    attributes[1].location    = 1;
+    attributes[1].buffer_slot = 0;
+    attributes[1].format      = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4;
+    attributes[1].offset      = offsetof(vertex, r);
+
+    SDL_GPUColorTargetDescription color_target_desc{};
+    color_target_desc.format = backend.get_swapchain_texture_format();
+
+    SDL_GPUGraphicsPipelineCreateInfo pipeline_info{};
+    pipeline_info.vertex_shader   = vertex_shader;
+    pipeline_info.fragment_shader = fragment_shader;
+    pipeline_info.vertex_input_state.vertex_buffer_descriptions =
+        &vertex_buffer_desc;
+    pipeline_info.vertex_input_state.num_vertex_buffers    = 1;
+    pipeline_info.vertex_input_state.vertex_attributes     = attributes;
+    pipeline_info.vertex_input_state.num_vertex_attributes = 2;
+    pipeline_info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    // Boxes are viewed from a single fixed angle and never seen from behind,
+    // so culling isn't needed and skipping it avoids winding-order bugs.
+    pipeline_info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    pipeline_info.target_info.color_target_descriptions = &color_target_desc;
+    pipeline_info.target_info.num_color_targets         = 1;
+    pipeline_info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
+    pipeline_info.target_info.has_depth_stencil_target = true;
+    pipeline_info.depth_stencil_state.enable_depth_test  = true;
+    pipeline_info.depth_stencil_state.enable_depth_write = true;
+    pipeline_info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+
+    return backend.create_graphics_pipeline(pipeline_info);
 }
 
 // Builds the pipeline that draws uploaded meshes. It shares the box pipeline's
 // targets and depth state so both can draw into the same render pass; only the
 // vertex layout and shaders differ.
-SDL_GPUGraphicsPipeline* create_mesh_pipeline(sdl_backend& backend)
+SDL_GPUGraphicsPipeline* create_mesh_pipeline(sdl_backend& backend,
+                                              SDL_GPUShader* vertex_shader,
+                                              SDL_GPUShader* fragment_shader)
 {
-    SDL_GPUShader* vertex_shader = backend.compile_graphics_shader_hlsl(
-        kMeshVertexShaderSource, "main", SDL_SHADERCROSS_SHADERSTAGE_VERTEX, 1);
-    SDL_GPUShader* fragment_shader = backend.compile_graphics_shader_hlsl(
-        kMeshFragmentShaderSource, "main", SDL_SHADERCROSS_SHADERSTAGE_FRAGMENT,
-        0);
-    if (!vertex_shader || !fragment_shader) {
-        SDL_Log("Failed to compile mesh shaders: %s", SDL_GetError());
-        if (vertex_shader)
-            backend.release_shader(vertex_shader);
-        if (fragment_shader)
-            backend.release_shader(fragment_shader);
-        return nullptr;
-    }
-
     SDL_GPUVertexBufferDescription vertex_buffer_desc{};
     vertex_buffer_desc.slot       = 0;
     vertex_buffer_desc.pitch      = sizeof(mesh_vertex);
@@ -281,14 +251,7 @@ SDL_GPUGraphicsPipeline* create_mesh_pipeline(sdl_backend& backend)
     pipeline_info.depth_stencil_state.compare_op =
         SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
 
-    SDL_GPUGraphicsPipeline* pipeline =
-        backend.create_graphics_pipeline(pipeline_info);
-    if (!pipeline)
-        SDL_Log("Failed to create mesh pipeline: %s", SDL_GetError());
-
-    backend.release_shader(vertex_shader);
-    backend.release_shader(fragment_shader);
-    return pipeline;
+    return backend.create_graphics_pipeline(pipeline_info);
 }
 
 // The model matrix that fits a mesh's own bounds into a world-space box, so a
@@ -314,11 +277,12 @@ float4x4 fit_bounds_to_box(const float3& bounds_min, const float3& bounds_max,
     return model;
 }
 
-// Draws every primitive of a mesh, pushing fresh uniforms per primitive so each
-// one is tinted by its own material.
+// Draws every primitive of a mesh, pushing fresh object constants per primitive
+// so each one is tinted by its own material. The camera constants are pushed
+// once per frame by the caller and stay bound in slot 0.
 void draw_mesh(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf,
                SDL_GPURenderPass* render_pass, const gpu_mesh& mesh,
-               const float4x4& view_projection, const float4x4& model)
+               const float4x4& model)
 {
     SDL_GPUBufferBinding vertex_binding{};
     vertex_binding.buffer = mesh.vertex_buffer;
@@ -329,15 +293,16 @@ void draw_mesh(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf,
     backend.bind_index_buffer(render_pass, index_binding,
                               SDL_GPU_INDEXELEMENTSIZE_32BIT);
 
-    mesh_uniforms uniforms{};
-    std::memcpy(uniforms.view_projection, view_projection.m,
-                sizeof(uniforms.view_projection));
-    std::memcpy(uniforms.model, model.m, sizeof(uniforms.model));
+    object_constants constants{};
+    constants.model = model;
+
+    float normal_scale[3];
     for (int axis = 0; axis < 3; ++axis) {
         const float scale = model.m[axis * 4 + axis];
-        uniforms.normal_scale[axis] = scale != 0.0f ? 1.0f / scale : 1.0f;
+        normal_scale[axis] = scale != 0.0f ? 1.0f / scale : 1.0f;
     }
-    uniforms.normal_scale[3] = 0.0f;
+    constants.normal_scale = {normal_scale[0], normal_scale[1], normal_scale[2],
+                              0.0f};
 
     for (const mesh_primitive& primitive : mesh.primitives) {
         const float* base_color = nullptr;
@@ -345,82 +310,151 @@ void draw_mesh(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf,
             static_cast<size_t>(primitive.material) < mesh.materials.size())
             base_color = mesh.materials[primitive.material].base_color;
 
-        if (base_color)
-            std::memcpy(uniforms.base_color, base_color,
-                        sizeof(uniforms.base_color));
-        else
-            uniforms.base_color[0] = uniforms.base_color[1] =
-                uniforms.base_color[2] = uniforms.base_color[3] = 1.0f;
+        constants.base_color =
+            base_color ? float4{base_color[0], base_color[1], base_color[2],
+                                base_color[3]}
+                       : float4{1.0f, 1.0f, 1.0f, 1.0f};
 
-        backend.push_vertex_uniform_data(cmd_buf, 0, &uniforms,
-                                         sizeof(uniforms));
+        backend.push_vertex_uniform_data(cmd_buf, 1, &constants,
+                                         sizeof(constants));
         backend.draw_indexed_primitives(render_pass, primitive.index_count, 1,
                                         primitive.first_index, 0, 0);
     }
 }
+
+// What one shader stage is compiled from. The uniform-buffer count is part of
+// the stage rather than the pipeline because SDL_shadercross needs it when it
+// turns the SPIR-V into a shader object.
+struct stage_source {
+    const char*                 file;
+    SDL_ShaderCross_ShaderStage stage;
+    uint32_t                    num_uniform_buffers;
+};
+
+enum class refresh_result { unchanged, rebuilt, failed };
+
+// How a refresh behaves. `force` recompiles even an unchanged file, which is
+// what a moved shared header requires; `announce` logs the file that triggered
+// the work, which is the point of a reload but only noise during startup, where
+// every file is "changed" and the per-file compile log already says as much.
+struct refresh_options {
+    bool force    = false;
+    bool announce = false;
+};
+
+// Recompiles one stage when its file changed since it was last compiled, or
+// when `force` says a shared header did. An unchanged stage is left alone, so
+// editing one .hlsl costs one compile rather than one per stage. The previous
+// shader is released only once its replacement exists, so a file that fails to
+// compile leaves the pipeline's current stage in place.
+refresh_result refresh_stage(sdl_backend& backend, const stage_source& source,
+                             SDL_GPUShader*& shader, int64_t& stamp,
+                             refresh_options options)
+{
+    const int64_t current = shader_file_write_time(source.file);
+    const bool    changed = current != stamp;
+
+    if (options.announce) {
+        if (changed)
+            SDL_Log("Shader reload: %s changed", source.file);
+        else if (!shader)
+            SDL_Log("Shader reload: retrying %s, which has never compiled",
+                    source.file);
+    }
+
+    // Stamped before the attempt, not after: a shader that fails to compile
+    // should not be retried on every keypress until it is edited again. A stage
+    // that has never compiled is the exception - there is no working shader to
+    // fall back on, so every reload retries it until it builds.
+    stamp = current;
+
+    if (shader && !changed && !options.force)
+        return refresh_result::unchanged;
+
+    SDL_GPUShader* compiled = backend.compile_graphics_shader_hlsl_file(
+        source.file, "main", source.stage, source.num_uniform_buffers);
+    if (!compiled)
+        return refresh_result::failed;
+
+    if (shader)
+        backend.release_shader(shader);
+    shader = compiled;
+    return refresh_result::rebuilt;
+}
+
+// Refreshes both stages of a pipeline and rebuilds it if either was recompiled.
+// The pipeline is only replaced once its successor exists: SDL bakes both
+// stages in at creation, so a single changed shader still means a new pipeline,
+// but a failed compile costs nothing but the log line.
+refresh_result refresh_pipeline(
+    sdl_backend& backend, const char* name, pipeline_shaders& shaders,
+    const stage_source& vertex_source, const stage_source& fragment_source,
+    SDL_GPUGraphicsPipeline*& pipeline,
+    SDL_GPUGraphicsPipeline* (*create)(sdl_backend&, SDL_GPUShader*,
+                                       SDL_GPUShader*),
+    refresh_options options)
+{
+    const refresh_result vertex = refresh_stage(
+        backend, vertex_source, shaders.vertex, shaders.vertex_stamp, options);
+    const refresh_result fragment =
+        refresh_stage(backend, fragment_source, shaders.fragment,
+                      shaders.fragment_stamp, options);
+
+    if (vertex == refresh_result::failed || fragment == refresh_result::failed) {
+        SDL_Log("Shader reload failed for %s; keeping the previous pipeline",
+                name);
+        return refresh_result::failed;
+    }
+    if (vertex == refresh_result::unchanged &&
+        fragment == refresh_result::unchanged)
+        return refresh_result::unchanged;
+
+    SDL_GPUGraphicsPipeline* rebuilt =
+        create(backend, shaders.vertex, shaders.fragment);
+    if (!rebuilt) {
+        SDL_Log("Failed to create %s pipeline: %s", name, SDL_GetError());
+        return refresh_result::failed;
+    }
+
+    // Safe while a previous frame is still in flight: SDL defers the actual
+    // destruction until no command buffer references the pipeline.
+    if (pipeline)
+        backend.release_graphics_pipeline(pipeline);
+    pipeline = rebuilt;
+    return refresh_result::rebuilt;
+}
+
+refresh_result refresh_box_pipeline(sdl_backend& backend,
+                                    gpu_render_state& state,
+                                    refresh_options   options)
+{
+    return refresh_pipeline(
+        backend, "box", state.box_shaders,
+        {kBoxVertexShaderFile, SDL_SHADERCROSS_SHADERSTAGE_VERTEX, 1},
+        {kBoxFragmentShaderFile, SDL_SHADERCROSS_SHADERSTAGE_FRAGMENT, 0},
+        state.pipeline, &create_box_pipeline, options);
+}
+
+refresh_result refresh_mesh_pipeline(sdl_backend& backend,
+                                     gpu_render_state& state,
+                                     refresh_options   options)
+{
+    // Two vertex uniform buffers: slot 0 is the per-frame camera, slot 1 the
+    // per-draw object constants.
+    return refresh_pipeline(
+        backend, "mesh", state.mesh_shaders,
+        {kMeshVertexShaderFile, SDL_SHADERCROSS_SHADERSTAGE_VERTEX, 2},
+        {kMeshFragmentShaderFile, SDL_SHADERCROSS_SHADERSTAGE_FRAGMENT, 0},
+        state.mesh_pipeline, &create_mesh_pipeline, options);
+}
+
 }  // namespace
 
 bool renderer_init(sdl_backend& backend, gpu_render_state& state)
 {
-    SDL_GPUShader* vertex_shader = backend.compile_graphics_shader_hlsl(
-        kVertexShaderSource, "main", SDL_SHADERCROSS_SHADERSTAGE_VERTEX, 1);
-    SDL_GPUShader* fragment_shader = backend.compile_graphics_shader_hlsl(
-        kFragmentShaderSource, "main", SDL_SHADERCROSS_SHADERSTAGE_FRAGMENT,
-        0);
-    if (!vertex_shader || !fragment_shader) {
-        if (vertex_shader)
-            backend.release_shader(vertex_shader);
-        if (fragment_shader)
-            backend.release_shader(fragment_shader);
-        return false;
-    }
+    state.shared_header_stamp = shared_header_write_time();
 
-    SDL_GPUVertexBufferDescription vertex_buffer_desc{};
-    vertex_buffer_desc.slot               = 0;
-    vertex_buffer_desc.pitch              = sizeof(vertex);
-    vertex_buffer_desc.input_rate         = SDL_GPU_VERTEXINPUTRATE_VERTEX;
-    vertex_buffer_desc.instance_step_rate = 0;
-
-    SDL_GPUVertexAttribute attributes[2]{};
-    attributes[0].location    = 0;
-    attributes[0].buffer_slot = 0;
-    attributes[0].format      = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
-    attributes[0].offset      = offsetof(vertex, x);
-    attributes[1].location    = 1;
-    attributes[1].buffer_slot = 0;
-    attributes[1].format      = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4;
-    attributes[1].offset      = offsetof(vertex, r);
-
-    SDL_GPUColorTargetDescription color_target_desc{};
-    color_target_desc.format = backend.get_swapchain_texture_format();
-
-    SDL_GPUGraphicsPipelineCreateInfo pipeline_info{};
-    pipeline_info.vertex_shader   = vertex_shader;
-    pipeline_info.fragment_shader = fragment_shader;
-    pipeline_info.vertex_input_state.vertex_buffer_descriptions =
-        &vertex_buffer_desc;
-    pipeline_info.vertex_input_state.num_vertex_buffers    = 1;
-    pipeline_info.vertex_input_state.vertex_attributes     = attributes;
-    pipeline_info.vertex_input_state.num_vertex_attributes = 2;
-    pipeline_info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    // Boxes are viewed from a single fixed angle and never seen from behind,
-    // so culling isn't needed and skipping it avoids winding-order bugs.
-    pipeline_info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-    pipeline_info.target_info.color_target_descriptions = &color_target_desc;
-    pipeline_info.target_info.num_color_targets         = 1;
-    pipeline_info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
-    pipeline_info.target_info.has_depth_stencil_target = true;
-    pipeline_info.depth_stencil_state.enable_depth_test  = true;
-    pipeline_info.depth_stencil_state.enable_depth_write = true;
-    pipeline_info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
-
-    state.pipeline = backend.create_graphics_pipeline(pipeline_info);
-
-    // The pipeline copies what it needs from the shaders; they can be released now.
-    backend.release_shader(vertex_shader);
-    backend.release_shader(fragment_shader);
-
-    if (!state.pipeline)
+    if (refresh_box_pipeline(backend, state, {}) == refresh_result::failed)
         return false;
 
     SDL_GPUBufferCreateInfo vertex_buffer_info{};
@@ -450,10 +484,36 @@ bool renderer_init(sdl_backend& backend, gpu_render_state& state)
 
     // A missing mesh pipeline is not fatal: the draw path falls back to the box
     // for the player, so the game still runs on a setup where the mesh shaders
-    // fail to compile.
-    state.mesh_pipeline = create_mesh_pipeline(backend);
+    // fail to compile. Stamping the files here is also what stops the first Y
+    // press from rebuilding anything that was not edited.
+    refresh_mesh_pipeline(backend, state, {});
 
     return true;
+}
+
+bool renderer_reload_shaders(sdl_backend& backend, gpu_render_state& state)
+{
+    // A changed shared header invalidates every stage, since any shader may
+    // #include it, so it is checked once up front rather than per pipeline.
+    const int64_t headers         = shared_header_write_time();
+    const bool    headers_changed = headers != state.shared_header_stamp;
+    if (headers_changed) {
+        state.shared_header_stamp = headers;
+        SDL_Log("Shader reload: shared headers changed");
+    }
+
+    const refresh_options options{headers_changed, /*announce=*/true};
+    const refresh_result  box  = refresh_box_pipeline(backend, state, options);
+    const refresh_result  mesh = refresh_mesh_pipeline(backend, state, options);
+
+    if (box == refresh_result::unchanged && mesh == refresh_result::unchanged)
+        SDL_Log("Shader reload: no shader files changed");
+    if (box == refresh_result::rebuilt)
+        SDL_Log("Reloaded box pipeline");
+    if (mesh == refresh_result::rebuilt)
+        SDL_Log("Reloaded mesh pipeline");
+
+    return box == refresh_result::rebuilt || mesh == refresh_result::rebuilt;
 }
 
 void renderer_shutdown(sdl_backend& backend, gpu_render_state& state)
@@ -478,11 +538,24 @@ void renderer_shutdown(sdl_backend& backend, gpu_render_state& state)
         backend.release_graphics_pipeline(state.pipeline);
         state.pipeline = nullptr;
     }
+    // Held across reloads rather than released right after pipeline creation,
+    // so they outlive the pipelines and are freed here instead.
+    for (pipeline_shaders* shaders : {&state.box_shaders, &state.mesh_shaders}) {
+        if (shaders->vertex) {
+            backend.release_shader(shaders->vertex);
+            shaders->vertex = nullptr;
+        }
+        if (shaders->fragment) {
+            backend.release_shader(shaders->fragment);
+            shaders->fragment = nullptr;
+        }
+    }
 }
 
 void renderer_draw_game(sdl_backend& backend, gpu_render_state& state,
                         render_resources& resources, assets& asset_store,
-                        const game_state& game)
+                        const game_state& game, const input_state& input,
+                        float delta_seconds)
 {
     // Uploaded on the first frame and cached by render_resources after that.
     // The asset is checked first because get_or_upload_mesh logs a missing mesh
@@ -544,11 +617,12 @@ void renderer_draw_game(sdl_backend& backend, gpu_render_state& state,
     backend.upload_to_buffer(copy_pass, source, destination, true);
     backend.end_copy_pass(copy_pass);
 
-    const float4x4 view_projection = camera_compute_view_projection(
-        state.camera, game, static_cast<float>(window_width),
-        static_cast<float>(window_height));
-    backend.push_vertex_uniform_data(cmd_buf, 0, view_projection.m,
-                                     sizeof(view_projection.m));
+    camera_update(state.camera, game, input, delta_seconds,
+                  static_cast<float>(window_width),
+                  static_cast<float>(window_height));
+    const camera_constants camera_gpu = camera_gpu_constants(state.camera);
+    backend.push_vertex_uniform_data(cmd_buf, 0, &camera_gpu,
+                                     sizeof(camera_gpu));
 
     SDL_GPUColorTargetInfo color_target{};
     color_target.texture     = swapchain_texture;
@@ -578,7 +652,7 @@ void renderer_draw_game(sdl_backend& backend, gpu_render_state& state,
 
     if (player_mesh) {
         backend.bind_graphics_pipeline(render_pass, state.mesh_pipeline);
-        draw_mesh(backend, cmd_buf, render_pass, *player_mesh, view_projection,
+        draw_mesh(backend, cmd_buf, render_pass, *player_mesh,
                   fit_bounds_to_box(player_mesh->bounds_min,
                                     player_mesh->bounds_max, game.player));
     }

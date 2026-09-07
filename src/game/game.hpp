@@ -12,7 +12,7 @@ struct box3
 
 struct game_state
 {
-    box3 player = { 120.0f, 336.0f, -12.0f, 48.0f, 64.0f, 24.0f };
+    box3 player = { 120.0f, 336.0f, -12.0f, 48.0f, 48.0f, 48.0f };
     box3 floor = { 0.0f, -80.0f, -100.0f, 2400.0f, 80.0f, 200.0f };
     float velocity_y = 0.0f;
     float move_speed = 260.0f;

@@ -97,24 +97,49 @@ void app_run(app_state& app)
     game_state previous_game = app.game;
 
     while (app.running) {
-        accumulator +=
+        const float frame_delta_seconds =
             std::min(get_frame_delta_seconds(previous_ticks), kMaxFrameSeconds);
+        accumulator += frame_delta_seconds;
 
         lumi::input_begin_frame(app.input);
 
         SDL_Event event;
-        while (app.backend.poll_event(event))
+        while (SDL_PollEvent(&event))
             lumi::input_handle_event(app.input, event);
 
-        lumi::input_update_keyboard_state(app.input, app.backend);
+        lumi::input_update_keyboard_state(app.input);
 
         if (app.input.quit_requested || app.input.escape_pressed)
             app.running = false;
 
+        // Between the event pump and the draw, so no command buffer is being
+        // recorded when a pipeline is swapped.
+        if (app.input.reload_shaders_pressed)
+            lumi::renderer_reload_shaders(app.backend, app.render_state);
+
+        // Toggled here, before the step loop, so the same frame that enters
+        // free-fly mode also stops feeding WASD/space to the player - those
+        // keys fly the camera instead once free_mode is on.
+        if (app.input.free_camera_toggled) {
+            app.render_state.camera.free_mode = !app.render_state.camera.free_mode;
+            app.backend.set_relative_mouse_mode(app.render_state.camera.free_mode);
+        }
+
+        // A copy rather than editing app.input directly: the free camera still
+        // needs move_left/move_right (it doubles them as strafe) and the real
+        // jump_pressed edge must still be consumed below so a press made while
+        // flying doesn't carry over into normal mode later.
+        lumi::input_state sim_input = app.input;
+        if (app.render_state.camera.free_mode) {
+            sim_input.move_left    = false;
+            sim_input.move_right   = false;
+            sim_input.jump_pressed = false;
+        }
+
         int steps = 0;
         while (accumulator >= kFixedDeltaSeconds && steps < kMaxStepsPerFrame) {
             previous_game = app.game;
-            game_update(app.game, app.input, kFixedDeltaSeconds);
+            game_update(app.game, sim_input, kFixedDeltaSeconds);
             // Consumed here rather than per frame so a press is seen by exactly
             // one step: the first one to run after it arrived.
             lumi::input_end_simulation_step(app.input);
@@ -132,7 +157,8 @@ void app_run(app_state& app)
         const game_state view  = lerp_game_state(previous_game, app.game, alpha);
 
         lumi::renderer_draw_game(app.backend, app.render_state, *app.resources,
-                                 app.assets, view);
+                                 app.assets, view, app.input,
+                                 frame_delta_seconds);
     }
 }
 

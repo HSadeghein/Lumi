@@ -1,7 +1,9 @@
 #pragma once
 
-#include "game/game.hpp"
 #include "core/math.hpp"
+#include "game/game.hpp"
+#include "input/input.hpp"
+#include "shared/camera_constants.h"
 
 namespace lumi {
 
@@ -9,19 +11,56 @@ namespace lumi {
 // player horizontally. The downward tilt is what reveals that the world is
 // really 3D (you can see the depth/side faces of the floor and player)
 // while the view still reads as a 2D side-scroller.
+//
+// Pressing F swaps this for a free-fly perspective camera (see free_mode)
+// that is useful for inspecting the scene but plays no part in the game
+// itself.
+//
+// The first block is authored; everything below it is derived and rewritten by
+// camera_update() every frame, so the whole camera - parameters, resolved
+// placement and matrices - lives in this one struct.
 struct camera {
-    float pitch_degrees = 25.0f;
-    float distance      = 600.0f;
-    float focus_height  = 150.0f;
-    float near_plane    = 1.0f;
-    float far_plane     = 2000.0f;
+    // ---- Authored: fixed-angle mode -----------------------------------------
+    float  pitch_degrees = 25.0f;
+    float  distance      = 600.0f;
+    float  focus_height  = 150.0f;
+    float  near_plane    = 1.0f;
+    float  far_plane     = 2000.0f;
+    float3 up            = {0.0f, 1.0f, 0.0f};
+
+    // ---- Authored: free-fly mode ---------------------------------------------
+    float fly_fov_degrees        = 60.0f;
+    float fly_move_units_per_sec = 500.0f;
+    float fly_degrees_per_pixel  = 0.15f;
+
+    // ---- Free-fly state, persisted across frames (toggled by F) -------------
+    bool   free_mode         = false;
+    float3 fly_position      = {0.0f, 150.0f, 600.0f};
+    float  fly_yaw_degrees   = -90.0f;
+    float  fly_pitch_degrees = 0.0f;
+
+    // ---- Derived by camera_update ------------------------------------------
+    float3   eye             = {};
+    float3   target          = {};
+    float    viewport_width  = 0.0f;
+    float    viewport_height = 0.0f;
+    float4x4 view            = float4x4::identity();
+    float4x4 projection      = float4x4::identity();
+    float4x4 view_projection = float4x4::identity();
 };
 
-// Builds the combined view-projection matrix for the current frame, framing
-// the player while staying within the floor's horizontal bounds.
-float4x4 camera_compute_view_projection(const camera&     cam,
-                                        const game_state& game,
-                                        float             viewport_width,
-                                        float             viewport_height);
+// Either frames the player (fixed-angle mode, cam.free_mode == false) or moves
+// the camera from mouse look and the fly_* keys (free-fly mode), then fills in
+// the camera's derived placement and matrices for this frame. cam.free_mode
+// itself is toggled by the caller (see app_run), not by this function.
+// delta_seconds is real elapsed time, not the fixed simulation step, so flying
+// stays smooth regardless of the simulation rate.
+void camera_update(camera& cam, const game_state& game,
+                   const input_state& input, float delta_seconds,
+                   float viewport_width, float viewport_height);
+
+// Packs the camera's derived state into the shared constant buffer the shaders
+// declare (see src/shared/camera_constants.h). Call after camera_update.
+[[nodiscard]] camera_constants camera_gpu_constants(const camera& cam);
 
 }  // namespace lumi

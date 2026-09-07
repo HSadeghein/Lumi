@@ -158,6 +158,52 @@ struct float3 {
 }
 
 // ---------------------------------------------------------------------------
+// float4
+// ---------------------------------------------------------------------------
+
+// Mostly a shader-facing type: it is what the shared constant-buffer headers
+// use wherever HLSL's packing rules want a full 16-byte slot, so a float3 plus
+// its padding is spelled as one float4 on both sides.
+struct float4 {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    float w = 0.0f;
+
+    [[nodiscard]] static constexpr float4 from(const float3& v, float w_value)
+    {
+        return {v.x, v.y, v.z, w_value};
+    }
+
+    [[nodiscard]] constexpr float3 xyz() const { return {x, y, z}; }
+
+    [[nodiscard]] constexpr float dot(const float4& rhs) const
+    {
+        return x * rhs.x + y * rhs.y + z * rhs.z + w * rhs.w;
+    }
+};
+
+[[nodiscard]] constexpr float4 operator+(const float4& a, const float4& b)
+{
+    return {a.x + b.x, a.y + b.y, a.z + b.z, a.w + b.w};
+}
+
+[[nodiscard]] constexpr float4 operator-(const float4& a, const float4& b)
+{
+    return {a.x - b.x, a.y - b.y, a.z - b.z, a.w - b.w};
+}
+
+[[nodiscard]] constexpr float4 operator*(const float4& v, float scalar)
+{
+    return {v.x * scalar, v.y * scalar, v.z * scalar, v.w * scalar};
+}
+
+[[nodiscard]] constexpr float4 operator*(float scalar, const float4& v)
+{
+    return v * scalar;
+}
+
+// ---------------------------------------------------------------------------
 // float4x4
 // ---------------------------------------------------------------------------
 
@@ -191,6 +237,23 @@ struct float4x4 {
         result.m[13] = -(top + bottom) / (top - bottom);
         result.m[14] = -near_plane / (far_plane - near_plane);
         result.m[15] = 1.0f;
+        return result;
+    }
+
+    // Right-handed perspective projection mapping depth to [0, 1], matching
+    // orthographic() above. fov_y_radians is the full vertical field of view.
+    [[nodiscard]] static float4x4 perspective(float fov_y_radians,
+                                              float aspect, float near_plane,
+                                              float far_plane)
+    {
+        const float inverse_tan_half_fov = 1.0f / std::tan(fov_y_radians * 0.5f);
+
+        float4x4 result;
+        result.m[0]  = inverse_tan_half_fov / aspect;
+        result.m[5]  = inverse_tan_half_fov;
+        result.m[10] = far_plane / (near_plane - far_plane);
+        result.m[11] = -1.0f;
+        result.m[14] = (near_plane * far_plane) / (near_plane - far_plane);
         return result;
     }
 

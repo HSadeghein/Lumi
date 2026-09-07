@@ -1,0 +1,16 @@
+the scoop clang-cl does not add vcvarsall.bat but microsoft clang compiler does. if you want the scoop one you have to add 
+
+Add two lines to the scoop kit in C:\Users\hsade\AppData\Local\CMakeTools\cmake-tools-kits.json:
+{
+  "name": "Clang-cl 22.1.8 x86_64-pc-windows-msvc",
+  "visualStudio": "6f6ba856",
+  "visualStudioArchitecture": "x64",
+  "compilers": {
+    "C": "C:\\Users\\hsade\\scoop\\apps\\llvm\\current\\bin\\clang-cl.exe",
+    "CXX": "C:\\Users\\hsade\\scoop\\apps\\llvm\\current\\bin\\clang-cl.exe"
+  },
+  "isTrusted": true
+}
+You keep scoop's newer clang-cl (22.1.8) as the compiler; you just also get the SDK environment. The 6f6ba856 is your VS 2026 Community install ID, copied from the kit that already has it.
+
+The alternative is switching to the Clang 22.1.3 (MSVC CLI) kit, which already has the field — but that's VS's older bundled clang, and its preferredGenerator is the VS generator (your .vscode/settings.json forces Ninja, which wins, so it'd still work — just an older compiler).
