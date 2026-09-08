@@ -5,7 +5,7 @@
 namespace lumi {
 
 void upload_to_gpu_buffer(SDL_GPUDevice* device, SDL_GPUBuffer* buffer,
-                          const void* data, Uint32 size)
+                          const void* data, Uint32 size, Uint32 dst_offset)
 {
     SDL_GPUTransferBufferCreateInfo transfer_info{};
     transfer_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
@@ -32,7 +32,7 @@ void upload_to_gpu_buffer(SDL_GPUDevice* device, SDL_GPUBuffer* buffer,
 
     SDL_GPUBufferRegion destination{};
     destination.buffer = buffer;
-    destination.offset = 0;
+    destination.offset = dst_offset;
     destination.size   = size;
 
     SDL_UploadToGPUBuffer(copy_pass, &source, &destination, false);

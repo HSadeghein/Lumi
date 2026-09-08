@@ -6,6 +6,8 @@
 #include <filesystem>
 #include <vector>
 
+#include "render/gpu_upload.hpp"
+#include "render/imgui_overlay.hpp"
 #include "shared/object_constants.h"
 
 namespace {
@@ -18,6 +20,11 @@ struct vertex {
 // 2 boxes (floor, player), 6 faces each, 2 triangles per face, 3 vertices
 // per triangle.
 constexpr Uint32 kMaxVertices = 2 * 6 * 2 * 3;
+
+// Capacity of the per-frame indirect draw / object-constants / draw-id
+// buffers. Sized generously above the player mesh's primitive count, with
+// headroom for more draws once more than one mesh is drawn per frame.
+constexpr Uint32 MAX_INDIRECT_DRAWS = 64;
 
 // Shader source lives in assets/shaders/*.hlsl, staged next to the executable
 // by CMake and read at startup; these are the file names inside that directory.
@@ -205,26 +212,42 @@ SDL_GPUGraphicsPipeline* create_mesh_pipeline(sdl_backend& backend,
                                               SDL_GPUShader* vertex_shader,
                                               SDL_GPUShader* fragment_shader)
 {
-    SDL_GPUVertexBufferDescription vertex_buffer_desc{};
-    vertex_buffer_desc.slot       = 0;
-    vertex_buffer_desc.pitch      = sizeof(mesh_vertex);
-    vertex_buffer_desc.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+    SDL_GPUVertexBufferDescription vertex_buffer_descs[2]{};
+    vertex_buffer_descs[0].slot       = 0;
+    vertex_buffer_descs[0].pitch      = sizeof(mesh_vertex);
+    vertex_buffer_descs[0].input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+    // Draw id: one uint per indirect draw command, stepped once per instance
+    // rather than per vertex so every vertex of a given draw reads the same
+    // id — vertex fetch for instance-rate data is offset by a draw's
+    // first_instance uniformly across backends, unlike SV_InstanceID.
+    vertex_buffer_descs[1].slot               = 1;
+    vertex_buffer_descs[1].pitch              = sizeof(uint32_t);
+    vertex_buffer_descs[1].input_rate         = SDL_GPU_VERTEXINPUTRATE_INSTANCE;
+    vertex_buffer_descs[1].instance_step_rate = 1;
 
     // Mirrors mesh_vertex field for field; the loader converts every source
     // file to that layout so this never has to vary per mesh.
-    SDL_GPUVertexAttribute attributes[4]{};
+    SDL_GPUVertexAttribute attributes[5]{};
     attributes[0].location = 0;
+    attributes[0].buffer_slot = 0;
     attributes[0].format   = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
     attributes[0].offset   = offsetof(mesh_vertex, position);
     attributes[1].location = 1;
+    attributes[1].buffer_slot = 0;
     attributes[1].format   = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
     attributes[1].offset   = offsetof(mesh_vertex, normal);
     attributes[2].location = 2;
+    attributes[2].buffer_slot = 0;
     attributes[2].format   = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
     attributes[2].offset   = offsetof(mesh_vertex, uv);
     attributes[3].location = 3;
+    attributes[3].buffer_slot = 0;
     attributes[3].format   = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4;
     attributes[3].offset   = offsetof(mesh_vertex, color);
+    attributes[4].location = 4;
+    attributes[4].buffer_slot = 1;
+    attributes[4].format   = SDL_GPU_VERTEXELEMENTFORMAT_UINT;
+    attributes[4].offset   = 0;
 
     SDL_GPUColorTargetDescription color_target_desc{};
     color_target_desc.format = backend.get_swapchain_texture_format();
@@ -233,10 +256,10 @@ SDL_GPUGraphicsPipeline* create_mesh_pipeline(sdl_backend& backend,
     pipeline_info.vertex_shader   = vertex_shader;
     pipeline_info.fragment_shader = fragment_shader;
     pipeline_info.vertex_input_state.vertex_buffer_descriptions =
-        &vertex_buffer_desc;
-    pipeline_info.vertex_input_state.num_vertex_buffers    = 1;
+        vertex_buffer_descs;
+    pipeline_info.vertex_input_state.num_vertex_buffers    = 2;
     pipeline_info.vertex_input_state.vertex_attributes     = attributes;
-    pipeline_info.vertex_input_state.num_vertex_attributes = 4;
+    pipeline_info.vertex_input_state.num_vertex_attributes = 5;
     pipeline_info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
     // Same reasoning as the box pipeline: nothing here depends on winding, and
     // culling would hide geometry from any mesh authored with the other one.
@@ -277,32 +300,27 @@ float4x4 fit_bounds_to_box(const float3& bounds_min, const float3& bounds_max,
     return model;
 }
 
-// Draws every primitive of a mesh, pushing fresh object constants per primitive
-// so each one is tinted by its own material. The camera constants are pushed
-// once per frame by the caller and stay bound in slot 0.
-void draw_mesh(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf,
-               SDL_GPURenderPass* render_pass, const gpu_mesh& mesh,
-               const float4x4& model)
+// Appends one indirect draw command and one object_constants entry per
+// primitive of `mesh`, so a caller can batch several meshes into a single
+// indirect multi-draw call. `commands` and `constants` grow in lock-step —
+// command N's first_instance is N, and constants[N] is what DrawID == N reads
+// in the vertex shader — so callers can freely call this for multiple meshes
+// before issuing one draw_indexed_primitives_indirect over everything.
+void append_mesh_draws(
+    const gpu_mesh& mesh, const float4x4& model,
+    std::vector<SDL_GPUIndexedIndirectDrawCommand>& commands,
+    std::vector<object_constants>&                  constants)
 {
-    SDL_GPUBufferBinding vertex_binding{};
-    vertex_binding.buffer = mesh.vertex_buffer;
-    backend.bind_vertex_buffers(render_pass, 0, &vertex_binding, 1);
-
-    SDL_GPUBufferBinding index_binding{};
-    index_binding.buffer = mesh.index_buffer;
-    backend.bind_index_buffer(render_pass, index_binding,
-                              SDL_GPU_INDEXELEMENTSIZE_32BIT);
-
-    object_constants constants{};
-    constants.model = model;
+    object_constants base{};
+    base.model = model;
 
     float normal_scale[3];
     for (int axis = 0; axis < 3; ++axis) {
         const float scale = model.m[axis * 4 + axis];
         normal_scale[axis] = scale != 0.0f ? 1.0f / scale : 1.0f;
     }
-    constants.normal_scale = {normal_scale[0], normal_scale[1], normal_scale[2],
-                              0.0f};
+    base.normal_scale = {normal_scale[0], normal_scale[1], normal_scale[2],
+                         0.0f};
 
     for (const mesh_primitive& primitive : mesh.primitives) {
         const float* base_color = nullptr;
@@ -310,25 +328,33 @@ void draw_mesh(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf,
             static_cast<size_t>(primitive.material) < mesh.materials.size())
             base_color = mesh.materials[primitive.material].base_color;
 
-        constants.base_color =
+        object_constants constant = base;
+        constant.base_color =
             base_color ? float4{base_color[0], base_color[1], base_color[2],
                                 base_color[3]}
                        : float4{1.0f, 1.0f, 1.0f, 1.0f};
 
-        backend.push_vertex_uniform_data(cmd_buf, 1, &constants,
-                                         sizeof(constants));
-        backend.draw_indexed_primitives(render_pass, primitive.index_count, 1,
-                                        primitive.first_index, 0, 0);
+        const uint32_t draw_id = static_cast<uint32_t>(commands.size());
+        constants.push_back(constant);
+
+        SDL_GPUIndexedIndirectDrawCommand command{};
+        command.num_indices    = primitive.index_count;
+        command.num_instances  = 1;
+        command.first_index    = mesh.base_index + primitive.first_index;
+        command.vertex_offset  = static_cast<Sint32>(mesh.base_vertex);
+        command.first_instance = draw_id;
+        commands.push_back(command);
     }
 }
 
-// What one shader stage is compiled from. The uniform-buffer count is part of
-// the stage rather than the pipeline because SDL_shadercross needs it when it
-// turns the SPIR-V into a shader object.
+// What one shader stage is compiled from. The uniform/storage-buffer counts
+// are part of the stage rather than the pipeline because SDL_shadercross
+// needs them when it turns the SPIR-V into a shader object.
 struct stage_source {
     const char*                 file;
     SDL_ShaderCross_ShaderStage stage;
     uint32_t                    num_uniform_buffers;
+    uint32_t                    num_storage_buffers = 0;
 };
 
 enum class refresh_result { unchanged, rebuilt, failed };
@@ -372,7 +398,8 @@ refresh_result refresh_stage(sdl_backend& backend, const stage_source& source,
         return refresh_result::unchanged;
 
     SDL_GPUShader* compiled = backend.compile_graphics_shader_hlsl_file(
-        source.file, "main", source.stage, source.num_uniform_buffers);
+        source.file, "main", source.stage, source.num_uniform_buffers,
+        source.num_storage_buffers);
     if (!compiled)
         return refresh_result::failed;
 
@@ -439,11 +466,11 @@ refresh_result refresh_mesh_pipeline(sdl_backend& backend,
                                      gpu_render_state& state,
                                      refresh_options   options)
 {
-    // Two vertex uniform buffers: slot 0 is the per-frame camera, slot 1 the
-    // per-draw object constants.
+    // Vertex stage: one uniform buffer (slot 0, the per-frame camera) and one
+    // storage buffer (slot 0, per-draw object constants indexed by DrawID).
     return refresh_pipeline(
         backend, "mesh", state.mesh_shaders,
-        {kMeshVertexShaderFile, SDL_SHADERCROSS_SHADERSTAGE_VERTEX, 2},
+        {kMeshVertexShaderFile, SDL_SHADERCROSS_SHADERSTAGE_VERTEX, 1, 1},
         {kMeshFragmentShaderFile, SDL_SHADERCROSS_SHADERSTAGE_FRAGMENT, 0},
         state.mesh_pipeline, &create_mesh_pipeline, options);
 }
@@ -471,6 +498,55 @@ bool renderer_init(sdl_backend& backend, gpu_render_state& state)
         SDL_Log("Failed to create vertex/transfer buffer: %s", SDL_GetError());
         return false;
     }
+
+    SDL_GPUBufferCreateInfo object_storage_info{};
+    object_storage_info.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+    object_storage_info.size =
+        static_cast<Uint32>(MAX_INDIRECT_DRAWS * sizeof(object_constants));
+    state.object_storage_buffer = backend.create_buffer(object_storage_info);
+
+    SDL_GPUTransferBufferCreateInfo object_storage_transfer_info{};
+    object_storage_transfer_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    object_storage_transfer_info.size  = object_storage_info.size;
+    state.object_storage_transfer_buffer =
+        backend.create_transfer_buffer(object_storage_transfer_info);
+
+    SDL_GPUBufferCreateInfo indirect_info{};
+    indirect_info.usage = SDL_GPU_BUFFERUSAGE_INDIRECT;
+    indirect_info.size  = static_cast<Uint32>(
+        MAX_INDIRECT_DRAWS * sizeof(SDL_GPUIndexedIndirectDrawCommand));
+    state.indirect_buffer = backend.create_buffer(indirect_info);
+
+    SDL_GPUTransferBufferCreateInfo indirect_transfer_info{};
+    indirect_transfer_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    indirect_transfer_info.size  = indirect_info.size;
+    state.indirect_transfer_buffer =
+        backend.create_transfer_buffer(indirect_transfer_info);
+
+    if (!state.object_storage_buffer || !state.object_storage_transfer_buffer ||
+        !state.indirect_buffer || !state.indirect_transfer_buffer) {
+        SDL_Log("Failed to create indirect draw buffers: %s", SDL_GetError());
+        return false;
+    }
+
+    SDL_GPUBufferCreateInfo draw_id_info{};
+    draw_id_info.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+    draw_id_info.size  = static_cast<Uint32>(MAX_INDIRECT_DRAWS * sizeof(uint32_t));
+    state.draw_id_buffer = backend.create_buffer(draw_id_info);
+    if (!state.draw_id_buffer) {
+        SDL_Log("Failed to create draw id buffer: %s", SDL_GetError());
+        return false;
+    }
+
+    // Filled once with sequential ids: every draw command's first_instance is
+    // its own index into object_storage_buffer, so instance-rate vertex fetch
+    // of this buffer always hands the vertex shader the right DrawID.
+    std::vector<uint32_t> draw_ids(MAX_INDIRECT_DRAWS);
+    for (uint32_t i = 0; i < MAX_INDIRECT_DRAWS; ++i)
+        draw_ids[i] = i;
+    upload_to_gpu_buffer(backend.device(), state.draw_id_buffer,
+                         draw_ids.data(),
+                         static_cast<Uint32>(draw_ids.size() * sizeof(uint32_t)));
 
     int window_width = 0, window_height = 0;
     backend.get_window_size_in_pixels(&window_width, &window_height);
@@ -530,6 +606,26 @@ void renderer_shutdown(sdl_backend& backend, gpu_render_state& state)
         backend.release_buffer(state.vertex_buffer);
         state.vertex_buffer = nullptr;
     }
+    if (state.object_storage_transfer_buffer) {
+        backend.release_transfer_buffer(state.object_storage_transfer_buffer);
+        state.object_storage_transfer_buffer = nullptr;
+    }
+    if (state.object_storage_buffer) {
+        backend.release_buffer(state.object_storage_buffer);
+        state.object_storage_buffer = nullptr;
+    }
+    if (state.indirect_transfer_buffer) {
+        backend.release_transfer_buffer(state.indirect_transfer_buffer);
+        state.indirect_transfer_buffer = nullptr;
+    }
+    if (state.indirect_buffer) {
+        backend.release_buffer(state.indirect_buffer);
+        state.indirect_buffer = nullptr;
+    }
+    if (state.draw_id_buffer) {
+        backend.release_buffer(state.draw_id_buffer);
+        state.draw_id_buffer = nullptr;
+    }
     if (state.mesh_pipeline) {
         backend.release_graphics_pipeline(state.mesh_pipeline);
         state.mesh_pipeline = nullptr;
@@ -558,12 +654,16 @@ void renderer_draw_game(sdl_backend& backend, gpu_render_state& state,
                         float delta_seconds)
 {
     // Uploaded on the first frame and cached by render_resources after that.
-    // The asset is checked first because get_or_upload_mesh logs a missing mesh
-    // as an error, which would repeat every frame when the model failed to
-    // load; here that case is expected and simply draws the player as a box.
+    // The handle is checked first because get_or_upload_mesh logs a missing
+    // mesh as an error, which would repeat every frame when the model failed
+    // to load; here that case is expected and simply draws the player as a box.
     const gpu_mesh* player_mesh = nullptr;
-    if (state.mesh_pipeline && asset_store.get_mesh(kPlayerMeshName))
-        player_mesh = resources.get_or_upload_mesh(asset_store, kPlayerMeshName);
+    if (state.mesh_pipeline && state.player_mesh_handle != INVALID_HANDLE)
+        player_mesh =
+            resources.get_or_upload_mesh(asset_store, state.player_mesh_handle);
+
+    imgui_overlay_new_frame();
+    imgui_overlay_draw_fps();
 
     SDL_GPUCommandBuffer* cmd_buf = backend.acquire_command_buffer();
     if (!cmd_buf)
@@ -599,9 +699,41 @@ void renderer_draw_game(sdl_backend& backend, gpu_render_state& state,
         append_box_vertices(vertices, game.player, 0.86275f, 0.31373f,
                             0.31373f);
 
+    std::vector<SDL_GPUIndexedIndirectDrawCommand> mesh_commands;
+    std::vector<object_constants>                  mesh_constants;
+    if (player_mesh) {
+        append_mesh_draws(*player_mesh,
+                          fit_bounds_to_box(player_mesh->bounds_min,
+                                            player_mesh->bounds_max,
+                                            game.player),
+                          mesh_commands, mesh_constants);
+        if (mesh_commands.size() > MAX_INDIRECT_DRAWS) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                        "renderer_draw_game: player mesh has more primitives "
+                        "(%zu) than MAX_INDIRECT_DRAWS (%u); dropping the rest",
+                        mesh_commands.size(), MAX_INDIRECT_DRAWS);
+            mesh_commands.resize(MAX_INDIRECT_DRAWS);
+            mesh_constants.resize(MAX_INDIRECT_DRAWS);
+        }
+    }
+
     void* mapped = backend.map_transfer_buffer(state.transfer_buffer, true);
     std::memcpy(mapped, vertices.data(), sizeof(vertex) * vertices.size());
     backend.unmap_transfer_buffer(state.transfer_buffer);
+
+    if (!mesh_commands.empty()) {
+        void* object_mapped =
+            backend.map_transfer_buffer(state.object_storage_transfer_buffer, true);
+        std::memcpy(object_mapped, mesh_constants.data(),
+                   mesh_constants.size() * sizeof(object_constants));
+        backend.unmap_transfer_buffer(state.object_storage_transfer_buffer);
+
+        void* indirect_mapped =
+            backend.map_transfer_buffer(state.indirect_transfer_buffer, true);
+        std::memcpy(indirect_mapped, mesh_commands.data(),
+                   mesh_commands.size() * sizeof(SDL_GPUIndexedIndirectDrawCommand));
+        backend.unmap_transfer_buffer(state.indirect_transfer_buffer);
+    }
 
     SDL_GPUCopyPass* copy_pass = backend.begin_copy_pass(cmd_buf);
 
@@ -615,7 +747,36 @@ void renderer_draw_game(sdl_backend& backend, gpu_render_state& state,
     destination.size   = static_cast<Uint32>(sizeof(vertex) * vertices.size());
 
     backend.upload_to_buffer(copy_pass, source, destination, true);
+
+    if (!mesh_commands.empty()) {
+        SDL_GPUTransferBufferLocation object_source{};
+        object_source.transfer_buffer = state.object_storage_transfer_buffer;
+
+        SDL_GPUBufferRegion object_destination{};
+        object_destination.buffer = state.object_storage_buffer;
+        object_destination.size =
+            static_cast<Uint32>(mesh_constants.size() * sizeof(object_constants));
+
+        backend.upload_to_buffer(copy_pass, object_source, object_destination,
+                                 true);
+
+        SDL_GPUTransferBufferLocation indirect_source{};
+        indirect_source.transfer_buffer = state.indirect_transfer_buffer;
+
+        SDL_GPUBufferRegion indirect_destination{};
+        indirect_destination.buffer = state.indirect_buffer;
+        indirect_destination.size   = static_cast<Uint32>(
+            mesh_commands.size() * sizeof(SDL_GPUIndexedIndirectDrawCommand));
+
+        backend.upload_to_buffer(copy_pass, indirect_source, indirect_destination,
+                                 true);
+    }
+
     backend.end_copy_pass(copy_pass);
+
+    // Uploads ImGui's vertex/index data; must run outside any render/copy
+    // pass, which is exactly the gap between the two passes here.
+    imgui_overlay_prepare(cmd_buf);
 
     camera_update(state.camera, game, input, delta_seconds,
                   static_cast<float>(window_width),
@@ -650,12 +811,29 @@ void renderer_draw_game(sdl_backend& backend, gpu_render_state& state,
     backend.draw_primitives(render_pass, static_cast<Uint32>(vertices.size()),
                             1, 0, 0);
 
-    if (player_mesh) {
+    if (!mesh_commands.empty()) {
         backend.bind_graphics_pipeline(render_pass, state.mesh_pipeline);
-        draw_mesh(backend, cmd_buf, render_pass, *player_mesh,
-                  fit_bounds_to_box(player_mesh->bounds_min,
-                                    player_mesh->bounds_max, game.player));
+
+        SDL_GPUBufferBinding mesh_bindings[2]{};
+        mesh_bindings[0].buffer = resources.vertex_arena();
+        mesh_bindings[1].buffer = state.draw_id_buffer;
+        backend.bind_vertex_buffers(render_pass, 0, mesh_bindings, 2);
+
+        SDL_GPUBufferBinding index_binding{};
+        index_binding.buffer = resources.index_arena();
+        backend.bind_index_buffer(render_pass, index_binding,
+                                  SDL_GPU_INDEXELEMENTSIZE_32BIT);
+
+        SDL_GPUBuffer* const object_buffers[] = {state.object_storage_buffer};
+        backend.bind_vertex_storage_buffers(render_pass, 0, object_buffers, 1);
+
+        backend.draw_indexed_primitives_indirect(
+            render_pass, state.indirect_buffer, 0,
+            static_cast<Uint32>(mesh_commands.size()));
     }
+
+    // Drawn last so the overlay always ends up on top of the scene.
+    imgui_overlay_render(cmd_buf, render_pass);
 
     backend.end_render_pass(render_pass);
 

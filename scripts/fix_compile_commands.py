@@ -17,6 +17,11 @@ Python port of FixCompileCommands.bat. Two differences: the .bat only touched
 bug above), and it did a raw text replace that also mangled escaped quotes
 inside command lines (e.g. -I\"c:/Program Files/...\"). This parses the JSON.
 
+Also drops entries under extern/ -- vendored dependencies (e.g.
+SDL_shadercross's bundled DirectXShaderCompiler/LLVM tree) are exported into
+the same compile_commands.json but dwarf the project's own sources, so
+clangd's background indexer ends up indexing thousands of unrelated TUs.
+
 Usage: fix_compile_commands.py <path_to_compile_commands.json> [--drive upper|lower]
 """
 
@@ -27,6 +32,7 @@ import sys
 from pathlib import Path
 
 DRIVE = re.compile(r"([A-Za-z]):[\/]")
+EXTERN = re.compile(r"[\/\\]extern[\/\\]")
 
 
 def normalize(value: str, upper: bool) -> str:
@@ -54,6 +60,10 @@ def main(argv: list[str]) -> int:
     upper = args.drive == "upper"
     entries = json.loads(args.path.read_text(encoding="utf-8"))
 
+    original_count = len(entries)
+    entries = [e for e in entries if not EXTERN.search(e.get("file", ""))]
+    dropped = original_count - len(entries)
+
     changed = 0
     for entry in entries:
         for key in ("directory", "file", "output", "command"):
@@ -73,6 +83,7 @@ def main(argv: list[str]) -> int:
 
     args.path.write_text(json.dumps(entries, indent=2), encoding="utf-8")
 
+    print(f"Dropped {dropped} extern/ entr{'y' if dropped == 1 else 'ies'}.")
     print(f"Normalized {changed} field(s) across {len(entries)} entries ({args.drive}).")
     print(f"Done: {args.path}")
     return 0

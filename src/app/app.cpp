@@ -4,6 +4,7 @@
 #include <cmath>
 #include <string>
 
+#include "render/imgui_overlay.hpp"
 #include "render/renderer.hpp"
 
 namespace {
@@ -60,24 +61,45 @@ bool app_init(app_state& app)
     if (!app.backend.init(context))
         return false;
 
+    if (!lumi::imgui_overlay_init(app.backend)) {
+        SDL_Log("imgui_overlay_init failed");
+        return false;
+    }
+
     if (!lumi::renderer_init(app.backend, app.render_state)) {
         SDL_Log("renderer_init failed");
         return false;
     }
 
-    // render_resources acquires the GPU device here; destructor releases all handles.
-    app.resources = std::make_unique<lumi::render_resources>(app.backend);
-
-    // Resolved against the executable's directory rather than the working
-    // directory, since CMake stages art/ next to the binary and the game may be
-    // launched from anywhere. A missing model is not fatal — the renderer draws
-    // the player as a box instead.
+    // Loaded before render_resources so its vertex/index buffers can be sized
+    // to exactly what this static, level-load-time content needs, rather than
+    // a guessed capacity. Resolved against the executable's directory rather
+    // than the working directory, since CMake stages art/ next to the binary
+    // and the game may be launched from anywhere. A missing model is not
+    // fatal — the renderer draws the player as a box instead.
     const std::string player_mesh_path =
         lumi::sdl_backend::get_base_path() + "art/meshes/Cube.glb";
-    if (!app.assets.load_mesh(lumi::kPlayerMeshName, player_mesh_path)) {
+    app.render_state.player_mesh_handle =
+        app.assets.load_mesh(lumi::kPlayerMeshName, player_mesh_path);
+    if (app.render_state.player_mesh_handle == lumi::INVALID_HANDLE) {
         SDL_Log("Could not load player mesh '%s'; falling back to a box",
                 player_mesh_path.c_str());
     }
+
+    // Sum of every static mesh's vertex/index counts — just the player mesh
+    // today. A mesh loaded later that was not accounted for here belongs
+    // behind a separate, dynamically-sized path rather than this arena.
+    uint32_t vertex_capacity = 0;
+    uint32_t index_capacity  = 0;
+    if (const lumi::mesh_data* player_mesh_data =
+            app.assets.get_mesh(app.render_state.player_mesh_handle)) {
+        vertex_capacity += static_cast<uint32_t>(player_mesh_data->vertices().size());
+        index_capacity  += static_cast<uint32_t>(player_mesh_data->indices().size());
+    }
+
+    // render_resources acquires the GPU device here; destructor releases all handles.
+    app.resources = std::make_unique<lumi::render_resources>(
+        app.backend, vertex_capacity, index_capacity);
 
     game_init(app.game);
     SDL_Log("Using GPU driver: %s", app.backend.get_device_driver());
@@ -104,8 +126,10 @@ void app_run(app_state& app)
         lumi::input_begin_frame(app.input);
 
         SDL_Event event;
-        while (SDL_PollEvent(&event))
+        while (SDL_PollEvent(&event)) {
+            lumi::imgui_overlay_process_event(event);
             lumi::input_handle_event(app.input, event);
+        }
 
         lumi::input_update_keyboard_state(app.input);
 
@@ -168,6 +192,7 @@ void app_shutdown(app_state& app)
     app.resources.reset();
 
     lumi::renderer_shutdown(app.backend, app.render_state);
+    lumi::imgui_overlay_shutdown();
 
     app.backend.shutdown();
 }

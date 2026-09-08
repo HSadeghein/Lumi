@@ -140,7 +140,8 @@ std::string sdl_backend::get_shader_include_dir()
 SDL_GPUShader* sdl_backend::compile_graphics_shader_hlsl(
     std::string const& source, std::string const& entry_point,
     SDL_ShaderCross_ShaderStage stage, uint32_t num_uniform_buffers,
-    std::string const& include_dir, std::string const& debug_name)
+    uint32_t num_storage_buffers, std::string const& include_dir,
+    std::string const& debug_name)
 {
     // The name DXC reports in diagnostics is whatever this property holds; with
     // no property set, shadercross passes DXC no input file name and DXC falls
@@ -181,6 +182,7 @@ SDL_GPUShader* sdl_backend::compile_graphics_shader_hlsl(
 
     SDL_ShaderCross_GraphicsShaderResourceInfo resource_info{};
     resource_info.num_uniform_buffers = num_uniform_buffers;
+    resource_info.num_storage_buffers = num_storage_buffers;
 
     SDL_GPUShader* shader = SDL_ShaderCross_CompileGraphicsShaderFromSPIRV(
         m_device, &spirv_info, &resource_info, 0);
@@ -197,7 +199,8 @@ SDL_GPUShader* sdl_backend::compile_graphics_shader_hlsl(
 
 SDL_GPUShader* sdl_backend::compile_graphics_shader_hlsl_file(
     std::string const& file_name, std::string const& entry_point,
-    SDL_ShaderCross_ShaderStage stage, uint32_t num_uniform_buffers)
+    SDL_ShaderCross_ShaderStage stage, uint32_t num_uniform_buffers,
+    uint32_t num_storage_buffers)
 {
     const std::string path = get_shader_dir() + "/" + file_name;
 
@@ -221,12 +224,81 @@ SDL_GPUShader* sdl_backend::compile_graphics_shader_hlsl_file(
     // #includes, and the shared headers are meant to come from include_dir.
     return compile_graphics_shader_hlsl(source.str(), entry_point, stage,
                                         num_uniform_buffers,
+                                        num_storage_buffers,
                                         get_shader_include_dir(), file_name);
 }
 
 void sdl_backend::release_shader(SDL_GPUShader* shader)
 {
     SDL_ReleaseGPUShader(m_device, shader);
+}
+
+SDL_GPUComputePipeline* sdl_backend::compile_compute_pipeline_hlsl_file(
+    std::string const& file_name, std::string const& entry_point)
+{
+    const std::string path = get_shader_dir() + "/" + file_name;
+
+    std::ifstream file(path);
+    if (!file.is_open()) {
+        SDL_Log("Failed to open shader '%s'", path.c_str());
+        return nullptr;
+    }
+
+    std::ostringstream source;
+    source << file.rdbuf();
+
+    SDL_Log("Compiling shader '%s'", file_name.c_str());
+
+    const std::string include_dir = get_shader_include_dir();
+
+    SDL_ShaderCross_HLSL_Info hlsl_info{};
+    const std::string         source_str = source.str();
+    hlsl_info.source       = source_str.c_str();
+    hlsl_info.entrypoint   = entry_point.c_str();
+    hlsl_info.include_dir  = include_dir.empty() ? nullptr : include_dir.c_str();
+    hlsl_info.defines      = nullptr;
+    hlsl_info.shader_stage = SDL_SHADERCROSS_SHADERSTAGE_COMPUTE;
+
+    size_t spirv_size = 0;
+    void* spirv = SDL_ShaderCross_CompileSPIRVFromHLSL(&hlsl_info, &spirv_size);
+    if (!spirv) {
+        SDL_Log("SDL_ShaderCross_CompileSPIRVFromHLSL failed: %s",
+                SDL_GetError());
+        return nullptr;
+    }
+
+    SDL_ShaderCross_ComputePipelineMetadata* metadata =
+        SDL_ShaderCross_ReflectComputeSPIRV(static_cast<const Uint8*>(spirv),
+                                            spirv_size, 0);
+    if (!metadata) {
+        SDL_Log("SDL_ShaderCross_ReflectComputeSPIRV failed: %s",
+                SDL_GetError());
+        SDL_free(spirv);
+        return nullptr;
+    }
+
+    SDL_ShaderCross_SPIRV_Info spirv_info{};
+    spirv_info.bytecode      = static_cast<const Uint8*>(spirv);
+    spirv_info.bytecode_size = spirv_size;
+    spirv_info.entrypoint    = entry_point.c_str();
+    spirv_info.shader_stage  = SDL_SHADERCROSS_SHADERSTAGE_COMPUTE;
+
+    SDL_GPUComputePipeline* pipeline =
+        SDL_ShaderCross_CompileComputePipelineFromSPIRV(m_device, &spirv_info,
+                                                        metadata, 0);
+    SDL_free(metadata);
+    SDL_free(spirv);
+
+    if (!pipeline)
+        SDL_Log("SDL_ShaderCross_CompileComputePipelineFromSPIRV failed: %s",
+                SDL_GetError());
+
+    return pipeline;
+}
+
+void sdl_backend::release_compute_pipeline(SDL_GPUComputePipeline* pipeline)
+{
+    SDL_ReleaseGPUComputePipeline(m_device, pipeline);
 }
 
 SDL_GPUTextureFormat sdl_backend::get_swapchain_texture_format() const
@@ -385,12 +457,28 @@ void sdl_backend::bind_index_buffer(SDL_GPURenderPass*          pass,
     SDL_BindGPUIndexBuffer(pass, &binding, element_size);
 }
 
+void sdl_backend::bind_vertex_storage_buffers(SDL_GPURenderPass*    pass,
+                                              Uint32                first_slot,
+                                              SDL_GPUBuffer* const* buffers,
+                                              Uint32 num_buffers)
+{
+    SDL_BindGPUVertexStorageBuffers(pass, first_slot, buffers, num_buffers);
+}
+
 void sdl_backend::draw_indexed_primitives(
     SDL_GPURenderPass* pass, Uint32 num_indices, Uint32 num_instances,
     Uint32 first_index, Sint32 vertex_offset, Uint32 first_instance)
 {
     SDL_DrawGPUIndexedPrimitives(pass, num_indices, num_instances, first_index,
                                  vertex_offset, first_instance);
+}
+
+void sdl_backend::draw_indexed_primitives_indirect(SDL_GPURenderPass* pass,
+                                                   SDL_GPUBuffer*      buffer,
+                                                   Uint32 offset,
+                                                   Uint32 draw_count)
+{
+    SDL_DrawGPUIndexedPrimitivesIndirect(pass, buffer, offset, draw_count);
 }
 
 void sdl_backend::draw_primitives(SDL_GPURenderPass* pass, Uint32 num_vertices,
@@ -406,6 +494,44 @@ void sdl_backend::push_vertex_uniform_data(SDL_GPUCommandBuffer* cmd_buf,
                                            Uint32 size)
 {
     SDL_PushGPUVertexUniformData(cmd_buf, slot, data, size);
+}
+
+SDL_GPUComputePass* sdl_backend::begin_compute_pass(
+    SDL_GPUCommandBuffer*                        cmd_buf,
+    const SDL_GPUStorageTextureReadWriteBinding* storage_textures,
+    Uint32                                       num_storage_textures,
+    const SDL_GPUStorageBufferReadWriteBinding*  storage_buffers,
+    Uint32                                       num_storage_buffers)
+{
+    return SDL_BeginGPUComputePass(cmd_buf, storage_textures,
+                                   num_storage_textures, storage_buffers,
+                                   num_storage_buffers);
+}
+
+void sdl_backend::end_compute_pass(SDL_GPUComputePass* pass)
+{
+    SDL_EndGPUComputePass(pass);
+}
+
+void sdl_backend::bind_compute_pipeline(SDL_GPUComputePass*     pass,
+                                        SDL_GPUComputePipeline* pipeline)
+{
+    SDL_BindGPUComputePipeline(pass, pipeline);
+}
+
+void sdl_backend::bind_compute_storage_buffers(SDL_GPUComputePass* pass,
+                                               Uint32 first_slot,
+                                               SDL_GPUBuffer* const* buffers,
+                                               Uint32                num_buffers)
+{
+    SDL_BindGPUComputeStorageBuffers(pass, first_slot, buffers, num_buffers);
+}
+
+void sdl_backend::dispatch_compute(SDL_GPUComputePass* pass,
+                                   Uint32 groupcount_x, Uint32 groupcount_y,
+                                   Uint32 groupcount_z)
+{
+    SDL_DispatchGPUCompute(pass, groupcount_x, groupcount_y, groupcount_z);
 }
 
 }  // namespace lumi

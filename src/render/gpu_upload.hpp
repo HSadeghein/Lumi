@@ -13,9 +13,9 @@ namespace lumi {
 // Free functions, not methods on a device wrapper: nothing here owns state
 // beyond the `device` passed in, so there is nothing for an object to add.
 
-// Uploads `size` bytes from `data` into `buffer`, starting at its offset 0.
+// Uploads `size` bytes from `data` into `buffer`, starting at `dst_offset`.
 void upload_to_gpu_buffer(SDL_GPUDevice* device, SDL_GPUBuffer* buffer,
-                          const void* data, Uint32 size);
+                          const void* data, Uint32 size, Uint32 dst_offset = 0);
 
 // Uploads `width` * `height` RGBA8 pixels from `pixels` into `texture`
 // (mip level 0, layer 0).

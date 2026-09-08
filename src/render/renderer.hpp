@@ -50,6 +50,19 @@ struct gpu_render_state {
     SDL_GPUGraphicsPipeline* mesh_pipeline   = nullptr;
     SDL_GPUBuffer*           vertex_buffer   = nullptr;
     SDL_GPUTransferBuffer*   transfer_buffer = nullptr;
+    // Per-draw object constants (model/normal_scale/base_color), one entry
+    // per indirect draw command, read by the mesh vertex shader as a storage
+    // buffer indexed by DrawID.
+    SDL_GPUBuffer*           object_storage_buffer          = nullptr;
+    SDL_GPUTransferBuffer*   object_storage_transfer_buffer = nullptr;
+    // SDL_GPUIndexedIndirectDrawCommand entries consumed by one
+    // draw_indexed_primitives_indirect call per frame.
+    SDL_GPUBuffer*           indirect_buffer          = nullptr;
+    SDL_GPUTransferBuffer*   indirect_transfer_buffer = nullptr;
+    // Sequential draw ids (0..MAX_INDIRECT_DRAWS-1), bound as an
+    // instance-rate vertex buffer so the vertex shader can index
+    // object_storage_buffer per draw. Filled once at init, never re-uploaded.
+    SDL_GPUBuffer*           draw_id_buffer = nullptr;
     // Depth buffer for the 3D world; (re)created to match the window size.
     SDL_GPUTexture*          depth_texture        = nullptr;
     Uint32                   depth_texture_width  = 0;
@@ -62,6 +75,10 @@ struct gpu_render_state {
     // Newest write time across the shared CPU/GPU headers. Every shader can
     // #include them, so a change there makes all stages stale at once.
     int64_t                  shared_header_stamp = 0;
+    // Set once by app_init after assets::load_mesh succeeds; INVALID_HANDLE
+    // when the player mesh failed to load, in which case the player draws as
+    // a box instead.
+    mesh_handle              player_mesh_handle = INVALID_HANDLE;
 };
 
 // Compiles the built-in shape shaders and builds the graphics pipeline used
@@ -78,9 +95,11 @@ void renderer_shutdown(sdl_backend& backend, gpu_render_state& state);
 // pipeline was replaced.
 bool renderer_reload_shaders(sdl_backend& backend, gpu_render_state& state);
 
-// Name the player mesh is registered under in `assets`; app_init loads the
-// glTF file into this slot. When it is missing the player falls back to the
-// procedural box, so the game still runs without its art.
+// Name app_init passes to assets::load_mesh for the player's glTF file, and
+// the resulting handle is stored in gpu_render_state::player_mesh_handle —
+// this name is never looked up again afterward. When the load fails the
+// player falls back to the procedural box, so the game still runs without
+// its art.
 inline constexpr const char* kPlayerMeshName = "player";
 
 // Renders one frame: builds the floor box in world space, uploads it to the

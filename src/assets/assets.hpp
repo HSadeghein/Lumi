@@ -1,17 +1,28 @@
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <string>
-#include <unordered_map>
 
 #include "assets/buffer_data.hpp"
 #include "assets/mesh_data.hpp"
 #include "assets/shader_data.hpp"
 #include "assets/texture_data.hpp"
+#include "core/handles.hpp"
 
 namespace lumi {
 
+// Fixed-capacity pools for every asset type: each is a std::array allocated
+// once, with load_* handing back a handle that is just the slot index. A
+// caller loads (or looks up) an asset once, keeps the handle, and every later
+// access is get_*(handle) — a direct pool[handle] read, no name lookup.
 class assets {
    public:
+    static constexpr size_t MAX_TEXTURES = 64;
+    static constexpr size_t MAX_SHADERS  = 64;
+    static constexpr size_t MAX_BUFFERS  = 64;
+    static constexpr size_t MAX_MESHES   = 64;
+
     assets()  = default;
     ~assets() = default;
 
@@ -21,40 +32,63 @@ class assets {
     assets& operator=(assets&&)      = default;
 
     // Textures — decoded via stb_image, stored as raw RGBA pixels
-    [[nodiscard]] bool  load_texture(const std::string& name,
-                                     const std::string& path);
-    texture_data*       get_texture(const std::string& name);
-    const texture_data* get_texture(const std::string& name) const;
-    void                unload_texture(const std::string& name);
+    texture_handle       load_texture(const std::string& name,
+                                      const std::string& path);
+    texture_data*        get_texture(texture_handle handle);
+    const texture_data*  get_texture(texture_handle handle) const;
+    void                 unload_texture(texture_handle handle);
 
     // Shaders — raw compiled bytecode (SPIR-V, DXBC, etc.)
-    [[nodiscard]] bool load_shader(const std::string& name,
-                                   const std::string& path);
-    shader_data*       get_shader(const std::string& name);
-    const shader_data* get_shader(const std::string& name) const;
-    void               unload_shader(const std::string& name);
+    shader_handle       load_shader(const std::string& name,
+                                    const std::string& path);
+    shader_data*        get_shader(shader_handle handle);
+    const shader_data*  get_shader(shader_handle handle) const;
+    void                unload_shader(shader_handle handle);
 
     // Buffers — raw binary data (vertex, index, uniform, etc.)
-    [[nodiscard]] bool load_buffer(const std::string& name,
-                                   const std::string& path);
-    buffer_data*       get_buffer(const std::string& name);
-    const buffer_data* get_buffer(const std::string& name) const;
-    void               unload_buffer(const std::string& name);
+    buffer_handle       load_buffer(const std::string& name,
+                                    const std::string& path);
+    buffer_data*        get_buffer(buffer_handle handle);
+    const buffer_data*  get_buffer(buffer_handle handle) const;
+    void                unload_buffer(buffer_handle handle);
 
     // Meshes — glTF/GLB models flattened into one vertex/index buffer pair
-    [[nodiscard]] bool load_mesh(const std::string& name,
-                                 const std::string& path);
-    mesh_data*         get_mesh(const std::string& name);
-    const mesh_data*   get_mesh(const std::string& name) const;
-    void               unload_mesh(const std::string& name);
+    mesh_handle       load_mesh(const std::string& name, const std::string& path);
+    mesh_data*        get_mesh(mesh_handle handle);
+    const mesh_data*  get_mesh(mesh_handle handle) const;
+    void              unload_mesh(mesh_handle handle);
 
     void clear();
 
    private:
-    std::unordered_map<std::string, texture_data> textures_;
-    std::unordered_map<std::string, shader_data>  shaders_;
-    std::unordered_map<std::string, buffer_data>  buffers_;
-    std::unordered_map<std::string, mesh_data>    meshes_;
+    // Returns the slot for `name` (loaded already or free), and whether it
+    // was already loaded. Grows m_*_count only when a genuinely new slot is
+    // handed out.
+    texture_handle find_or_alloc_texture(const std::string& name, bool& found);
+    shader_handle  find_or_alloc_shader(const std::string& name, bool& found);
+    buffer_handle  find_or_alloc_buffer(const std::string& name, bool& found);
+    mesh_handle    find_or_alloc_mesh(const std::string& name, bool& found);
+
+    texture_handle find_texture(const std::string& name) const;
+    shader_handle  find_shader(const std::string& name) const;
+    buffer_handle  find_buffer(const std::string& name) const;
+    mesh_handle    find_mesh(const std::string& name) const;
+
+    std::array<std::string, MAX_TEXTURES>  m_texture_names{};
+    std::array<texture_data, MAX_TEXTURES> m_textures{};
+    size_t                                 m_texture_count = 0;
+
+    std::array<std::string, MAX_SHADERS> m_shader_names{};
+    std::array<shader_data, MAX_SHADERS> m_shaders{};
+    size_t                               m_shader_count = 0;
+
+    std::array<std::string, MAX_BUFFERS> m_buffer_names{};
+    std::array<buffer_data, MAX_BUFFERS> m_buffers{};
+    size_t                               m_buffer_count = 0;
+
+    std::array<std::string, MAX_MESHES> m_mesh_names{};
+    std::array<mesh_data, MAX_MESHES>   m_meshes{};
+    size_t                              m_mesh_count = 0;
 };
 
 }  // namespace lumi

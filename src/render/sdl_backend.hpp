@@ -47,16 +47,28 @@ class sdl_backend : public backend {
     SDL_GPUShader* compile_graphics_shader_hlsl(
         std::string const& source, std::string const& entry_point,
         SDL_ShaderCross_ShaderStage stage, uint32_t num_uniform_buffers,
-        std::string const& include_dir = {},
-        std::string const& debug_name  = {});
+        uint32_t num_storage_buffers = 0, std::string const& include_dir = {},
+        std::string const& debug_name = {});
 
     // Same, but reads the HLSL from `file_name` inside get_shader_dir() and
     // always resolves #include against get_shader_include_dir(). Returns
     // nullptr (after logging) if the file cannot be read.
     SDL_GPUShader* compile_graphics_shader_hlsl_file(
         std::string const& file_name, std::string const& entry_point,
-        SDL_ShaderCross_ShaderStage stage, uint32_t num_uniform_buffers);
+        SDL_ShaderCross_ShaderStage stage, uint32_t num_uniform_buffers,
+        uint32_t num_storage_buffers = 0);
     void release_shader(SDL_GPUShader* shader);
+
+    // Reads HLSL from `file_name` inside get_shader_dir(), resolving #include
+    // against get_shader_include_dir(), and compiles it straight to a compute
+    // pipeline. Unlike compile_graphics_shader_hlsl_file, the caller doesn't
+    // pass resource counts: SDL_ShaderCross_ReflectComputeSPIRV reads them
+    // straight off the compiled SPIR-V, which compute pipelines support and
+    // graphics shader objects don't. Returns nullptr (after logging) if the
+    // file can't be read or either compile step fails.
+    SDL_GPUComputePipeline* compile_compute_pipeline_hlsl_file(
+        std::string const& file_name, std::string const& entry_point);
+    void release_compute_pipeline(SDL_GPUComputePipeline* pipeline);
 
     // ---- Pipelines ---------------------------------------------------------
     SDL_GPUTextureFormat get_swapchain_texture_format() const;
@@ -110,14 +122,47 @@ class sdl_backend : public backend {
     void bind_index_buffer(SDL_GPURenderPass*          pass,
                            const SDL_GPUBufferBinding& binding,
                            SDL_GPUIndexElementSize     element_size);
+    // Storage buffers readable from the vertex stage (e.g. per-draw object
+    // constants indexed by an instance-rate draw id), bound starting at
+    // `first_slot` — the register space HLSL vertex storage buffers share
+    // with samplers/storage textures, separate from uniform buffer slots.
+    void bind_vertex_storage_buffers(SDL_GPURenderPass* pass, Uint32 first_slot,
+                                     SDL_GPUBuffer* const* buffers,
+                                     Uint32                num_buffers);
     void draw_indexed_primitives(SDL_GPURenderPass* pass, Uint32 num_indices,
                                  Uint32 num_instances, Uint32 first_index,
                                  Sint32 vertex_offset, Uint32 first_instance);
+    // Issues `draw_count` indexed draws read from `SDL_GPUIndexedIndirectDrawCommand`
+    // entries packed in `buffer` starting at `offset` bytes — one bind, many
+    // draws, each with its own index/vertex range and first_instance.
+    void draw_indexed_primitives_indirect(SDL_GPURenderPass* pass,
+                                          SDL_GPUBuffer* buffer, Uint32 offset,
+                                          Uint32 draw_count);
     void draw_primitives(SDL_GPURenderPass* pass, Uint32 num_vertices,
                          Uint32 num_instances, Uint32 first_vertex,
                          Uint32 first_instance);
     void push_vertex_uniform_data(SDL_GPUCommandBuffer* cmd_buf, Uint32 slot,
                                   const void* data, Uint32 size);
+
+    // A compute pass takes read-write storage bindings instead of color/depth
+    // targets, so it gets its own begin/end pair rather than reusing
+    // begin_render_pass - the two are never interchangeable at a call site,
+    // since the caller always knows statically which kind of work it's doing.
+    SDL_GPUComputePass* begin_compute_pass(
+        SDL_GPUCommandBuffer*                        cmd_buf,
+        const SDL_GPUStorageTextureReadWriteBinding* storage_textures,
+        Uint32                                       num_storage_textures,
+        const SDL_GPUStorageBufferReadWriteBinding*  storage_buffers,
+        Uint32                                       num_storage_buffers);
+    void end_compute_pass(SDL_GPUComputePass* pass);
+    void bind_compute_pipeline(SDL_GPUComputePass*     pass,
+                               SDL_GPUComputePipeline* pipeline);
+    void bind_compute_storage_buffers(SDL_GPUComputePass* pass,
+                                      Uint32 first_slot,
+                                      SDL_GPUBuffer* const* buffers,
+                                      Uint32                num_buffers);
+    void dispatch_compute(SDL_GPUComputePass* pass, Uint32 groupcount_x,
+                         Uint32 groupcount_y, Uint32 groupcount_z);
 
    private:
     SDL_Window*    m_window = nullptr;

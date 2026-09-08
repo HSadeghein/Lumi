@@ -64,6 +64,24 @@ set(ENABLE_SPIRV_CODEGEN ON CACHE BOOL "" FORCE)
 add_subdirectory(extern/SDL_shadercross EXCLUDE_FROM_ALL)
 # set_directory_properties(PROPERTIES COMPILE_OPTIONS "${LUMI_SAVED_COMPILE_OPTIONS}")
 
+# Dear ImGui is vendored as a git submodule (extern/imgui), pinned to a release
+# tag rather than tracking a branch — a UI library has no reason to float to
+# whatever's newest on every `submodule update --remote`. It ships no
+# CMakeLists of its own, so the target is built by hand: core sources plus
+# just the two backends this project actually uses (SDL3 for
+# window/input, SDL_GPU for rendering). imgui_demo.cpp is deliberately
+# excluded — nothing here uses the demo window.
+add_library(ImGui STATIC
+    extern/imgui/imgui.cpp
+    extern/imgui/imgui_draw.cpp
+    extern/imgui/imgui_tables.cpp
+    extern/imgui/imgui_widgets.cpp
+    extern/imgui/backends/imgui_impl_sdl3.cpp
+    extern/imgui/backends/imgui_impl_sdlgpu3.cpp
+)
+target_include_directories(ImGui PUBLIC extern/imgui extern/imgui/backends)
+target_link_libraries(ImGui PUBLIC SDL3::SDL3-static)
+
 # Engine: SDL backend, rendering, assets, and input. Platform/GPU-facing code
 # that knows nothing about this specific game; games link against it and only
 # provide gameplay logic (game.cpp) and the App/main wiring.
@@ -74,6 +92,7 @@ add_library(Lumi STATIC
     src/render/render_resources.cpp
     src/render/gpu_upload.cpp
     src/render/sdl_backend.cpp
+    src/render/imgui_overlay.cpp
     src/assets/assets.cpp
     src/assets/texture_data.cpp
     src/assets/shader_data.cpp
@@ -100,7 +119,7 @@ target_include_directories(Lumi PUBLIC src ${stb_SOURCE_DIR} ${tinygltf_SOURCE_D
 target_compile_definitions(Lumi PRIVATE
     LUMI_SHADER_SOURCE_DIR="${CMAKE_SOURCE_DIR}/assets/shaders"
     LUMI_SHADER_INCLUDE_SOURCE_DIR="${CMAKE_SOURCE_DIR}/src/shared")
-target_link_libraries(Lumi PUBLIC SDL3::SDL3-static SDL3_shadercross::SDL3_shadercross)
+target_link_libraries(Lumi PUBLIC SDL3::SDL3-static SDL3_shadercross::SDL3_shadercross ImGui)
 
 add_executable(TestSDL
     src/main.cpp

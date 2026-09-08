@@ -17,17 +17,17 @@ class texture_data {
     texture_data(texture_data&&)                 = default;
     texture_data& operator=(texture_data&&)      = default;
 
-    uint32_t width()    const;
-    uint32_t height()   const;
-    uint8_t  channels() const;
+    uint32_t                    width() const;
+    uint32_t                    height() const;
+    uint8_t                     channels() const;
     const std::vector<uint8_t>& pixels() const;
-    bool is_valid() const;
+    bool                        is_valid() const;
 
    private:
-    uint32_t             width_    = 0;
-    uint32_t             height_   = 0;
-    uint8_t              channels_ = 0;
-    std::vector<uint8_t> pixels_;
+    uint32_t             m_width    = 0;
+    uint32_t             m_height   = 0;
+    uint8_t              m_channels = 0;
+    std::vector<uint8_t> m_pixels;
 };
 
 }  // namespace lumi
