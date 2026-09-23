@@ -1,6 +1,9 @@
 /build
 /build_compile_commands
 
+# Prebuilt dependencies (scripts/build_deps.ps1) and their build tree.
+/third_party
+/deps-build
 
 compile_commands.json
 

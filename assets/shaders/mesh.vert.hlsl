@@ -24,6 +24,7 @@ struct Output
 {
     float4 Color : TEXCOORD0;
     float3 Normal : TEXCOORD1;
+    float Lighting : TEXCOORD2;
     float4 Position : SV_Position;
 };
 
@@ -38,5 +39,6 @@ Output main(Input input)
     // transpose reduces to dividing each axis by its scale.
     output.Normal = normalize(input.Normal * object.normal_scale.xyz);
     output.Color = input.Color * object.base_color;
+    output.Lighting = object.normal_scale.w;
     return output;
 }

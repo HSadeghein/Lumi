@@ -46,7 +46,8 @@ class render_resources {
     // level-load-time content) and passes the exact totals in. Meshes loaded
     // later that were not accounted for will fail to upload once the arena
     // fills; that content belongs behind a separate, dynamically-sized path
-    // rather than sharing this one.
+    // rather than sharing this one. Room for unit_box() is added on top, so
+    // the caller only counts its own meshes.
     render_resources(sdl_backend& backend, uint32_t vertex_capacity,
                      uint32_t index_capacity);
     ~render_resources();
@@ -70,12 +71,23 @@ class render_resources {
                                         shader_handle             handle,
                                         const shader_upload_desc& desc);
 
+    // Built-in unit cube spanning (0,0,0)-(1,1,1), one primitive, uploaded by
+    // the constructor. Boxes are drawn as this mesh through the mesh pipeline,
+    // scaled and placed by their object constants. Its vertex colours carry a
+    // fixed per-face brightness, so it reads as solid when drawn unlit.
+    // index_count is 0 if the upload failed.
+    const gpu_mesh& unit_box() const { return m_unit_box; }
+
     // Backs every gpu_mesh's base_vertex/base_index — bind these once and
     // every uploaded mesh's primitives draw out of them.
     SDL_GPUBuffer* vertex_arena() const { return m_vertex_arena; }
     SDL_GPUBuffer* index_arena() const { return m_index_arena; }
 
    private:
+    // Bump-allocates `data`'s geometry into the arenas and fills `out`.
+    // Returns false, leaving `out` untouched, when the arenas are full.
+    bool upload_mesh(const mesh_data& data, gpu_mesh& out);
+
     sdl_backend& m_backend;
 
     // One slot per possible handle, same capacity as the matching assets pool
@@ -84,6 +96,7 @@ class render_resources {
     std::array<SDL_GPUTexture*, assets::MAX_TEXTURES> m_textures{};
     std::array<SDL_GPUShader*, assets::MAX_SHADERS>   m_shaders{};
     std::array<gpu_mesh, assets::MAX_MESHES>          m_meshes{};
+    gpu_mesh                                          m_unit_box;
 
     // Shared bump-allocated arenas every uploaded mesh's geometry lives in.
     SDL_GPUBuffer* m_vertex_arena    = nullptr;

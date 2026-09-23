@@ -6,18 +6,41 @@ include(FetchContent)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# clangd and other editor tooling read compile_commands.json. .vscode/settings.json
+# asks CMake Tools for the same thing, but setting it here means a plain terminal
+# configure produces it as well, so the tooling does not depend on a gitignored file.
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
 find_package(Vulkan REQUIRED)
 
-FetchContent_Declare(
-    SDL3
-    GIT_REPOSITORY https://github.com/libsdl-org/SDL
-    GIT_TAG release-3.4.4
-    GIT_SHALLOW TRUE
-)
-set(SDL_VULKAN OFF CACHE BOOL "" FORCE)
-set(SDL_STATIC ON CACHE BOOL "" FORCE)
-set(SDL_SHARED OFF CACHE BOOL "" FORCE)
-FetchContent_MakeAvailable(SDL3)
+# -----------------------------------------------------------------------------
+# Prebuilt dependencies: SDL3 and SDL_shadercross.
+#
+# These are configured, built and installed once into third_party/ by
+# scripts/build_deps.ps1, and consumed here with find_package. They are not
+# add_subdirectory'd into this project because together they dominate configure
+# time: SDL_shadercross pulls in SPIRV-Cross, SPIRV-Tools and the
+# DirectXShaderCompiler LLVM fork, whose CMakeLists run hundreds of compiler
+# probes, and SDL3's file(GLOB ... CONFIGURE_DEPENDS) made CMake re-run on
+# essentially every build.
+#
+# See deps/CMakeLists.txt for the build side of the split.
+# -----------------------------------------------------------------------------
+set(LUMI_DEPS_PREFIX "${CMAKE_CURRENT_SOURCE_DIR}/third_party"
+    CACHE PATH "Install prefix of the prebuilt dependency tree")
+
+list(PREPEND CMAKE_PREFIX_PATH "${LUMI_DEPS_PREFIX}")
+
+if(NOT EXISTS "${LUMI_DEPS_PREFIX}/cmake/SDL3Config.cmake")
+    message(FATAL_ERROR
+        "Prebuilt dependencies not found in ${LUMI_DEPS_PREFIX}.\n"
+        "Build them once with:\n"
+        "    pwsh -File scripts/build_deps.ps1\n"
+        "or point -DLUMI_DEPS_PREFIX=... at an existing install prefix.")
+endif()
+
+find_package(SDL3 CONFIG REQUIRED)
+find_package(SDL3_shadercross CONFIG REQUIRED)
 
 FetchContent_Declare(
     stb
@@ -40,29 +63,22 @@ set(TINYGLTF3_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(TINYGLTF3_INSTALL OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(tinygltf)
 
-# SDL_shadercross is vendored as a git submodule (extern/SDL_shadercross) instead of
-# FetchContent so its nested submodules (SPIRV-Cross, SPIRV-Tools, DirectXShaderCompiler)
-# can be managed with `git submodule update --init --recursive`.
-set(SDLSHADERCROSS_VENDORED ON CACHE BOOL "" FORCE)
-set(SDLSHADERCROSS_SPIRVCROSS_SHARED OFF CACHE BOOL "" FORCE)
-set(SDLSHADERCROSS_DXC ON CACHE BOOL "" FORCE)
-# Required for SDL_ShaderCross_CompileSPIRVFromHLSL: the vendored DXC must be built
-# with SPIR-V codegen support, or HLSL->SPIRV compilation fails at runtime.
-set(ENABLE_SPIRV_CODEGEN ON CACHE BOOL "" FORCE)
-# DXC's LLVM CMake hands clang-cl the GNU-style "-Wall", but clang-cl parses that as
-# MSVC's /Wall, which is clang's -Weverything; DXC then forces /WX on Debug builds, so
-# every vendored LLVM header trips something (-Wc++98-compat, -Wsign-conversion, ...)
-# and the build dies. Nothing here consumes DXC's warnings, so turn them off and stop
-# its /WX from promoting whatever clang still reports by default (-Wswitch, ...).
-# The -Wno-error is scoped to the vendored tree by restoring COMPILE_OPTIONS after.
-# set(LLVM_ENABLE_WARNINGS OFF CACHE BOOL "" FORCE)
-# get_directory_property(LUMI_SAVED_COMPILE_OPTIONS COMPILE_OPTIONS)
-# add_compile_options(-Wno-error)
-# EXCLUDE_FROM_ALL keeps shadercross.exe, dxc.exe, the spirv-* CLI tools and the
-# SPIRV-Tools examples out of the default build target; the static lib and
-# dxcompiler/dxil DLLs are still built because Lumi links them.
-add_subdirectory(extern/SDL_shadercross EXCLUDE_FROM_ALL)
-# set_directory_properties(PROPERTIES COMPILE_OPTIONS "${LUMI_SAVED_COMPILE_OPTIONS}")
+# EnTT is the entity/component store the simulation layer is built on. Fetched
+# rather than vendored as a submodule so a fresh clone builds without an extra
+# `git submodule` step; pinned to a 3.x tag because the component/system code
+# in src/sim uses the 3.x API surface.
+FetchContent_Declare(
+    entt
+    GIT_REPOSITORY https://github.com/skypjack/entt
+    GIT_TAG v3.16.0
+    GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(entt)
+
+# SDL_shadercross (and the vendored SPIRV-Cross / SPIRV-Tools / DirectXShaderCompiler
+# it needs) is built by the deps project, not here. The options that drive it --
+# SDLSHADERCROSS_VENDORED, SDLSHADERCROSS_DXC, ENABLE_SPIRV_CODEGEN and friends --
+# live in deps/CMakeLists.txt.
 
 # Dear ImGui is vendored as a git submodule (extern/imgui), pinned to a release
 # tag rather than tracking a branch — a UI library has no reason to float to
@@ -82,14 +98,16 @@ add_library(ImGui STATIC
 target_include_directories(ImGui PUBLIC extern/imgui extern/imgui/backends)
 target_link_libraries(ImGui PUBLIC SDL3::SDL3-static)
 
-# Engine: SDL backend, rendering, assets, and input. Platform/GPU-facing code
-# that knows nothing about this specific game; games link against it and only
-# provide gameplay logic (game.cpp) and the App/main wiring.
+# Engine: SDL backend, rendering, assets, input, and the simulation layer.
+# Games link against it and provide only their own content (spawning entities,
+# world bounds) plus the App/main wiring.
 add_library(Lumi STATIC
     src/input/input.cpp
     src/render/renderer.cpp
     src/render/camera.cpp
     src/render/render_resources.cpp
+    src/render/frame_state.cpp
+    src/render/upload_arena.cpp
     src/render/gpu_upload.cpp
     src/render/sdl_backend.cpp
     src/render/imgui_overlay.cpp
@@ -101,6 +119,10 @@ add_library(Lumi STATIC
     src/assets/mesh_data.cpp
     src/assets/gltf.cpp
     ${tinygltf_SOURCE_DIR}/tiny_gltf_v3.c
+    src/sim/world.cpp
+    src/sim/systems.cpp
+    src/sim/schedule.cpp
+    src/sim/extract_render_list.cpp
 )
 
 # tinygltf v3 is C11; only the .c file is affected by these.
@@ -119,12 +141,12 @@ target_include_directories(Lumi PUBLIC src ${stb_SOURCE_DIR} ${tinygltf_SOURCE_D
 target_compile_definitions(Lumi PRIVATE
     LUMI_SHADER_SOURCE_DIR="${CMAKE_SOURCE_DIR}/assets/shaders"
     LUMI_SHADER_INCLUDE_SOURCE_DIR="${CMAKE_SOURCE_DIR}/src/shared")
-target_link_libraries(Lumi PUBLIC SDL3::SDL3-static SDL3_shadercross::SDL3_shadercross ImGui)
+target_link_libraries(Lumi PUBLIC SDL3::SDL3-static SDL3_shadercross::SDL3_shadercross
+                                 ImGui EnTT::EnTT)
 
 add_executable(TestSDL
     src/main.cpp
     src/app/app.cpp
-    src/game/game.cpp
 )
 
 target_link_libraries(TestSDL PRIVATE Lumi)
@@ -162,7 +184,9 @@ add_custom_command(TARGET TestSDL POST_BUILD
 
 if(WIN32)
     # Ensure runtime uses the vendored DXC built with SPIR-V codegen support.
-    set(DXC_RUNTIME_BIN_DIR "${CMAKE_BINARY_DIR}/extern/SDL_shadercross/external/DirectXShaderCompiler/bin")
+    # scripts/build_deps.ps1 installs it into the deps prefix's bin/ directory
+    # along with the rest of the prebuilt dependency tree.
+    set(DXC_RUNTIME_BIN_DIR "${LUMI_DEPS_PREFIX}/bin")
     add_custom_command(TARGET TestSDL POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${DXC_RUNTIME_BIN_DIR}/dxcompiler.dll"

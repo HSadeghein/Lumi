@@ -1,8 +1,8 @@
 #pragma once
 
 #include "core/math.hpp"
-#include "game/game.hpp"
 #include "input/input.hpp"
+#include "render/render_list.hpp"
 #include "shared/camera_constants.h"
 
 namespace lumi {
@@ -49,13 +49,16 @@ struct camera {
     float4x4 view_projection = float4x4::identity();
 };
 
-// Either frames the player (fixed-angle mode, cam.free_mode == false) or moves
-// the camera from mouse look and the fly_* keys (free-fly mode), then fills in
-// the camera's derived placement and matrices for this frame. cam.free_mode
-// itself is toggled by the caller (see app_run), not by this function.
-// delta_seconds is real elapsed time, not the fixed simulation step, so flying
-// stays smooth regardless of the simulation rate.
-void camera_update(camera& cam, const game_state& game,
+// Either frames `focus` (fixed-angle mode, cam.free_mode == false) or moves the
+// camera from mouse look and the fly_* keys (free-fly mode), then fills in the
+// camera's derived placement and matrices for this frame. cam.free_mode itself
+// is toggled by the caller (see app_run), not by this function.
+//
+// `focus` is pure data rather than the simulation state, which is what keeps
+// the renderer from having to know what a player is. delta_seconds is real
+// elapsed time, not the fixed simulation step, so flying stays smooth
+// regardless of the simulation rate.
+void camera_update(camera& cam, const camera_focus& focus,
                    const input_state& input, float delta_seconds,
                    float viewport_width, float viewport_height);
 

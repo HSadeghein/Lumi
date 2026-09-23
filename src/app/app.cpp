@@ -6,6 +6,8 @@
 
 #include "render/imgui_overlay.hpp"
 #include "render/renderer.hpp"
+#include "sim/extract_render_list.hpp"
+#include "sim/schedule.hpp"
 
 namespace {
 
@@ -13,40 +15,114 @@ namespace {
 // the last frame happened to take. Gameplay then behaves identically on every
 // machine: integration error scales with the step, so a variable step makes
 // jump height, acceleration and fall speed depend on the display rate.
-constexpr float kFixedDeltaSeconds = 1.0f / 60.0f;
+constexpr float FIXED_DELTA_SECONDS = 1.0f / 60.0f;
 
 // Upper bound on the real time one frame may contribute. A breakpoint, a window
 // drag or a display sleep can stall the process for seconds; without this the
 // next frame would try to simulate all of it and objects would jump far enough
 // to pass straight through geometry.
-constexpr float kMaxFrameSeconds = 0.25f;
+constexpr float MAX_FRAME_SECONDS = 0.25f;
 
 // Cap on simulation steps per frame. If the machine cannot keep up, the
 // simulation is allowed to fall behind real time rather than queueing ever more
 // work into each frame, which would make the next frame slower still.
-constexpr int kMaxStepsPerFrame = 5;
+constexpr int MAX_STEPS_PER_FRAME = 5;
 
-float get_frame_delta_seconds(Uint64& previous_ticks)
-{
-    const uint64_t current_ticks = lumi::sdl_backend::get_ticks();
-    const float    delta =
-        static_cast<float>(current_ticks - previous_ticks) / 1000.0f;
-    previous_ticks = current_ticks;
-    return delta > 0.0f ? std::clamp(delta, 0.0f, kMaxFrameSeconds) : 0.016f;
-}
+// How much the scene may draw in one frame. The renderer's per-frame buffers
+// are sized from this, so it is the one place to raise when a busier level
+// starts logging dropped draws.
+constexpr lumi::frame_config FRAME_CONFIG{};
 
-// Blends two simulation states for display only. The result is a position that
-// never existed in the simulation: it sits between the last two steps, which is
-// what keeps motion smooth when the display rate is not a multiple of the
-// simulation rate. Never fed back into the simulation.
-game_state lerp_game_state(const game_state& previous,
-                           const game_state& current, float alpha)
+// The starting level, expressed as spawn calls rather than as a struct the
+// renderer knows how to read. All of it is simulation data; the renderer only
+// finds out about it through extract_render_list.
+constexpr lumi::world_bounds LEVEL_BOUNDS{0.0f, 2400.0f};
+constexpr lumi::float3       FLOOR_POSITION{0.0f, -80.0f, -100.0f};
+constexpr lumi::float3       FLOOR_SIZE{2400.0f, 80.0f, 200.0f};
+constexpr lumi::float4       FLOOR_COLOR{0.31373f, 0.31373f, 0.31373f, 1.0f};
+constexpr lumi::float3       PLAYER_POSITION{120.0f, 336.0f, -12.0f};
+constexpr lumi::float3       PLAYER_SIZE{48.0f, 48.0f, 48.0f};
+constexpr lumi::float4       PLAYER_COLOR{0.86275f, 0.31373f, 0.31373f, 1.0f};
+
+// Scenery palette. Deliberately dark and desaturated so it reads as background,
+// and far enough from the floor's grey that panning is unmistakable.
+constexpr lumi::float4 BACKDROP_COLOR_DARK{0.13725f, 0.15294f, 0.21961f, 1.0f};
+constexpr lumi::float4 BACKDROP_COLOR_LIGHT{0.20392f, 0.23529f, 0.31373f, 1.0f};
+constexpr lumi::float4 PLATFORM_COLOR{0.44314f, 0.40784f, 0.35294f, 1.0f};
+
+// A static piece of scenery. `position` is the box's min corner, matching
+// transform/spawn_box, and `size` its full extent.
+struct scenery_box {
+    lumi::float3 position;
+    lumi::float3 size;
+    lumi::float4 color;
+};
+
+// Why the level has scenery at all: the camera tracks the player 1:1 once they
+// clear the level's left edge, and the floor is one flat, untextured slab.
+// With no landmarks the viewport renders pixel-identical frames while it pans,
+// so the player looks stuck even though their position keeps increasing. These
+// are the landmarks that make the camera's motion legible.
+//
+// Backdrop: buildings well behind the play plane (z = -300, beyond the floor's
+// -100..100). Non-solid, so the collision system never sees them.
+//
+// Note the projection is orthographic, so depth does NOT change how fast
+// something slides across the screen - there is no true parallax here, and a
+// building at z = -300 tracks the player at exactly the same rate as a platform
+// at z = -12. What sells the depth is vertical: the camera's 25 degree tilt maps
+// a more distant object to a higher screen position, so this row reads as a
+// skyline sitting above the floor's horizon.
+//
+// The bases are sunk to y = -140 rather than rested on y = 0. Measured against
+// the real projection, a base at y = 0 lands ~55 px ABOVE the floor's back
+// horizon and the buildings look like they are floating in the sky; at -140 the
+// base falls below that horizon and the floor occludes it, so the landscape
+// reads as rooted. Heights are held to ~300 so the tops stay on screen (the
+// tallest reaches roughly a third of the way down from the top edge).
+constexpr scenery_box BACKDROP_BOXES[] = {
+    {{110.0f, -140.0f, -300.0f}, {150.0f, 170.0f, 60.0f}, BACKDROP_COLOR_DARK},
+    {{320.0f, -140.0f, -300.0f}, {120.0f, 260.0f, 60.0f}, BACKDROP_COLOR_LIGHT},
+    {{500.0f, -140.0f, -300.0f}, {170.0f, 130.0f, 60.0f}, BACKDROP_COLOR_DARK},
+    {{730.0f, -140.0f, -300.0f}, {140.0f, 215.0f, 60.0f}, BACKDROP_COLOR_LIGHT},
+    {{950.0f, -140.0f, -300.0f}, {130.0f, 300.0f, 60.0f}, BACKDROP_COLOR_DARK},
+    {{1180.0f, -140.0f, -300.0f},
+     {180.0f, 150.0f, 60.0f},
+     BACKDROP_COLOR_LIGHT},
+    {{1420.0f, -140.0f, -300.0f}, {150.0f, 240.0f, 60.0f}, BACKDROP_COLOR_DARK},
+    {{1640.0f, -140.0f, -300.0f},
+     {130.0f, 185.0f, 60.0f},
+     BACKDROP_COLOR_LIGHT},
+    {{1860.0f, -140.0f, -300.0f}, {160.0f, 275.0f, 60.0f}, BACKDROP_COLOR_DARK},
+    {{2100.0f, -140.0f, -300.0f},
+     {170.0f, 160.0f, 60.0f},
+     BACKDROP_COLOR_LIGHT},
+    {{2320.0f, -140.0f, -300.0f}, {140.0f, 230.0f, 60.0f}, BACKDROP_COLOR_DARK},
+};
+
+// Foreground: solid ledges on the play plane, which the player can stand on and
+// has to climb over. Every top is kept under the jump apex
+// (jump_speed^2 / 2*gravity = 520^2 / 2800 = ~97 units) so none of them can
+// corner the player - a solid box taller than a jump would be an impassable
+// wall, since collision resolves x and there is no way around it.
+constexpr scenery_box PLATFORM_BOXES[] = {
+    {{300.0f, 0.0f, -12.0f}, {110.0f, 48.0f, 48.0f}, PLATFORM_COLOR},
+    {{520.0f, 0.0f, -12.0f}, {110.0f, 72.0f, 48.0f}, PLATFORM_COLOR},
+    {{880.0f, 0.0f, -12.0f}, {140.0f, 56.0f, 48.0f}, PLATFORM_COLOR},
+    {{1250.0f, 0.0f, -12.0f}, {120.0f, 64.0f, 48.0f}, PLATFORM_COLOR},
+    {{1600.0f, 0.0f, -12.0f}, {140.0f, 48.0f, 48.0f}, PLATFORM_COLOR},
+    {{1950.0f, 0.0f, -12.0f}, {160.0f, 72.0f, 48.0f}, PLATFORM_COLOR},
+};
+
+// Real seconds since the previous frame, and the new timestamp to compare
+// against next time. Reading the clock once per frame and passing the elapsed
+// time down keeps simulation and rendering agreed on how much time passed.
+[[nodiscard]] float get_frame_delta_seconds(Uint64& previous_ticks)
 {
-    game_state view = current;
-    view.player.x = std::lerp(previous.player.x, current.player.x, alpha);
-    view.player.y = std::lerp(previous.player.y, current.player.y, alpha);
-    view.player.z = std::lerp(previous.player.z, current.player.z, alpha);
-    return view;
+    const Uint64 now     = lumi::sdl_backend::get_ticks();
+    const Uint64 elapsed = now - previous_ticks;
+    previous_ticks       = now;
+    return static_cast<float>(elapsed) / 1000.0f;
 }
 
 }  // namespace
@@ -66,7 +142,7 @@ bool app_init(app_state& app)
         return false;
     }
 
-    if (!lumi::renderer_init(app.backend, app.render_state)) {
+    if (!lumi::renderer_init(app.backend, app.render_state, FRAME_CONFIG)) {
         SDL_Log("renderer_init failed");
         return false;
     }
@@ -75,13 +151,12 @@ bool app_init(app_state& app)
     // to exactly what this static, level-load-time content needs, rather than
     // a guessed capacity. Resolved against the executable's directory rather
     // than the working directory, since CMake stages art/ next to the binary
-    // and the game may be launched from anywhere. A missing model is not
-    // fatal — the renderer draws the player as a box instead.
+    // and the game may be launched from anywhere.
     const std::string player_mesh_path =
         lumi::sdl_backend::get_base_path() + "art/meshes/Cube.glb";
-    app.render_state.player_mesh_handle =
-        app.assets.load_mesh(lumi::kPlayerMeshName, player_mesh_path);
-    if (app.render_state.player_mesh_handle == lumi::INVALID_HANDLE) {
+    const lumi::mesh_handle player_mesh =
+        app.assets.load_mesh(lumi::PLAYER_MESH_NAME, player_mesh_path);
+    if (player_mesh == lumi::INVALID_HANDLE) {
         SDL_Log("Could not load player mesh '%s'; falling back to a box",
                 player_mesh_path.c_str());
     }
@@ -92,16 +167,36 @@ bool app_init(app_state& app)
     uint32_t vertex_capacity = 0;
     uint32_t index_capacity  = 0;
     if (const lumi::mesh_data* player_mesh_data =
-            app.assets.get_mesh(app.render_state.player_mesh_handle)) {
-        vertex_capacity += static_cast<uint32_t>(player_mesh_data->vertices().size());
-        index_capacity  += static_cast<uint32_t>(player_mesh_data->indices().size());
+            app.assets.get_mesh(player_mesh)) {
+        vertex_capacity +=
+            static_cast<uint32_t>(player_mesh_data->vertices().size());
+        index_capacity +=
+            static_cast<uint32_t>(player_mesh_data->indices().size());
     }
 
     // render_resources acquires the GPU device here; destructor releases all handles.
     app.resources = std::make_unique<lumi::render_resources>(
         app.backend, vertex_capacity, index_capacity);
 
-    game_init(app.game);
+    // The level itself: entities instead of the fields the renderer used to
+    // read directly. The floor is a solid box; the scenery around it is what
+    // makes camera movement visible; the player is a box that the
+    // control/gravity/integrate/collision systems pick up by its components.
+    app.world.bounds = LEVEL_BOUNDS;
+    lumi::spawn_box(app.world, FLOOR_POSITION, FLOOR_SIZE, FLOOR_COLOR);
+
+    for (const scenery_box& box : BACKDROP_BOXES)
+        lumi::spawn_box(app.world, box.position, box.size, box.color,
+                        /*solid=*/false);
+
+    for (const scenery_box& box : PLATFORM_BOXES)
+        lumi::spawn_box(app.world, box.position, box.size, box.color);
+
+    const entt::entity player = lumi::spawn_player(app.world, PLAYER_POSITION,
+                                                   PLAYER_SIZE, PLAYER_COLOR);
+    if (player_mesh != lumi::INVALID_HANDLE)
+        lumi::set_mesh_sprite(app.world, player, player_mesh);
+
     SDL_Log("Using GPU driver: %s", app.backend.get_device_driver());
     return true;
 }
@@ -114,13 +209,9 @@ void app_run(app_state& app)
     // step loop says how far the current frame falls between two steps.
     float accumulator = 0.0f;
 
-    // The state before the most recent step, kept solely so rendering can
-    // interpolate. The simulation never reads it.
-    game_state previous_game = app.game;
-
     while (app.running) {
-        const float frame_delta_seconds =
-            std::min(get_frame_delta_seconds(previous_ticks), kMaxFrameSeconds);
+        const float frame_delta_seconds = std::min(
+            get_frame_delta_seconds(previous_ticks), MAX_FRAME_SECONDS);
         accumulator += frame_delta_seconds;
 
         lumi::input_begin_frame(app.input);
@@ -145,8 +236,10 @@ void app_run(app_state& app)
         // free-fly mode also stops feeding WASD/space to the player - those
         // keys fly the camera instead once free_mode is on.
         if (app.input.free_camera_toggled) {
-            app.render_state.camera.free_mode = !app.render_state.camera.free_mode;
-            app.backend.set_relative_mouse_mode(app.render_state.camera.free_mode);
+            app.render_state.camera.free_mode =
+                !app.render_state.camera.free_mode;
+            app.backend.set_relative_mouse_mode(
+                app.render_state.camera.free_mode);
         }
 
         // A copy rather than editing app.input directly: the free camera still
@@ -161,27 +254,33 @@ void app_run(app_state& app)
         }
 
         int steps = 0;
-        while (accumulator >= kFixedDeltaSeconds && steps < kMaxStepsPerFrame) {
-            previous_game = app.game;
-            game_update(app.game, sim_input, kFixedDeltaSeconds);
+        while (accumulator >= FIXED_DELTA_SECONDS &&
+               steps < MAX_STEPS_PER_FRAME) {
+            lumi::simulate(app.world, sim_input, FIXED_DELTA_SECONDS);
             // Consumed here rather than per frame so a press is seen by exactly
             // one step: the first one to run after it arrived.
             lumi::input_end_simulation_step(app.input);
-            accumulator -= kFixedDeltaSeconds;
+            accumulator -= FIXED_DELTA_SECONDS;
             ++steps;
         }
 
         // Reached only when the step cap was hit. Discard the backlog that could
         // not be simulated, so the accumulator cannot grow without bound and
         // alpha below stays within [0, 1).
-        if (accumulator >= kFixedDeltaSeconds)
-            accumulator = std::fmod(accumulator, kFixedDeltaSeconds);
+        if (accumulator >= FIXED_DELTA_SECONDS)
+            accumulator = std::fmod(accumulator, FIXED_DELTA_SECONDS);
 
-        const float      alpha = accumulator / kFixedDeltaSeconds;
-        const game_state view  = lerp_game_state(previous_game, app.game, alpha);
+        // The frame's draw data, built from the world rather than by the
+        // renderer: it owns no game logic, so anything that can fill a
+        // render_list can be drawn by it. `alpha` interpolates between the last
+        // two simulation steps, making motion smooth when the display rate is
+        // not a multiple of the fixed step.
+        const float alpha = accumulator / FIXED_DELTA_SECONDS;
+        lumi::extract_render_list(app.world.registry, app.world.bounds, alpha,
+                                  app.render_list);
 
         lumi::renderer_draw_game(app.backend, app.render_state, *app.resources,
-                                 app.assets, view, app.input,
+                                 app.assets, app.render_list, app.input,
                                  frame_delta_seconds);
     }
 }

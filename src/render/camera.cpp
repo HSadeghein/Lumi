@@ -7,7 +7,7 @@ namespace lumi {
 
 namespace {
 
-constexpr float kPi = 3.14159265f;
+constexpr float PI = 3.14159265f;
 
 void camera_update_fly(camera& cam, const input_state& input,
                        float delta_seconds)
@@ -17,8 +17,8 @@ void camera_update_fly(camera& cam, const input_state& input,
         cam.fly_pitch_degrees - input.mouse_delta_y * cam.fly_degrees_per_pixel,
         -89.0f, 89.0f);
 
-    const float yaw_radians   = cam.fly_yaw_degrees * (kPi / 180.0f);
-    const float pitch_radians = cam.fly_pitch_degrees * (kPi / 180.0f);
+    const float  yaw_radians   = cam.fly_yaw_degrees * (PI / 180.0f);
+    const float  pitch_radians = cam.fly_pitch_degrees * (PI / 180.0f);
     const float3 forward =
         float3{std::cos(pitch_radians) * std::cos(yaw_radians),
                std::sin(pitch_radians),
@@ -47,17 +47,17 @@ void camera_update_fly(camera& cam, const input_state& input,
     cam.target = cam.eye + forward;
     cam.view   = float4x4::look_at(cam.eye, cam.target, cam.up);
 
-    const float aspect =
-        cam.viewport_height > 0.0f ? cam.viewport_width / cam.viewport_height
-                                   : 1.0f;
-    cam.projection = float4x4::perspective(
-        cam.fly_fov_degrees * (kPi / 180.0f), aspect, cam.near_plane,
-        cam.far_plane);
+    const float aspect = cam.viewport_height > 0.0f
+                             ? cam.viewport_width / cam.viewport_height
+                             : 1.0f;
+    cam.projection =
+        float4x4::perspective(cam.fly_fov_degrees * (PI / 180.0f), aspect,
+                              cam.near_plane, cam.far_plane);
 }
 
 }  // namespace
 
-void camera_update(camera& cam, const game_state& game,
+void camera_update(camera& cam, const camera_focus& focus,
                    const input_state& input, float delta_seconds,
                    float viewport_width, float viewport_height)
 {
@@ -73,11 +73,11 @@ void camera_update(camera& cam, const game_state& game,
         return;
     }
 
-    const float floor_left  = game.floor.x;
-    const float floor_right = game.floor.x + game.floor.w;
-    const float player_center_x = game.player.x + game.player.w * 0.5f;
+    const float floor_left      = focus.pan_min_x;
+    const float floor_right     = focus.pan_max_x;
+    const float player_center_x = focus.target.x;
 
-    float target_x = player_center_x;
+    float       target_x        = player_center_x;
     const float half_view_width = viewport_width * 0.5f;
     if (floor_right - floor_left > viewport_width) {
         target_x = std::clamp(target_x, floor_left + half_view_width,
@@ -98,7 +98,8 @@ void camera_update(camera& cam, const game_state& game,
     // Compensate the vertical tilt so the focus plane keeps its original
     // world-unit-to-pixel scale, matching how the scene looked before it
     // gained real depth.
-    const float half_height = (viewport_height * 0.5f) / std::cos(pitch_radians);
+    const float half_height =
+        (viewport_height * 0.5f) / std::cos(pitch_radians);
     cam.projection =
         float4x4::orthographic(-half_view_width, half_view_width, -half_height,
                                half_height, cam.near_plane, cam.far_plane);

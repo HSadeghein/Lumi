@@ -14,3 +14,50 @@ Add two lines to the scoop kit in C:\Users\hsade\AppData\Local\CMakeTools\cmake-
 You keep scoop's newer clang-cl (22.1.8) as the compiler; you just also get the SDK environment. The 6f6ba856 is your VS 2026 Community install ID, copied from the kit that already has it.
 
 The alternative is switching to the Clang 22.1.3 (MSVC CLI) kit, which already has the field — but that's VS's older bundled clang, and its preferredGenerator is the VS generator (your .vscode/settings.json forces Ninja, which wins, so it'd still work — just an older compiler).
+
+
+=== Prebuilt dependencies (why configure is fast now) ===
+
+SDL3 and SDL_shadercross are NOT configured as part of this project. They live in
+their own CMake project under deps/ and are built + installed once into
+third_party/:
+
+    pwsh -File scripts/build_deps.ps1
+
+That first run takes a few minutes (~1600 build steps, dominated by the vendored
+DirectXShaderCompiler/LLVM fork). After that, configuring this project is ~13s
+instead of minutes, and the per-build re-configure is gone: it used to come from
+SDL3's file(GLOB ... CONFIGURE_DEPENDS), which CMake honours in the build tree too,
+not just at configure time.
+
+Layout:
+  third_party/            install prefix (191 MB, ~120 files). Gitignored.
+  deps-build/             build tree for deps/. Gitignored.
+  deps/CMakeLists.txt     drives the dependency build. Not part of the main build.
+  scripts/build_deps.ps1  configure + build + install wrapper.
+                          Options: -Config, -BuildDir, -InstallDir, -Generator.
+
+Point the project at a prefix somewhere else:
+    cmake -S . -B build -DLUMI_DEPS_PREFIX=D:/somewhere/third_party
+Extra prefixes can be appended through -DCMAKE_PREFIX_PATH.
+
+Gotchas worth remembering:
+  - add_subdirectory(... EXCLUDE_FROM_ALL) makes CMake silently DROP the
+    subdirectory's install() rules from the parent's install script, and excludes
+    its targets from ALL. That produced a "successful" install with nothing in it.
+    deps/CMakeLists.txt deliberately omits it.
+  - LLVM_INSTALL_TOOLCHAIN_ONLY=ON keeps ~1500 intermediate LLVM/Clang static
+    libraries out of the install tree. It is safe here because SDL_shadercross
+    installs dxcompiler.dll/dxil.dll itself, so HLSL -> SPIRV still works at runtime.
+  - The main project copies dxcompiler.dll + dxil.dll from third_party/bin next to
+    TestSDL.exe. Ninja does not auto-copy imported DLLs the way MSBuild does.
+  - SDL_shadercross's real option names have no underscore between SDL and
+    SHADERCROSS: SDLSHADERCROSS_VENDORED, SDLSHADERCROSS_DXC, SDLSHADERCROSS_INSTALL.
+    SDLSHADERCROSS_INSTALL in particular defaults to OFF for a subproject and is
+    what makes SDL3_shadercrossConfig.cmake exist at all.
+  - If you change compiler or generator, delete build/ once. A stale cache can keep
+    resolving SDL3_DIR / SDL3_shadercross_DIR to a previous tree.
+  - EnTT, stb and tinygltf are still FetchContent on purpose - they are cheap to
+    configure, and installing EnTT is a known footgun: CMake strips
+    INTERFACE_INCLUDE_DIRECTORIES from an installed export when the include dir
+    lives inside the target's own source directory.

@@ -2,36 +2,21 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <cstring>
 #include <filesystem>
 #include <vector>
 
+#include "render/frame_state.hpp"
 #include "render/gpu_upload.hpp"
 #include "render/imgui_overlay.hpp"
+#include "render/render_list.hpp"
 #include "shared/object_constants.h"
 
 namespace {
 
-struct vertex {
-    float x, y, z;
-    float r, g, b, a;
-};
-
-// 2 boxes (floor, player), 6 faces each, 2 triangles per face, 3 vertices
-// per triangle.
-constexpr Uint32 kMaxVertices = 2 * 6 * 2 * 3;
-
-// Capacity of the per-frame indirect draw / object-constants / draw-id
-// buffers. Sized generously above the player mesh's primitive count, with
-// headroom for more draws once more than one mesh is drawn per frame.
-constexpr Uint32 MAX_INDIRECT_DRAWS = 64;
-
 // Shader source lives in assets/shaders/*.hlsl, staged next to the executable
 // by CMake and read at startup; these are the file names inside that directory.
-constexpr const char* kBoxVertexShaderFile    = "box.vert.hlsl";
-constexpr const char* kBoxFragmentShaderFile  = "box.frag.hlsl";
-constexpr const char* kMeshVertexShaderFile   = "mesh.vert.hlsl";
-constexpr const char* kMeshFragmentShaderFile = "mesh.frag.hlsl";
+constexpr const char* MESH_VERTEX_SHADER_FILE   = "mesh.vert.hlsl";
+constexpr const char* MESH_FRAGMENT_SHADER_FILE = "mesh.frag.hlsl";
 
 // Write time of one file in the shader directory, as a raw tick count. A file
 // that cannot be stat'd reads as 0, which makes a deleted-then-restored shader
@@ -40,7 +25,8 @@ int64_t shader_file_write_time(const char* file)
 {
     std::error_code error;
     const auto      stamp = std::filesystem::last_write_time(
-        std::filesystem::path(lumi::sdl_backend::get_shader_dir()) / file, error);
+        std::filesystem::path(lumi::sdl_backend::get_shader_dir()) / file,
+        error);
     return error ? 0 : static_cast<int64_t>(stamp.time_since_epoch().count());
 }
 
@@ -59,79 +45,13 @@ int64_t shared_header_write_time()
         return 0;
 
     for (const auto& entry : include_dir) {
-        const auto stamp = std::filesystem::last_write_time(entry.path(), error);
+        const auto stamp =
+            std::filesystem::last_write_time(entry.path(), error);
         if (!error)
             newest = std::max(
                 newest, static_cast<int64_t>(stamp.time_since_epoch().count()));
     }
     return newest;
-}
-
-// Appends one face (two triangles, wound counter-clockwise when viewed from
-// outside the box) shaded by a fixed brightness so the faces read as
-// distinct surfaces under the camera's tilt.
-void append_face(std::vector<vertex>& out, const vertex& a, const vertex& b,
-                 const vertex& c, const vertex& d)
-{
-    out.push_back(a);
-    out.push_back(b);
-    out.push_back(c);
-    out.push_back(a);
-    out.push_back(c);
-    out.push_back(d);
-}
-
-// Builds all 6 faces of a world-space box, with per-face brightness so the
-// top/front/side faces are visually distinguishable (a cheap stand-in for
-// lighting that makes the 3D depth obvious even under a flat camera angle).
-void append_box_vertices(std::vector<vertex>& out, const box3& box, float r,
-                         float g, float b)
-{
-    const float x0 = box.x, x1 = box.x + box.w;
-    const float y0 = box.y, y1 = box.y + box.h;
-    const float z0 = box.z, z1 = box.z + box.d;
-
-    auto vertex_at = [&](float x, float y, float z, float brightness) {
-        return vertex{x, y, z, r * brightness, g * brightness, b * brightness,
-                      1.0f};
-    };
-
-    // Top (+Y): brightest, this is what a near-overhead-tilted camera sees most of.
-    {
-        constexpr float k = 1.0f;
-        append_face(out, vertex_at(x0, y1, z0, k), vertex_at(x1, y1, z0, k),
-                    vertex_at(x1, y1, z1, k), vertex_at(x0, y1, z1, k));
-    }
-    // Front (-Z, faces the camera): full brightness, this is the "2D sprite" face.
-    {
-        constexpr float k = 0.9f;
-        append_face(out, vertex_at(x0, y0, z0, k), vertex_at(x1, y0, z0, k),
-                    vertex_at(x1, y1, z0, k), vertex_at(x0, y1, z0, k));
-    }
-    // Back (+Z): darkest.
-    {
-        constexpr float k = 0.55f;
-        append_face(out, vertex_at(x1, y0, z1, k), vertex_at(x0, y0, z1, k),
-                    vertex_at(x0, y1, z1, k), vertex_at(x1, y1, z1, k));
-    }
-    // Left (-X).
-    {
-        constexpr float k = 0.7f;
-        append_face(out, vertex_at(x0, y0, z1, k), vertex_at(x0, y0, z0, k),
-                    vertex_at(x0, y1, z0, k), vertex_at(x0, y1, z1, k));
-    }
-    // Right (+X).
-    {
-        constexpr float k = 0.7f;
-        append_face(out, vertex_at(x1, y0, z0, k), vertex_at(x1, y0, z1, k),
-                    vertex_at(x1, y1, z1, k), vertex_at(x1, y1, z0, k));
-    }
-    // Bottom (-Y): never visible from above, kept dark.
-    {
-        constexpr float k = 0.4f;
-        append_face(out, vertex_at(x0, y0, z1, k), vertex_at(x1, y0, z1, k),
-                    vertex_at(x1, y0, z0, k), vertex_at(x0, y0, z0, k));
-    }
 }
 
 }  // namespace
@@ -150,65 +70,16 @@ SDL_GPUTexture* create_depth_texture(sdl_backend& backend, Uint32 width,
     create_info.layer_count_or_depth = 1;
     create_info.num_levels           = 1;
     create_info.sample_count         = SDL_GPU_SAMPLECOUNT_1;
-    create_info.usage                = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+    create_info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
 
     return backend.create_texture(create_info);
 }
 
-// Builds the pipeline that draws the procedural floor/player boxes from stages
-// the caller already compiled. Split out of renderer_init so a shader reload
-// can rebuild it on its own, leaving the buffers and depth texture alone; the
-// shaders stay owned by the caller, which reuses them across reloads.
-SDL_GPUGraphicsPipeline* create_box_pipeline(sdl_backend& backend,
-                                             SDL_GPUShader* vertex_shader,
-                                             SDL_GPUShader* fragment_shader)
-{
-    SDL_GPUVertexBufferDescription vertex_buffer_desc{};
-    vertex_buffer_desc.slot               = 0;
-    vertex_buffer_desc.pitch              = sizeof(vertex);
-    vertex_buffer_desc.input_rate         = SDL_GPU_VERTEXINPUTRATE_VERTEX;
-    vertex_buffer_desc.instance_step_rate = 0;
-
-    SDL_GPUVertexAttribute attributes[2]{};
-    attributes[0].location    = 0;
-    attributes[0].buffer_slot = 0;
-    attributes[0].format      = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
-    attributes[0].offset      = offsetof(vertex, x);
-    attributes[1].location    = 1;
-    attributes[1].buffer_slot = 0;
-    attributes[1].format      = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4;
-    attributes[1].offset      = offsetof(vertex, r);
-
-    SDL_GPUColorTargetDescription color_target_desc{};
-    color_target_desc.format = backend.get_swapchain_texture_format();
-
-    SDL_GPUGraphicsPipelineCreateInfo pipeline_info{};
-    pipeline_info.vertex_shader   = vertex_shader;
-    pipeline_info.fragment_shader = fragment_shader;
-    pipeline_info.vertex_input_state.vertex_buffer_descriptions =
-        &vertex_buffer_desc;
-    pipeline_info.vertex_input_state.num_vertex_buffers    = 1;
-    pipeline_info.vertex_input_state.vertex_attributes     = attributes;
-    pipeline_info.vertex_input_state.num_vertex_attributes = 2;
-    pipeline_info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    // Boxes are viewed from a single fixed angle and never seen from behind,
-    // so culling isn't needed and skipping it avoids winding-order bugs.
-    pipeline_info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-    pipeline_info.target_info.color_target_descriptions = &color_target_desc;
-    pipeline_info.target_info.num_color_targets         = 1;
-    pipeline_info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
-    pipeline_info.target_info.has_depth_stencil_target = true;
-    pipeline_info.depth_stencil_state.enable_depth_test  = true;
-    pipeline_info.depth_stencil_state.enable_depth_write = true;
-    pipeline_info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
-
-    return backend.create_graphics_pipeline(pipeline_info);
-}
-
-// Builds the pipeline that draws uploaded meshes. It shares the box pipeline's
-// targets and depth state so both can draw into the same render pass; only the
-// vertex layout and shaders differ.
-SDL_GPUGraphicsPipeline* create_mesh_pipeline(sdl_backend& backend,
+// Builds the scene pipeline from stages the caller already compiled. Split out
+// of renderer_init so a shader reload can rebuild it on its own, leaving the
+// buffers and depth texture alone; the shaders stay owned by the caller, which
+// reuses them across reloads.
+SDL_GPUGraphicsPipeline* create_mesh_pipeline(sdl_backend&   backend,
                                               SDL_GPUShader* vertex_shader,
                                               SDL_GPUShader* fragment_shader)
 {
@@ -220,34 +91,34 @@ SDL_GPUGraphicsPipeline* create_mesh_pipeline(sdl_backend& backend,
     // rather than per vertex so every vertex of a given draw reads the same
     // id — vertex fetch for instance-rate data is offset by a draw's
     // first_instance uniformly across backends, unlike SV_InstanceID.
-    vertex_buffer_descs[1].slot               = 1;
-    vertex_buffer_descs[1].pitch              = sizeof(uint32_t);
-    vertex_buffer_descs[1].input_rate         = SDL_GPU_VERTEXINPUTRATE_INSTANCE;
+    vertex_buffer_descs[1].slot       = 1;
+    vertex_buffer_descs[1].pitch      = sizeof(uint32_t);
+    vertex_buffer_descs[1].input_rate = SDL_GPU_VERTEXINPUTRATE_INSTANCE;
     vertex_buffer_descs[1].instance_step_rate = 1;
 
     // Mirrors mesh_vertex field for field; the loader converts every source
     // file to that layout so this never has to vary per mesh.
     SDL_GPUVertexAttribute attributes[5]{};
-    attributes[0].location = 0;
+    attributes[0].location    = 0;
     attributes[0].buffer_slot = 0;
-    attributes[0].format   = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
-    attributes[0].offset   = offsetof(mesh_vertex, position);
-    attributes[1].location = 1;
+    attributes[0].format      = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
+    attributes[0].offset      = offsetof(mesh_vertex, position);
+    attributes[1].location    = 1;
     attributes[1].buffer_slot = 0;
-    attributes[1].format   = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
-    attributes[1].offset   = offsetof(mesh_vertex, normal);
-    attributes[2].location = 2;
+    attributes[1].format      = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
+    attributes[1].offset      = offsetof(mesh_vertex, normal);
+    attributes[2].location    = 2;
     attributes[2].buffer_slot = 0;
-    attributes[2].format   = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
-    attributes[2].offset   = offsetof(mesh_vertex, uv);
-    attributes[3].location = 3;
+    attributes[2].format      = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
+    attributes[2].offset      = offsetof(mesh_vertex, uv);
+    attributes[3].location    = 3;
     attributes[3].buffer_slot = 0;
-    attributes[3].format   = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4;
-    attributes[3].offset   = offsetof(mesh_vertex, color);
-    attributes[4].location = 4;
+    attributes[3].format      = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4;
+    attributes[3].offset      = offsetof(mesh_vertex, color);
+    attributes[4].location    = 4;
     attributes[4].buffer_slot = 1;
-    attributes[4].format   = SDL_GPU_VERTEXELEMENTFORMAT_UINT;
-    attributes[4].offset   = 0;
+    attributes[4].format      = SDL_GPU_VERTEXELEMENTFORMAT_UINT;
+    attributes[4].offset      = 0;
 
     SDL_GPUColorTargetDescription color_target_desc{};
     color_target_desc.format = backend.get_swapchain_texture_format();
@@ -261,9 +132,9 @@ SDL_GPUGraphicsPipeline* create_mesh_pipeline(sdl_backend& backend,
     pipeline_info.vertex_input_state.vertex_attributes     = attributes;
     pipeline_info.vertex_input_state.num_vertex_attributes = 5;
     pipeline_info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    // Same reasoning as the box pipeline: nothing here depends on winding, and
-    // culling would hide geometry from any mesh authored with the other one.
-    pipeline_info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    // Nothing here depends on winding, and culling would hide geometry from any
+    // mesh authored with the other one.
+    pipeline_info.rasterizer_state.cull_mode            = SDL_GPU_CULLMODE_NONE;
     pipeline_info.target_info.color_target_descriptions = &color_target_desc;
     pipeline_info.target_info.num_color_targets         = 1;
     pipeline_info.target_info.depth_stencil_format =
@@ -282,69 +153,77 @@ SDL_GPUGraphicsPipeline* create_mesh_pipeline(sdl_backend& backend,
 // Axes the mesh has no extent along (a flat plane, a single point) are left
 // unscaled rather than blowing up to infinity.
 float4x4 fit_bounds_to_box(const float3& bounds_min, const float3& bounds_max,
-                           const box3& target)
+                           const float3& target_min, const float3& target_size)
 {
-    const float3 extent = bounds_max - bounds_min;
-    const float  size[3]   = {target.w, target.h, target.d};
-    const float  source[3] = {extent.x, extent.y, extent.z};
-    const float  origin[3] = {target.x, target.y, target.z};
+    const float3 extent     = bounds_max - bounds_min;
+    const float  size[3]    = {target_size.x, target_size.y, target_size.z};
+    const float  source[3]  = {extent.x, extent.y, extent.z};
+    const float  origin[3]  = {target_min.x, target_min.y, target_min.z};
     const float  minimum[3] = {bounds_min.x, bounds_min.y, bounds_min.z};
 
     float4x4 model = float4x4::identity();
     for (int axis = 0; axis < 3; ++axis) {
-        const float scale = source[axis] > 1e-6f ? size[axis] / source[axis]
-                                                 : 1.0f;
+        const float scale =
+            source[axis] > 1e-6f ? size[axis] / source[axis] : 1.0f;
         model.m[axis * 4 + axis] = scale;
         model.m[12 + axis]       = origin[axis] - minimum[axis] * scale;
     }
     return model;
 }
 
-// Appends one indirect draw command and one object_constants entry per
-// primitive of `mesh`, so a caller can batch several meshes into a single
-// indirect multi-draw call. `commands` and `constants` grow in lock-step —
-// command N's first_instance is N, and constants[N] is what DrawID == N reads
-// in the vertex shader — so callers can freely call this for multiple meshes
-// before issuing one draw_indexed_primitives_indirect over everything.
-void append_mesh_draws(
-    const gpu_mesh& mesh, const float4x4& model,
-    std::vector<SDL_GPUIndexedIndirectDrawCommand>& commands,
-    std::vector<object_constants>&                  constants)
+// Per-draw constants for `model`, tinted by `color`. `lighting` is 1 for lit
+// meshes and 0 for boxes, whose unit cube carries its own per-face brightness.
+object_constants make_object_constants(const float4x4& model, const float4& color,
+                                       float lighting)
 {
-    object_constants base{};
-    base.model = model;
+    object_constants constants{};
+    constants.model = model;
 
     float normal_scale[3];
     for (int axis = 0; axis < 3; ++axis) {
-        const float scale = model.m[axis * 4 + axis];
+        const float scale  = model.m[axis * 4 + axis];
         normal_scale[axis] = scale != 0.0f ? 1.0f / scale : 1.0f;
     }
-    base.normal_scale = {normal_scale[0], normal_scale[1], normal_scale[2],
-                         0.0f};
+    constants.normal_scale = {normal_scale[0], normal_scale[1], normal_scale[2],
+                              lighting};
+    constants.base_color   = color;
+    return constants;
+}
+
+// Pushes one lit draw per primitive of `mesh`, each tinted by its material's
+// base colour. All or nothing: returns false, pushing nothing, when the list
+// lacks room for every primitive, so a mesh is never drawn half-finished.
+bool push_mesh_draws(draw_list& draws, const gpu_mesh& mesh,
+                     const float4x4& model)
+{
+    if (mesh.primitives.size() > draw_list_remaining(draws))
+        return false;
 
     for (const mesh_primitive& primitive : mesh.primitives) {
-        const float* base_color = nullptr;
+        float4 color{1.0f, 1.0f, 1.0f, 1.0f};
         if (primitive.material >= 0 &&
-            static_cast<size_t>(primitive.material) < mesh.materials.size())
-            base_color = mesh.materials[primitive.material].base_color;
-
-        object_constants constant = base;
-        constant.base_color =
-            base_color ? float4{base_color[0], base_color[1], base_color[2],
-                                base_color[3]}
-                       : float4{1.0f, 1.0f, 1.0f, 1.0f};
-
-        const uint32_t draw_id = static_cast<uint32_t>(commands.size());
-        constants.push_back(constant);
-
-        SDL_GPUIndexedIndirectDrawCommand command{};
-        command.num_indices    = primitive.index_count;
-        command.num_instances  = 1;
-        command.first_index    = mesh.base_index + primitive.first_index;
-        command.vertex_offset  = static_cast<Sint32>(mesh.base_vertex);
-        command.first_instance = draw_id;
-        commands.push_back(command);
+            static_cast<size_t>(primitive.material) < mesh.materials.size()) {
+            const float* base = mesh.materials[primitive.material].base_color;
+            color             = {base[0], base[1], base[2], base[3]};
+        }
+        draw_list_push(draws, mesh, primitive,
+                       make_object_constants(model, color, /*lighting=*/1.0f));
     }
+    return true;
+}
+
+// Pushes one unlit draw of the unit cube stretched over min/size. Returns
+// false when the list is full or the cube never made it into the arena.
+bool push_box_draw(draw_list& draws, const gpu_mesh& unit_box,
+                   const float3& min, const float3& size, const float4& color)
+{
+    if (unit_box.primitives.empty())
+        return false;
+
+    const float4x4 model = fit_bounds_to_box(
+        unit_box.bounds_min, unit_box.bounds_max, min, size);
+    return draw_list_push(draws, unit_box, unit_box.primitives[0],
+                          make_object_constants(model, color, /*lighting=*/0.0f));
 }
 
 // What one shader stage is compiled from. The uniform/storage-buffer counts
@@ -427,7 +306,8 @@ refresh_result refresh_pipeline(
         refresh_stage(backend, fragment_source, shaders.fragment,
                       shaders.fragment_stamp, options);
 
-    if (vertex == refresh_result::failed || fragment == refresh_result::failed) {
+    if (vertex == refresh_result::failed ||
+        fragment == refresh_result::failed) {
         SDL_Log("Shader reload failed for %s; keeping the previous pipeline",
                 name);
         return refresh_result::failed;
@@ -451,18 +331,7 @@ refresh_result refresh_pipeline(
     return refresh_result::rebuilt;
 }
 
-refresh_result refresh_box_pipeline(sdl_backend& backend,
-                                    gpu_render_state& state,
-                                    refresh_options   options)
-{
-    return refresh_pipeline(
-        backend, "box", state.box_shaders,
-        {kBoxVertexShaderFile, SDL_SHADERCROSS_SHADERSTAGE_VERTEX, 1},
-        {kBoxFragmentShaderFile, SDL_SHADERCROSS_SHADERSTAGE_FRAGMENT, 0},
-        state.pipeline, &create_box_pipeline, options);
-}
-
-refresh_result refresh_mesh_pipeline(sdl_backend& backend,
+refresh_result refresh_mesh_pipeline(sdl_backend&      backend,
                                      gpu_render_state& state,
                                      refresh_options   options)
 {
@@ -470,99 +339,64 @@ refresh_result refresh_mesh_pipeline(sdl_backend& backend,
     // storage buffer (slot 0, per-draw object constants indexed by DrawID).
     return refresh_pipeline(
         backend, "mesh", state.mesh_shaders,
-        {kMeshVertexShaderFile, SDL_SHADERCROSS_SHADERSTAGE_VERTEX, 1, 1},
-        {kMeshFragmentShaderFile, SDL_SHADERCROSS_SHADERSTAGE_FRAGMENT, 0},
+        {MESH_VERTEX_SHADER_FILE, SDL_SHADERCROSS_SHADERSTAGE_VERTEX, 1, 1},
+        {MESH_FRAGMENT_SHADER_FILE, SDL_SHADERCROSS_SHADERSTAGE_FRAGMENT, 0},
         state.mesh_pipeline, &create_mesh_pipeline, options);
+}
+
+// The static draw-id buffer: 0..count-1, one uint per possible draw.
+SDL_GPUBuffer* create_draw_id_buffer(sdl_backend& backend, uint32_t count)
+{
+    const Uint32 bytes = static_cast<Uint32>(count * sizeof(uint32_t));
+
+    SDL_GPUBufferCreateInfo info{};
+    info.usage            = SDL_GPU_BUFFERUSAGE_VERTEX;
+    info.size             = bytes;
+    SDL_GPUBuffer* buffer = backend.create_buffer(info);
+    if (!buffer)
+        return nullptr;
+
+    std::vector<uint32_t> draw_ids(count);
+    for (uint32_t i = 0; i < count; ++i)
+        draw_ids[i] = i;
+    upload_to_gpu_buffer(backend.device(), buffer, draw_ids.data(), bytes);
+    return buffer;
 }
 
 }  // namespace
 
-bool renderer_init(sdl_backend& backend, gpu_render_state& state)
+bool renderer_init(sdl_backend& backend, gpu_render_state& state,
+                   const frame_config& config)
 {
     state.shared_header_stamp = shared_header_write_time();
 
-    if (refresh_box_pipeline(backend, state, {}) == refresh_result::failed)
+    // Everything in the scene draws through this pipeline, boxes included, so
+    // unlike a later reload a failed compile here has nothing to fall back on.
+    if (refresh_mesh_pipeline(backend, state, {}) == refresh_result::failed)
         return false;
 
-    SDL_GPUBufferCreateInfo vertex_buffer_info{};
-    vertex_buffer_info.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
-    vertex_buffer_info.size  = sizeof(vertex) * kMaxVertices;
-    state.vertex_buffer      = backend.create_buffer(vertex_buffer_info);
-
-    SDL_GPUTransferBufferCreateInfo transfer_buffer_info{};
-    transfer_buffer_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    transfer_buffer_info.size  = sizeof(vertex) * kMaxVertices;
-    state.transfer_buffer = backend.create_transfer_buffer(transfer_buffer_info);
-
-    if (!state.vertex_buffer || !state.transfer_buffer) {
-        SDL_Log("Failed to create vertex/transfer buffer: %s", SDL_GetError());
+    // Capacities come from `config` rather than constants baked in here, so
+    // the caller decides how much the scene may draw.
+    if (!frame_state_init(backend, state.frame, config))
         return false;
-    }
 
-    SDL_GPUBufferCreateInfo object_storage_info{};
-    object_storage_info.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
-    object_storage_info.size =
-        static_cast<Uint32>(MAX_INDIRECT_DRAWS * sizeof(object_constants));
-    state.object_storage_buffer = backend.create_buffer(object_storage_info);
-
-    SDL_GPUTransferBufferCreateInfo object_storage_transfer_info{};
-    object_storage_transfer_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    object_storage_transfer_info.size  = object_storage_info.size;
-    state.object_storage_transfer_buffer =
-        backend.create_transfer_buffer(object_storage_transfer_info);
-
-    SDL_GPUBufferCreateInfo indirect_info{};
-    indirect_info.usage = SDL_GPU_BUFFERUSAGE_INDIRECT;
-    indirect_info.size  = static_cast<Uint32>(
-        MAX_INDIRECT_DRAWS * sizeof(SDL_GPUIndexedIndirectDrawCommand));
-    state.indirect_buffer = backend.create_buffer(indirect_info);
-
-    SDL_GPUTransferBufferCreateInfo indirect_transfer_info{};
-    indirect_transfer_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    indirect_transfer_info.size  = indirect_info.size;
-    state.indirect_transfer_buffer =
-        backend.create_transfer_buffer(indirect_transfer_info);
-
-    if (!state.object_storage_buffer || !state.object_storage_transfer_buffer ||
-        !state.indirect_buffer || !state.indirect_transfer_buffer) {
-        SDL_Log("Failed to create indirect draw buffers: %s", SDL_GetError());
-        return false;
-    }
-
-    SDL_GPUBufferCreateInfo draw_id_info{};
-    draw_id_info.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
-    draw_id_info.size  = static_cast<Uint32>(MAX_INDIRECT_DRAWS * sizeof(uint32_t));
-    state.draw_id_buffer = backend.create_buffer(draw_id_info);
+    state.draw_id_buffer = create_draw_id_buffer(backend, state.frame.max_draws);
     if (!state.draw_id_buffer) {
-        SDL_Log("Failed to create draw id buffer: %s", SDL_GetError());
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "renderer_init: failed to create draw-id buffer: %s",
+                     SDL_GetError());
         return false;
     }
-
-    // Filled once with sequential ids: every draw command's first_instance is
-    // its own index into object_storage_buffer, so instance-rate vertex fetch
-    // of this buffer always hands the vertex shader the right DrawID.
-    std::vector<uint32_t> draw_ids(MAX_INDIRECT_DRAWS);
-    for (uint32_t i = 0; i < MAX_INDIRECT_DRAWS; ++i)
-        draw_ids[i] = i;
-    upload_to_gpu_buffer(backend.device(), state.draw_id_buffer,
-                         draw_ids.data(),
-                         static_cast<Uint32>(draw_ids.size() * sizeof(uint32_t)));
 
     int window_width = 0, window_height = 0;
     backend.get_window_size_in_pixels(&window_width, &window_height);
-    state.depth_texture = create_depth_texture(
-        backend, static_cast<Uint32>(window_width),
-        static_cast<Uint32>(window_height));
+    state.depth_texture =
+        create_depth_texture(backend, static_cast<Uint32>(window_width),
+                             static_cast<Uint32>(window_height));
     if (!state.depth_texture)
         return false;
     state.depth_texture_width  = static_cast<Uint32>(window_width);
     state.depth_texture_height = static_cast<Uint32>(window_height);
-
-    // A missing mesh pipeline is not fatal: the draw path falls back to the box
-    // for the player, so the game still runs on a setup where the mesh shaders
-    // fail to compile. Stamping the files here is also what stops the first Y
-    // press from rebuilding anything that was not edited.
-    refresh_mesh_pipeline(backend, state, {});
 
     return true;
 }
@@ -570,7 +404,7 @@ bool renderer_init(sdl_backend& backend, gpu_render_state& state)
 bool renderer_reload_shaders(sdl_backend& backend, gpu_render_state& state)
 {
     // A changed shared header invalidates every stage, since any shader may
-    // #include it, so it is checked once up front rather than per pipeline.
+    // #include it, so it is checked up front and forces a full recompile.
     const int64_t headers         = shared_header_write_time();
     const bool    headers_changed = headers != state.shared_header_stamp;
     if (headers_changed) {
@@ -579,17 +413,14 @@ bool renderer_reload_shaders(sdl_backend& backend, gpu_render_state& state)
     }
 
     const refresh_options options{headers_changed, /*announce=*/true};
-    const refresh_result  box  = refresh_box_pipeline(backend, state, options);
     const refresh_result  mesh = refresh_mesh_pipeline(backend, state, options);
 
-    if (box == refresh_result::unchanged && mesh == refresh_result::unchanged)
+    if (mesh == refresh_result::unchanged)
         SDL_Log("Shader reload: no shader files changed");
-    if (box == refresh_result::rebuilt)
-        SDL_Log("Reloaded box pipeline");
     if (mesh == refresh_result::rebuilt)
         SDL_Log("Reloaded mesh pipeline");
 
-    return box == refresh_result::rebuilt || mesh == refresh_result::rebuilt;
+    return mesh == refresh_result::rebuilt;
 }
 
 void renderer_shutdown(sdl_backend& backend, gpu_render_state& state)
@@ -598,70 +429,32 @@ void renderer_shutdown(sdl_backend& backend, gpu_render_state& state)
         backend.release_texture(state.depth_texture);
         state.depth_texture = nullptr;
     }
-    if (state.transfer_buffer) {
-        backend.release_transfer_buffer(state.transfer_buffer);
-        state.transfer_buffer = nullptr;
-    }
-    if (state.vertex_buffer) {
-        backend.release_buffer(state.vertex_buffer);
-        state.vertex_buffer = nullptr;
-    }
-    if (state.object_storage_transfer_buffer) {
-        backend.release_transfer_buffer(state.object_storage_transfer_buffer);
-        state.object_storage_transfer_buffer = nullptr;
-    }
-    if (state.object_storage_buffer) {
-        backend.release_buffer(state.object_storage_buffer);
-        state.object_storage_buffer = nullptr;
-    }
-    if (state.indirect_transfer_buffer) {
-        backend.release_transfer_buffer(state.indirect_transfer_buffer);
-        state.indirect_transfer_buffer = nullptr;
-    }
-    if (state.indirect_buffer) {
-        backend.release_buffer(state.indirect_buffer);
-        state.indirect_buffer = nullptr;
-    }
     if (state.draw_id_buffer) {
         backend.release_buffer(state.draw_id_buffer);
         state.draw_id_buffer = nullptr;
     }
+    frame_state_shutdown(backend, state.frame);
     if (state.mesh_pipeline) {
         backend.release_graphics_pipeline(state.mesh_pipeline);
         state.mesh_pipeline = nullptr;
     }
-    if (state.pipeline) {
-        backend.release_graphics_pipeline(state.pipeline);
-        state.pipeline = nullptr;
-    }
     // Held across reloads rather than released right after pipeline creation,
-    // so they outlive the pipelines and are freed here instead.
-    for (pipeline_shaders* shaders : {&state.box_shaders, &state.mesh_shaders}) {
-        if (shaders->vertex) {
-            backend.release_shader(shaders->vertex);
-            shaders->vertex = nullptr;
-        }
-        if (shaders->fragment) {
-            backend.release_shader(shaders->fragment);
-            shaders->fragment = nullptr;
-        }
+    // so they outlive the pipeline and are freed here instead.
+    if (state.mesh_shaders.vertex) {
+        backend.release_shader(state.mesh_shaders.vertex);
+        state.mesh_shaders.vertex = nullptr;
+    }
+    if (state.mesh_shaders.fragment) {
+        backend.release_shader(state.mesh_shaders.fragment);
+        state.mesh_shaders.fragment = nullptr;
     }
 }
 
 void renderer_draw_game(sdl_backend& backend, gpu_render_state& state,
                         render_resources& resources, assets& asset_store,
-                        const game_state& game, const input_state& input,
+                        const render_list& list, const input_state& input,
                         float delta_seconds)
 {
-    // Uploaded on the first frame and cached by render_resources after that.
-    // The handle is checked first because get_or_upload_mesh logs a missing
-    // mesh as an error, which would repeat every frame when the model failed
-    // to load; here that case is expected and simply draws the player as a box.
-    const gpu_mesh* player_mesh = nullptr;
-    if (state.mesh_pipeline && state.player_mesh_handle != INVALID_HANDLE)
-        player_mesh =
-            resources.get_or_upload_mesh(asset_store, state.player_mesh_handle);
-
     imgui_overlay_new_frame();
     imgui_overlay_draw_fps();
 
@@ -692,93 +485,64 @@ void renderer_draw_game(sdl_backend& backend, gpu_render_state& state,
         state.depth_texture_height = window_height;
     }
 
-    std::vector<vertex> vertices;
-    vertices.reserve(kMaxVertices);
-    append_box_vertices(vertices, game.floor, 0.31373f, 0.31373f, 0.31373f);
-    if (!player_mesh)
-        append_box_vertices(vertices, game.player, 0.86275f, 0.31373f,
-                            0.31373f);
+    // Every draw is written straight into the mapped upload arena: meshes get
+    // one draw per primitive, boxes one draw of the unit cube. Whenever a mesh
+    // cannot be drawn - a failed upload, or not enough room left for all of its
+    // primitives - it is drawn as a box in its fallback colour instead, so the
+    // entity stays visible. Only when even that does not fit is a draw dropped.
+    draw_list       draws    = frame_state_begin(backend, state.frame);
+    const gpu_mesh& unit_box = resources.unit_box();
 
-    std::vector<SDL_GPUIndexedIndirectDrawCommand> mesh_commands;
-    std::vector<object_constants>                  mesh_constants;
-    if (player_mesh) {
-        append_mesh_draws(*player_mesh,
-                          fit_bounds_to_box(player_mesh->bounds_min,
-                                            player_mesh->bounds_max,
-                                            game.player),
-                          mesh_commands, mesh_constants);
-        if (mesh_commands.size() > MAX_INDIRECT_DRAWS) {
-            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                        "renderer_draw_game: player mesh has more primitives "
-                        "(%zu) than MAX_INDIRECT_DRAWS (%u); dropping the rest",
-                        mesh_commands.size(), MAX_INDIRECT_DRAWS);
-            mesh_commands.resize(MAX_INDIRECT_DRAWS);
-            mesh_constants.resize(MAX_INDIRECT_DRAWS);
+    uint32_t dropped_draws     = 0;
+    bool     meshes_overflowed = false;
+
+    for (const box_draw& box : list.boxes)
+        if (!push_box_draw(draws, unit_box, box.min, box.size, box.color))
+            ++dropped_draws;
+
+    for (const mesh_draw& draw : list.meshes) {
+        const gpu_mesh* mesh =
+            draw.mesh != INVALID_HANDLE
+                ? resources.get_or_upload_mesh(asset_store, draw.mesh)
+                : nullptr;
+
+        if (mesh) {
+            if (push_mesh_draws(
+                    draws, *mesh,
+                    fit_bounds_to_box(mesh->bounds_min, mesh->bounds_max,
+                                      draw.min, draw.size)))
+                continue;
+            meshes_overflowed = true;
         }
+
+        if (!push_box_draw(draws, unit_box, draw.min, draw.size,
+                           draw.fallback_color))
+            ++dropped_draws;
     }
 
-    void* mapped = backend.map_transfer_buffer(state.transfer_buffer, true);
-    std::memcpy(mapped, vertices.data(), sizeof(vertex) * vertices.size());
-    backend.unmap_transfer_buffer(state.transfer_buffer);
+    if (meshes_overflowed)
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "renderer_draw_game: mesh primitives exceed the frame's "
+                     "draw capacity (%u); drew the meshes that did not fit as "
+                     "boxes",
+                     state.frame.max_draws);
+    if (dropped_draws > 0)
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "renderer_draw_game: more draws than the frame holds "
+                     "(%u); dropped %u",
+                     state.frame.max_draws, dropped_draws);
 
-    if (!mesh_commands.empty()) {
-        void* object_mapped =
-            backend.map_transfer_buffer(state.object_storage_transfer_buffer, true);
-        std::memcpy(object_mapped, mesh_constants.data(),
-                   mesh_constants.size() * sizeof(object_constants));
-        backend.unmap_transfer_buffer(state.object_storage_transfer_buffer);
-
-        void* indirect_mapped =
-            backend.map_transfer_buffer(state.indirect_transfer_buffer, true);
-        std::memcpy(indirect_mapped, mesh_commands.data(),
-                   mesh_commands.size() * sizeof(SDL_GPUIndexedIndirectDrawCommand));
-        backend.unmap_transfer_buffer(state.indirect_transfer_buffer);
-    }
+    frame_state_upload(state.frame, draws);
 
     SDL_GPUCopyPass* copy_pass = backend.begin_copy_pass(cmd_buf);
-
-    SDL_GPUTransferBufferLocation source{};
-    source.transfer_buffer = state.transfer_buffer;
-    source.offset          = 0;
-
-    SDL_GPUBufferRegion destination{};
-    destination.buffer = state.vertex_buffer;
-    destination.offset = 0;
-    destination.size   = static_cast<Uint32>(sizeof(vertex) * vertices.size());
-
-    backend.upload_to_buffer(copy_pass, source, destination, true);
-
-    if (!mesh_commands.empty()) {
-        SDL_GPUTransferBufferLocation object_source{};
-        object_source.transfer_buffer = state.object_storage_transfer_buffer;
-
-        SDL_GPUBufferRegion object_destination{};
-        object_destination.buffer = state.object_storage_buffer;
-        object_destination.size =
-            static_cast<Uint32>(mesh_constants.size() * sizeof(object_constants));
-
-        backend.upload_to_buffer(copy_pass, object_source, object_destination,
-                                 true);
-
-        SDL_GPUTransferBufferLocation indirect_source{};
-        indirect_source.transfer_buffer = state.indirect_transfer_buffer;
-
-        SDL_GPUBufferRegion indirect_destination{};
-        indirect_destination.buffer = state.indirect_buffer;
-        indirect_destination.size   = static_cast<Uint32>(
-            mesh_commands.size() * sizeof(SDL_GPUIndexedIndirectDrawCommand));
-
-        backend.upload_to_buffer(copy_pass, indirect_source, indirect_destination,
-                                 true);
-    }
-
+    upload_arena_flush(backend, state.frame.uploads, copy_pass);
     backend.end_copy_pass(copy_pass);
 
     // Uploads ImGui's vertex/index data; must run outside any render/copy
     // pass, which is exactly the gap between the two passes here.
     imgui_overlay_prepare(cmd_buf);
 
-    camera_update(state.camera, game, input, delta_seconds,
+    camera_update(state.camera, list.focus, input, delta_seconds,
                   static_cast<float>(window_width),
                   static_cast<float>(window_height));
     const camera_constants camera_gpu = camera_gpu_constants(state.camera);
@@ -792,44 +556,34 @@ void renderer_draw_game(sdl_backend& backend, gpu_render_state& state,
     color_target.store_op    = SDL_GPU_STOREOP_STORE;
 
     SDL_GPUDepthStencilTargetInfo depth_target{};
-    depth_target.texture     = state.depth_texture;
-    depth_target.clear_depth = 1.0f;
-    depth_target.load_op     = SDL_GPU_LOADOP_CLEAR;
-    depth_target.store_op    = SDL_GPU_STOREOP_DONT_CARE;
+    depth_target.texture          = state.depth_texture;
+    depth_target.clear_depth      = 1.0f;
+    depth_target.load_op          = SDL_GPU_LOADOP_CLEAR;
+    depth_target.store_op         = SDL_GPU_STOREOP_DONT_CARE;
     depth_target.stencil_load_op  = SDL_GPU_LOADOP_DONT_CARE;
     depth_target.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
 
     SDL_GPURenderPass* render_pass =
         backend.begin_render_pass(cmd_buf, &color_target, 1, &depth_target);
-    backend.bind_graphics_pipeline(render_pass, state.pipeline);
 
-    SDL_GPUBufferBinding vertex_binding{};
-    vertex_binding.buffer = state.vertex_buffer;
-    vertex_binding.offset = 0;
-    backend.bind_vertex_buffers(render_pass, 0, &vertex_binding, 1);
-
-    backend.draw_primitives(render_pass, static_cast<Uint32>(vertices.size()),
-                            1, 0, 0);
-
-    if (!mesh_commands.empty()) {
+    if (draws.count > 0) {
         backend.bind_graphics_pipeline(render_pass, state.mesh_pipeline);
 
-        SDL_GPUBufferBinding mesh_bindings[2]{};
-        mesh_bindings[0].buffer = resources.vertex_arena();
-        mesh_bindings[1].buffer = state.draw_id_buffer;
-        backend.bind_vertex_buffers(render_pass, 0, mesh_bindings, 2);
+        SDL_GPUBufferBinding vertex_bindings[2]{};
+        vertex_bindings[0].buffer = resources.vertex_arena();
+        vertex_bindings[1].buffer = state.draw_id_buffer;
+        backend.bind_vertex_buffers(render_pass, 0, vertex_bindings, 2);
 
         SDL_GPUBufferBinding index_binding{};
         index_binding.buffer = resources.index_arena();
         backend.bind_index_buffer(render_pass, index_binding,
                                   SDL_GPU_INDEXELEMENTSIZE_32BIT);
 
-        SDL_GPUBuffer* const object_buffers[] = {state.object_storage_buffer};
+        SDL_GPUBuffer* const object_buffers[] = {state.frame.object_buffer};
         backend.bind_vertex_storage_buffers(render_pass, 0, object_buffers, 1);
 
         backend.draw_indexed_primitives_indirect(
-            render_pass, state.indirect_buffer, 0,
-            static_cast<Uint32>(mesh_commands.size()));
+            render_pass, state.frame.indirect_buffer, 0, draws.count);
     }
 
     // Drawn last so the overlay always ends up on top of the scene.

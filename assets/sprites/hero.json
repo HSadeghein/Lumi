@@ -1,0 +1,31 @@
+{
+  "frame_w": 32,
+  "frame_h": 32,
+  "animations": {
+    "idle": {
+      "row": 0,
+      "frames": 4,
+      "fps": 6
+    },
+    "walk": {
+      "row": 1,
+      "frames": 8,
+      "fps": 10
+    },
+    "run": {
+      "row": 2,
+      "frames": 8,
+      "fps": 14
+    },
+    "jump": {
+      "row": 3,
+      "frames": 4,
+      "fps": 8
+    },
+    "attack": {
+      "row": 4,
+      "frames": 4,
+      "fps": 12
+    }
+  }
+}

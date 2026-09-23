@@ -15,7 +15,7 @@ namespace {
 // Guards against a node graph that references itself: glTF nodes are supposed
 // to form a forest, but nothing in the file format prevents a cycle, and the
 // traversal below would recurse forever on one.
-constexpr uint32_t kMaxNodeDepth = 64;
+constexpr uint32_t MAX_NODE_DEPTH = 64;
 
 std::string to_string(tg3_str str)
 {
@@ -483,10 +483,10 @@ void convert_node(const tg3_model& model, int32_t node_index,
     if (node_index < 0 ||
         static_cast<uint32_t>(node_index) >= model.nodes_count)
         return;
-    if (depth > kMaxNodeDepth) {
+    if (depth > MAX_NODE_DEPTH) {
         fprintf(stderr,
                 "gltf: node hierarchy deeper than %u; subtree skipped\n",
-                kMaxNodeDepth);
+                MAX_NODE_DEPTH);
         return;
     }
 
