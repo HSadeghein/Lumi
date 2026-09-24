@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include "core/handles.hpp"
 #include "core/math.hpp"
 
@@ -64,6 +66,59 @@ struct box_sprite {
 // then what the renderer falls back to if it cannot draw the mesh.
 struct mesh_sprite {
     mesh_handle mesh = INVALID_HANDLE;
+};
+
+// Draws the entity as one frame of a sprite sheet: a camera-facing quad
+// standing on the bottom-centre of its transform box. Takes precedence over
+// mesh_sprite and box_sprite; the box_sprite's colour is the fallback, as it
+// is for a mesh. The sheet is a grid of equally sized frames, and
+// `column`/`row` pick one - sprite_animation_system rewrites them every step
+// when the entity is animated.
+struct sprite {
+    texture_handle texture = INVALID_HANDLE;
+    // One frame's size as a fraction of the sheet: frame width / sheet width,
+    // frame height / sheet height.
+    float2 frame_uv_size{1.0f, 1.0f};
+    // Quad size in world units, independent of the transform box.
+    float2   size{1.0f, 1.0f};
+    uint32_t column = 0;
+    uint32_t row    = 0;
+    // Mirrors the frame horizontally. Sheets are authored facing right.
+    bool   flip_x = false;
+    float4 tint{1.0f, 1.0f, 1.0f, 1.0f};
+};
+
+// One animation on a sprite sheet: `frame_count` frames laid out left to right
+// in `row`, starting at `first_column`. A single-frame clip is a held pose.
+struct sprite_clip {
+    uint32_t row          = 0;
+    uint32_t first_column = 0;
+    uint32_t frame_count  = 1;
+    float    fps          = 10.0f;
+    // A clip that does not loop holds its last frame.
+    bool loop = true;
+};
+
+// Plays `clip` on the entity's sprite. `time` is seconds since the clip
+// started; changing the clip is the caller's job, and should reset it.
+struct sprite_animation {
+    sprite_clip clip{};
+    float       time = 0.0f;
+};
+
+// The clips player_animation_system picks between from the entity's movement.
+// The airborne poses are separate clips rather than one jump animation played
+// over time, because a jump's length depends on where it lands: the pose
+// follows vertical speed instead.
+struct player_animation_set {
+    sprite_clip idle{};
+    sprite_clip run{};
+    sprite_clip rise{};
+    sprite_clip apex{};
+    sprite_clip fall{};
+    // Vertical speed, in units per second, below which an airborne player
+    // shows the apex pose instead of rising or falling.
+    float apex_speed = 150.0f;
 };
 
 }  // namespace lumi

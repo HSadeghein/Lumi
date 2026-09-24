@@ -44,19 +44,41 @@ struct mesh_draw {
     float4      fallback_color{1.0f, 1.0f, 1.0f, 1.0f};
 };
 
+// One frame of a sprite sheet, drawn as a camera-facing quad standing on the
+// bottom-centre of the min/size box. The box is the entity's gameplay extent;
+// the quad is sized independently by `quad_size`, since art rarely fills its
+// collision box exactly.
+//
+// `uv_rect` picks the frame out of the texture (xy = top-left, zw =
+// bottom-right, in 0..1); a mirrored frame simply has its x and z swapped.
+// `fallback_color` works as it does for mesh_draw: if the texture cannot be
+// uploaded, or the frame has no room left for another sprite, the renderer
+// draws a box over min/size in that colour instead.
+struct sprite_draw {
+    texture_handle texture = INVALID_HANDLE;
+    float3         min{};
+    float3         size{1.0f, 1.0f, 1.0f};
+    float2         quad_size{1.0f, 1.0f};
+    float4         uv_rect{0.0f, 0.0f, 1.0f, 1.0f};
+    float4         tint{1.0f, 1.0f, 1.0f, 1.0f};
+    float4         fallback_color{1.0f, 1.0f, 1.0f, 1.0f};
+};
+
 // Everything one frame needs to draw. Built from the world by
 // extract_render_list and consumed by renderer_draw_game. This is the only
 // type the two sides share — the renderer never includes the simulation, and
 // the extraction step never touches a pipeline.
 struct render_list {
-    std::vector<box_draw>  boxes;
-    std::vector<mesh_draw> meshes;
-    camera_focus           focus{};
+    std::vector<box_draw>    boxes;
+    std::vector<mesh_draw>   meshes;
+    std::vector<sprite_draw> sprites;
+    camera_focus             focus{};
 
     void clear()
     {
         boxes.clear();
         meshes.clear();
+        sprites.clear();
         focus = {};
     }
 };

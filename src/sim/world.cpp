@@ -41,4 +41,18 @@ void set_mesh_sprite(world& w, entt::entity entity, mesh_handle mesh)
     w.registry.emplace_or_replace<mesh_sprite>(entity, mesh_sprite{mesh});
 }
 
+void set_sprite(world& w, entt::entity entity, const sprite& sprite)
+{
+    // Like set_mesh_sprite, box_sprite stays as the fallback colour.
+    w.registry.emplace_or_replace<lumi::sprite>(entity, sprite);
+}
+
+void set_player_animations(world& w, entt::entity entity,
+                           const player_animation_set& set)
+{
+    w.registry.emplace_or_replace<player_animation_set>(entity, set);
+    w.registry.emplace_or_replace<sprite_animation>(entity,
+                                                    sprite_animation{set.idle});
+}
+
 }  // namespace lumi

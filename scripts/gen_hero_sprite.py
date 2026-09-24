@@ -1,4 +1,4 @@
-"""Generates assets/sprites/hero.png: a 32x32 pixel-art character sprite sheet.
+"""Generates art/sprites/hero.png: a 32x32 pixel-art character sprite sheet.
 
 Rows: idle(4), walk(8), run(8), jump(4), attack(4). Character faces right.
 Pure Python, no dependencies. Run: python scripts/gen_hero_sprite.py
@@ -284,7 +284,7 @@ def write_png(path, w, h, rgba_rows):
 
 
 def main():
-    root = os.path.join(os.path.dirname(__file__), "..", "assets", "sprites")
+    root = os.path.join(os.path.dirname(__file__), "..", "art", "sprites")
     os.makedirs(root, exist_ok=True)
     cols = max(len(fr) for _, fr, _ in ANIMS)
     W, H = cols * FW, len(ANIMS) * FH

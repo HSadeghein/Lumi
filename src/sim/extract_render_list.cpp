@@ -16,6 +16,26 @@ float3 interpolated_position(const transform& t, const previous_transform& p,
             std::lerp(p.position.z, t.position.z, alpha)};
 }
 
+// The frame `s` currently shows, cut out of its sheet and mirrored if it
+// faces left, placed on the entity's box.
+sprite_draw make_sprite_draw(const sprite& s, const float3& position,
+                             const float3& size)
+{
+    const float u0 = static_cast<float>(s.column) * s.frame_uv_size.x;
+    const float v0 = static_cast<float>(s.row) * s.frame_uv_size.y;
+    const float u1 = u0 + s.frame_uv_size.x;
+    const float v1 = v0 + s.frame_uv_size.y;
+
+    sprite_draw draw;
+    draw.texture   = s.texture;
+    draw.min       = position;
+    draw.size      = size;
+    draw.quad_size = s.size;
+    draw.uv_rect   = s.flip_x ? float4{u1, v0, u0, v1} : float4{u0, v0, u1, v1};
+    draw.tint      = s.tint;
+    return draw;
+}
+
 }  // namespace
 
 void extract_render_list(const entt::registry& registry,
@@ -36,6 +56,13 @@ void extract_render_list(const entt::registry& registry,
                          : t.position;
             const auto* sprite = registry.try_get<box_sprite>(entity);
 
+            if (const auto* image = registry.try_get<lumi::sprite>(entity);
+                image && image->texture != INVALID_HANDLE) {
+                out.sprites.push_back(make_sprite_draw(*image, position, t.size));
+                if (sprite)
+                    out.sprites.back().fallback_color = sprite->color;
+                continue;
+            }
             if (const auto* mesh = registry.try_get<mesh_sprite>(entity);
                 mesh && mesh->mesh != INVALID_HANDLE) {
                 mesh_draw draw{mesh->mesh, position, t.size};

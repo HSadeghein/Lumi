@@ -48,4 +48,13 @@ entt::entity spawn_player(world& w, const float3& position, const float3& size,
 // stays on the entity as the fallback when the mesh cannot be drawn.
 void set_mesh_sprite(world& w, entt::entity entity, mesh_handle mesh);
 
+// Draws an entity as a sprite instead of its mesh or procedural box. The box
+// stays on the entity as the fallback when the sprite cannot be drawn.
+void set_sprite(world& w, entt::entity entity, const sprite& sprite);
+
+// Animates an entity's sprite from its movement, starting on `set.idle`. The
+// entity needs a sprite, velocity and kinematic, as the player has.
+void set_player_animations(world& w, entt::entity entity,
+                           const player_animation_set& set);
+
 }  // namespace lumi

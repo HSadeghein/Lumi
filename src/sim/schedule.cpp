@@ -26,6 +26,8 @@ void simulate(world& w, const input_state& input, float delta_seconds)
     gravity_system(w.registry, delta_seconds);
     integrate_system(w.registry, delta_seconds);
     collision_system(w.registry, w.bounds, w.solid_scratch);
+    player_animation_system(w.registry);
+    sprite_animation_system(w.registry, delta_seconds);
 }
 
 }  // namespace lumi

@@ -8,6 +8,7 @@
 #include "render/sdl_backend.hpp"
 #include "render/upload_arena.hpp"
 #include "shared/object_constants.h"
+#include "shared/sprite_constants.h"
 
 namespace lumi {
 
@@ -18,6 +19,9 @@ struct frame_config {
     // object-constants and indirect-command buffers and the draw-id buffer the
     // mesh pipeline indexes them with.
     uint32_t max_draws = 128;
+    // Sprite quads per frame, all textures together. Bounds the sprite
+    // instance buffer.
+    uint32_t max_sprites = 256;
 };
 
 // The GPU buffers rebuilt every frame, plus the one upload arena they are
@@ -26,7 +30,9 @@ struct frame_state {
     upload_arena   uploads;
     SDL_GPUBuffer* object_buffer   = nullptr;  // object_constants[max_draws]
     SDL_GPUBuffer* indirect_buffer = nullptr;  // indirect commands[max_draws]
+    SDL_GPUBuffer* sprite_buffer   = nullptr;  // sprite_instance[max_sprites]
     uint32_t       max_draws       = 0;
+    uint32_t       max_sprites     = 0;
 };
 
 // This frame's indirect draws, written straight into the mapped upload arena.
@@ -39,6 +45,13 @@ struct draw_list {
     uint32_t                                       count = 0;
 };
 
+// This frame's sprite quads, written straight into the mapped upload arena in
+// the order they will be drawn.
+struct sprite_list {
+    upload_span<sprite_instance> instances;
+    uint32_t                     count = 0;
+};
+
 // Creates the buffers for `config`. Returns false if any allocation failed,
 // having released whatever it did manage to create.
 [[nodiscard]] bool frame_state_init(sdl_backend& backend, frame_state& frame,
@@ -47,12 +60,16 @@ struct draw_list {
 // Releases every buffer and nulls the handles.
 void frame_state_shutdown(sdl_backend& backend, frame_state& frame);
 
-// Maps the upload arena and hands out an empty draw list sized to max_draws.
-// Pair with frame_state_upload, then upload_arena_flush in the copy pass.
-draw_list frame_state_begin(sdl_backend& backend, frame_state& frame);
+// Maps the upload arena and hands out an empty draw list sized to max_draws,
+// and an empty sprite list sized to max_sprites. Pair with frame_state_upload,
+// then upload_arena_flush in the copy pass.
+draw_list frame_state_begin(sdl_backend& backend, frame_state& frame,
+                            sprite_list& sprites);
 
-// Records the copies that move `draws` into the object and indirect buffers.
-void frame_state_upload(frame_state& frame, const draw_list& draws);
+// Records the copies that move `draws` into the object and indirect buffers,
+// and `sprites` into the sprite buffer.
+void frame_state_upload(frame_state& frame, const draw_list& draws,
+                        const sprite_list& sprites);
 
 // Draws still free in `draws`.
 inline uint32_t draw_list_remaining(const draw_list& draws)
@@ -65,5 +82,8 @@ inline uint32_t draw_list_remaining(const draw_list& draws)
 bool draw_list_push(draw_list& draws, const gpu_mesh& mesh,
                     const mesh_primitive&   primitive,
                     const object_constants& constants);
+
+// Appends one sprite. Returns false, appending nothing, when the list is full.
+bool sprite_list_push(sprite_list& sprites, const sprite_instance& instance);
 
 }  // namespace lumi

@@ -3,6 +3,7 @@
 #include <SDL3/SDL.h>
 
 #include <cstdint>
+#include <vector>
 
 #include "assets/assets.hpp"
 #include "core/math.hpp"
@@ -24,6 +25,14 @@ struct pipeline_shaders {
     SDL_GPUShader* fragment       = nullptr;
     int64_t        vertex_stamp   = 0;
     int64_t        fragment_stamp = 0;
+};
+
+// A run of consecutive sprites sharing one texture, drawn as a single
+// instanced draw starting at `first` in the frame's sprite buffer.
+struct sprite_run {
+    SDL_GPUTexture* texture = nullptr;
+    uint32_t        first   = 0;
+    uint32_t        count   = 0;
 };
 
 // GPU resources needed to draw the game world; owned by app_state, created
@@ -50,13 +59,25 @@ struct gpu_render_state {
     // Compiled stages behind mesh_pipeline, kept so a reload can recompile
     // just the file that changed.
     pipeline_shaders mesh_shaders{};
+    // Camera-facing textured quads, drawn after the meshes. No vertex buffer:
+    // each quad is expanded in the vertex shader from the frame's sprite
+    // buffer. Alpha-tested rather than blended, so sprites need no sorting.
+    SDL_GPUGraphicsPipeline* sprite_pipeline = nullptr;
+    pipeline_shaders         sprite_shaders{};
+    // Nearest-neighbour, clamped: pixel art stays crisp at any scale and a
+    // frame never samples its neighbour on the sheet.
+    SDL_GPUSampler* sprite_sampler = nullptr;
+    // This frame's per-texture sprite draws. Reserved to max_sprites at init,
+    // which is also the most runs a frame can produce, so it never
+    // reallocates while drawing.
+    std::vector<sprite_run> sprite_runs;
     // Newest write time across the shared CPU/GPU headers. Every shader can
     // #include them, so a change there makes all stages stale at once.
     int64_t shared_header_stamp = 0;
 };
 
-// Compiles the mesh shaders, builds the pipeline, and creates the draw-id and
-// per-frame GPU buffers sized by `config`. Returns false on failure. What
+// Compiles the mesh and sprite shaders, builds their pipelines, and creates
+// the draw-id and per-frame GPU buffers sized by `config`. Returns false on failure. What
 // actually gets drawn is not decided here: the caller passes a render_list to
 // renderer_draw_game every frame.
 [[nodiscard]] bool renderer_init(sdl_backend& backend, gpu_render_state& state,
@@ -71,14 +92,8 @@ void renderer_shutdown(sdl_backend& backend, gpu_render_state& state);
 // rather than as a black screen. Returns true if the pipeline was replaced.
 bool renderer_reload_shaders(sdl_backend& backend, gpu_render_state& state);
 
-// Name app_init passes to assets::load_mesh for the player's glTF file. The
-// resulting handle is handed to set_mesh_sprite on the player entity, and this
-// name is never looked up again afterward. When the load fails the player
-// keeps its procedural box, so the game still runs without its art.
-inline constexpr const char* PLAYER_MESH_NAME = "player";
-
-// Renders one frame from `list`: uploads the boxes and mesh draws it carries,
-// then draws them through the fixed-angle orthographic camera framed by
+// Renders one frame from `list`: uploads the boxes, mesh draws and sprites it
+// carries, then draws them through the fixed-angle orthographic camera framed by
 // list.focus, or the free-fly camera while it is toggled on (see
 // camera::free_mode). delta_seconds is real elapsed time, used only to move
 // the free camera.

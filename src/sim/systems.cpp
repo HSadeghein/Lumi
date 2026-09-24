@@ -1,6 +1,7 @@
 #include "sim/systems.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace lumi {
@@ -65,6 +66,17 @@ void resolve_against(transform& t, velocity& v, kinematic* k,
             v.linear.z = std::max(v.linear.z, 0.0f);
         }
     }
+}
+
+// Horizontal speed, in units per second, below which the player counts as
+// standing still. Collision leaves tiny residual speeds when it pushes the
+// player out of a wall, which should not flicker the run animation on.
+constexpr float MOVING_SPEED = 1.0f;
+
+bool same_clip(const sprite_clip& a, const sprite_clip& b)
+{
+    return a.row == b.row && a.first_column == b.first_column &&
+           a.frame_count == b.frame_count;
 }
 
 }  // namespace
@@ -144,6 +156,59 @@ void collision_system(entt::registry& registry, const world_bounds& bounds,
 
         for (size_t i = 0; i < solids.size(); ++i)
             resolve_against(t, vel, state, solids[i]);
+    }
+}
+
+void player_animation_system(entt::registry& registry)
+{
+    auto view = registry.view<const player_animation_set, sprite_animation,
+                              sprite, const velocity, const kinematic>();
+    for (auto [entity, set, animation, sprite, vel, state] : view.each()) {
+        const sprite_clip* clip = &set.idle;
+        if (!state.grounded) {
+            if (vel.linear.y > set.apex_speed)
+                clip = &set.rise;
+            else if (vel.linear.y < -set.apex_speed)
+                clip = &set.fall;
+            else
+                clip = &set.apex;
+        } else if (std::abs(vel.linear.x) > MOVING_SPEED) {
+            clip = &set.run;
+        }
+
+        if (!same_clip(animation.clip, *clip))
+            animation = sprite_animation{*clip};
+
+        // Only a deliberate move turns the sprite around, so the player keeps
+        // facing the way they last walked once they stop.
+        if (vel.linear.x > MOVING_SPEED)
+            sprite.flip_x = false;
+        else if (vel.linear.x < -MOVING_SPEED)
+            sprite.flip_x = true;
+    }
+}
+
+void sprite_animation_system(entt::registry& registry, float delta_seconds)
+{
+    auto view = registry.view<sprite_animation, sprite>();
+    for (auto [entity, animation, sprite] : view.each()) {
+        const sprite_clip& clip   = animation.clip;
+        const uint32_t     frames = std::max(clip.frame_count, 1u);
+
+        animation.time += delta_seconds;
+        // A looping clip's time is wrapped so it cannot grow until float
+        // precision starts dropping frames.
+        const float length = static_cast<float>(frames) / clip.fps;
+        if (clip.loop && clip.fps > 0.0f && animation.time >= length)
+            animation.time = std::fmod(animation.time, length);
+
+        uint32_t frame =
+            clip.fps > 0.0f ? static_cast<uint32_t>(animation.time * clip.fps)
+                            : 0;
+        frame = clip.loop ? frame % frames : std::min(frame, frames - 1);
+
+        sprite.row    = clip.row;
+        sprite.column = clip.first_column + frame;
     }
 }
 

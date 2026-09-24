@@ -140,8 +140,8 @@ std::string sdl_backend::get_shader_include_dir()
 SDL_GPUShader* sdl_backend::compile_graphics_shader_hlsl(
     std::string const& source, std::string const& entry_point,
     SDL_ShaderCross_ShaderStage stage, uint32_t num_uniform_buffers,
-    uint32_t num_storage_buffers, std::string const& include_dir,
-    std::string const& debug_name)
+    uint32_t num_storage_buffers, uint32_t num_samplers,
+    std::string const& include_dir, std::string const& debug_name)
 {
     // The name DXC reports in diagnostics is whatever this property holds; with
     // no property set, shadercross passes DXC no input file name and DXC falls
@@ -183,6 +183,7 @@ SDL_GPUShader* sdl_backend::compile_graphics_shader_hlsl(
     SDL_ShaderCross_GraphicsShaderResourceInfo resource_info{};
     resource_info.num_uniform_buffers = num_uniform_buffers;
     resource_info.num_storage_buffers = num_storage_buffers;
+    resource_info.num_samplers        = num_samplers;
 
     SDL_GPUShader* shader = SDL_ShaderCross_CompileGraphicsShaderFromSPIRV(
         m_device, &spirv_info, &resource_info, 0);
@@ -200,7 +201,7 @@ SDL_GPUShader* sdl_backend::compile_graphics_shader_hlsl(
 SDL_GPUShader* sdl_backend::compile_graphics_shader_hlsl_file(
     std::string const& file_name, std::string const& entry_point,
     SDL_ShaderCross_ShaderStage stage, uint32_t num_uniform_buffers,
-    uint32_t num_storage_buffers)
+    uint32_t num_storage_buffers, uint32_t num_samplers)
 {
     const std::string path = get_shader_dir() + "/" + file_name;
 
@@ -224,7 +225,7 @@ SDL_GPUShader* sdl_backend::compile_graphics_shader_hlsl_file(
     // #includes, and the shared headers are meant to come from include_dir.
     return compile_graphics_shader_hlsl(source.str(), entry_point, stage,
                                         num_uniform_buffers,
-                                        num_storage_buffers,
+                                        num_storage_buffers, num_samplers,
                                         get_shader_include_dir(), file_name);
 }
 
@@ -364,6 +365,16 @@ void sdl_backend::release_texture(SDL_GPUTexture* texture)
     SDL_ReleaseGPUTexture(m_device, texture);
 }
 
+SDL_GPUSampler* sdl_backend::create_sampler(const SDL_GPUSamplerCreateInfo& info)
+{
+    return SDL_CreateGPUSampler(m_device, &info);
+}
+
+void sdl_backend::release_sampler(SDL_GPUSampler* sampler)
+{
+    SDL_ReleaseGPUSampler(m_device, sampler);
+}
+
 SDL_GPUCommandBuffer* sdl_backend::acquire_command_buffer()
 {
     SDL_GPUCommandBuffer* cmd_buf = SDL_AcquireGPUCommandBuffer(m_device);
@@ -463,6 +474,13 @@ void sdl_backend::bind_vertex_storage_buffers(SDL_GPURenderPass*    pass,
                                               Uint32 num_buffers)
 {
     SDL_BindGPUVertexStorageBuffers(pass, first_slot, buffers, num_buffers);
+}
+
+void sdl_backend::bind_fragment_samplers(
+    SDL_GPURenderPass* pass, Uint32 first_slot,
+    const SDL_GPUTextureSamplerBinding* bindings, Uint32 num_bindings)
+{
+    SDL_BindGPUFragmentSamplers(pass, first_slot, bindings, num_bindings);
 }
 
 void sdl_backend::draw_indexed_primitives(

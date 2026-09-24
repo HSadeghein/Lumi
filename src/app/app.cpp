@@ -41,8 +41,32 @@ constexpr lumi::float3       FLOOR_POSITION{0.0f, -80.0f, -100.0f};
 constexpr lumi::float3       FLOOR_SIZE{2400.0f, 80.0f, 200.0f};
 constexpr lumi::float4       FLOOR_COLOR{0.31373f, 0.31373f, 0.31373f, 1.0f};
 constexpr lumi::float3       PLAYER_POSITION{120.0f, 336.0f, -12.0f};
-constexpr lumi::float3       PLAYER_SIZE{48.0f, 48.0f, 48.0f};
+// Sized to the hero sprite's body rather than its whole 64x64 frame: the
+// frame has empty margins, and collision should follow the character.
+constexpr lumi::float3       PLAYER_SIZE{32.0f, 56.0f, 48.0f};
 constexpr lumi::float4       PLAYER_COLOR{0.86275f, 0.31373f, 0.31373f, 1.0f};
+
+// The hero sheet made by scripts/gen_hero_sprite.py: 32x32 frames, one
+// animation per row, facing right. Its hero.json records the same layout; the
+// clips are spelled out here rather than parsed from it, since this is the
+// only sheet the game has. Walk (row 1) and attack (row 4) are on the sheet
+// but nothing plays them yet.
+constexpr const char* HERO_TEXTURE_NAME  = "hero";
+constexpr const char* HERO_TEXTURE_PATH  = "art/sprites/hero.png";
+constexpr float       HERO_FRAME_PIXELS  = 32.0f;
+// World units per sheet pixel. The fixed camera maps one world unit to one
+// screen pixel, so this is an exact 2x and the art stays pixel-crisp.
+constexpr float HERO_PIXEL_SCALE = 2.0f;
+
+constexpr lumi::player_animation_set HERO_ANIMATIONS{
+    .idle = {.row = 0, .first_column = 0, .frame_count = 4, .fps = 6.0f},
+    .run  = {.row = 2, .first_column = 0, .frame_count = 8, .fps = 14.0f},
+    // Jump row: 0 crouch, 1 rise, 2 tuck, 3 fall. The crouch has no
+    // wind-up to play in, since a jump leaves the ground on the press.
+    .rise = {.row = 3, .first_column = 1, .frame_count = 1},
+    .apex = {.row = 3, .first_column = 2, .frame_count = 1},
+    .fall = {.row = 3, .first_column = 3, .frame_count = 1},
+};
 
 // Scenery palette. Deliberately dark and desaturated so it reads as background,
 // and far enough from the floor's grey that panning is unmistakable.
@@ -147,32 +171,23 @@ bool app_init(app_state& app)
         return false;
     }
 
-    // Loaded before render_resources so its vertex/index buffers can be sized
-    // to exactly what this static, level-load-time content needs, rather than
-    // a guessed capacity. Resolved against the executable's directory rather
-    // than the working directory, since CMake stages art/ next to the binary
-    // and the game may be launched from anywhere.
-    const std::string player_mesh_path =
-        lumi::sdl_backend::get_base_path() + "art/meshes/Cube.glb";
-    const lumi::mesh_handle player_mesh =
-        app.assets.load_mesh(lumi::PLAYER_MESH_NAME, player_mesh_path);
-    if (player_mesh == lumi::INVALID_HANDLE) {
-        SDL_Log("Could not load player mesh '%s'; falling back to a box",
-                player_mesh_path.c_str());
+    // Resolved against the executable's directory rather than the working
+    // directory, since CMake stages art/ next to the binary and the game may
+    // be launched from anywhere.
+    const std::string hero_path =
+        lumi::sdl_backend::get_base_path() + HERO_TEXTURE_PATH;
+    const lumi::texture_handle hero_texture =
+        app.assets.load_texture(HERO_TEXTURE_NAME, hero_path);
+    if (hero_texture == lumi::INVALID_HANDLE) {
+        SDL_Log("Could not load hero sprite '%s'; falling back to a box",
+                hero_path.c_str());
     }
 
-    // Sum of every static mesh's vertex/index counts — just the player mesh
-    // today. A mesh loaded later that was not accounted for here belongs
-    // behind a separate, dynamically-sized path rather than this arena.
-    uint32_t vertex_capacity = 0;
-    uint32_t index_capacity  = 0;
-    if (const lumi::mesh_data* player_mesh_data =
-            app.assets.get_mesh(player_mesh)) {
-        vertex_capacity +=
-            static_cast<uint32_t>(player_mesh_data->vertices().size());
-        index_capacity +=
-            static_cast<uint32_t>(player_mesh_data->indices().size());
-    }
+    // Sum of every static mesh's vertex/index counts. The level loads none
+    // today - boxes use render_resources' built-in cube - but a mesh added
+    // here must be counted, or it will not fit the arena.
+    const uint32_t vertex_capacity = 0;
+    const uint32_t index_capacity  = 0;
 
     // render_resources acquires the GPU device here; destructor releases all handles.
     app.resources = std::make_unique<lumi::render_resources>(
@@ -194,8 +209,16 @@ bool app_init(app_state& app)
 
     const entt::entity player = lumi::spawn_player(app.world, PLAYER_POSITION,
                                                    PLAYER_SIZE, PLAYER_COLOR);
-    if (player_mesh != lumi::INVALID_HANDLE)
-        lumi::set_mesh_sprite(app.world, player, player_mesh);
+    if (const lumi::texture_data* sheet = app.assets.get_texture(hero_texture)) {
+        lumi::sprite hero{};
+        hero.texture       = hero_texture;
+        hero.frame_uv_size = {HERO_FRAME_PIXELS / static_cast<float>(sheet->width()),
+                              HERO_FRAME_PIXELS / static_cast<float>(sheet->height())};
+        hero.size = {HERO_FRAME_PIXELS * HERO_PIXEL_SCALE,
+                     HERO_FRAME_PIXELS * HERO_PIXEL_SCALE};
+        lumi::set_sprite(app.world, player, hero);
+        lumi::set_player_animations(app.world, player, HERO_ANIMATIONS);
+    }
 
     SDL_Log("Using GPU driver: %s", app.backend.get_device_driver());
     return true;

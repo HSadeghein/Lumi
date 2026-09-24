@@ -26,4 +26,13 @@ void integrate_system(entt::registry& registry, float delta_seconds);
 void collision_system(entt::registry& registry, const world_bounds& bounds,
                       std::vector<transform>& solids);
 
+// Chooses each animated player's clip from its movement - idle or running on
+// the ground, rising/apex/falling in the air - and faces its sprite the way it
+// is moving. Runs after collision, which is what settles `grounded`.
+void player_animation_system(entt::registry& registry);
+
+// Advances every sprite_animation and writes the frame it lands on into the
+// entity's sprite.
+void sprite_animation_system(entt::registry& registry, float delta_seconds);
+
 }  // namespace lumi

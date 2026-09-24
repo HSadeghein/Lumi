@@ -47,7 +47,8 @@ class sdl_backend : public backend {
     SDL_GPUShader* compile_graphics_shader_hlsl(
         std::string const& source, std::string const& entry_point,
         SDL_ShaderCross_ShaderStage stage, uint32_t num_uniform_buffers,
-        uint32_t num_storage_buffers = 0, std::string const& include_dir = {},
+        uint32_t num_storage_buffers = 0, uint32_t num_samplers = 0,
+        std::string const& include_dir = {},
         std::string const& debug_name = {});
 
     // Same, but reads the HLSL from `file_name` inside get_shader_dir() and
@@ -56,7 +57,7 @@ class sdl_backend : public backend {
     SDL_GPUShader* compile_graphics_shader_hlsl_file(
         std::string const& file_name, std::string const& entry_point,
         SDL_ShaderCross_ShaderStage stage, uint32_t num_uniform_buffers,
-        uint32_t num_storage_buffers = 0);
+        uint32_t num_storage_buffers = 0, uint32_t num_samplers = 0);
     void release_shader(SDL_GPUShader* shader);
 
     // Reads HLSL from `file_name` inside get_shader_dir(), resolving #include
@@ -89,6 +90,9 @@ class sdl_backend : public backend {
 
     SDL_GPUTexture* create_texture(const SDL_GPUTextureCreateInfo& info);
     void            release_texture(SDL_GPUTexture* texture);
+
+    SDL_GPUSampler* create_sampler(const SDL_GPUSamplerCreateInfo& info);
+    void            release_sampler(SDL_GPUSampler* sampler);
 
     // ---- Command buffer / passes ---------------------------------------------
     SDL_GPUCommandBuffer* acquire_command_buffer();
@@ -129,6 +133,11 @@ class sdl_backend : public backend {
     void bind_vertex_storage_buffers(SDL_GPURenderPass* pass, Uint32 first_slot,
                                      SDL_GPUBuffer* const* buffers,
                                      Uint32                num_buffers);
+    // Texture/sampler pairs readable from the fragment stage, bound starting
+    // at `first_slot` (HLSL register t/s N in space2).
+    void bind_fragment_samplers(SDL_GPURenderPass* pass, Uint32 first_slot,
+                                const SDL_GPUTextureSamplerBinding* bindings,
+                                Uint32 num_bindings);
     void draw_indexed_primitives(SDL_GPURenderPass* pass, Uint32 num_indices,
                                  Uint32 num_instances, Uint32 first_index,
                                  Sint32 vertex_offset, Uint32 first_instance);

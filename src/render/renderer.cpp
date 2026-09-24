@@ -17,6 +17,11 @@ namespace {
 // by CMake and read at startup; these are the file names inside that directory.
 constexpr const char* MESH_VERTEX_SHADER_FILE   = "mesh.vert.hlsl";
 constexpr const char* MESH_FRAGMENT_SHADER_FILE = "mesh.frag.hlsl";
+constexpr const char* SPRITE_VERTEX_SHADER_FILE   = "sprite.vert.hlsl";
+constexpr const char* SPRITE_FRAGMENT_SHADER_FILE = "sprite.frag.hlsl";
+
+// Vertices per sprite quad: two triangles, expanded in sprite.vert.hlsl.
+constexpr uint32_t SPRITE_QUAD_VERTEX_COUNT = 6;
 
 // Write time of one file in the shader directory, as a raw tick count. A file
 // that cannot be stat'd reads as 0, which makes a deleted-then-restored shader
@@ -148,6 +153,61 @@ SDL_GPUGraphicsPipeline* create_mesh_pipeline(sdl_backend&   backend,
     return backend.create_graphics_pipeline(pipeline_info);
 }
 
+// Builds the sprite pipeline. There is no vertex input at all - the quad is
+// generated from SV_VertexID and everything else comes from the sprite
+// storage buffer - and no blending, since the fragment stage discards
+// transparent texels. Depth is tested and written like the meshes, so sprites
+// and 3D geometry occlude each other correctly in either draw order.
+SDL_GPUGraphicsPipeline* create_sprite_pipeline(sdl_backend&   backend,
+                                                SDL_GPUShader* vertex_shader,
+                                                SDL_GPUShader* fragment_shader)
+{
+    SDL_GPUColorTargetDescription color_target_desc{};
+    color_target_desc.format = backend.get_swapchain_texture_format();
+
+    SDL_GPUGraphicsPipelineCreateInfo pipeline_info{};
+    pipeline_info.vertex_shader   = vertex_shader;
+    pipeline_info.fragment_shader = fragment_shader;
+    pipeline_info.primitive_type  = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    pipeline_info.rasterizer_state.cull_mode            = SDL_GPU_CULLMODE_NONE;
+    pipeline_info.target_info.color_target_descriptions = &color_target_desc;
+    pipeline_info.target_info.num_color_targets         = 1;
+    pipeline_info.target_info.depth_stencil_format =
+        SDL_GPU_TEXTUREFORMAT_D16_UNORM;
+    pipeline_info.target_info.has_depth_stencil_target   = true;
+    pipeline_info.depth_stencil_state.enable_depth_test  = true;
+    pipeline_info.depth_stencil_state.enable_depth_write = true;
+    pipeline_info.depth_stencil_state.compare_op =
+        SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+
+    return backend.create_graphics_pipeline(pipeline_info);
+}
+
+SDL_GPUSampler* create_sprite_sampler(sdl_backend& backend)
+{
+    SDL_GPUSamplerCreateInfo info{};
+    info.min_filter     = SDL_GPU_FILTER_NEAREST;
+    info.mag_filter     = SDL_GPU_FILTER_NEAREST;
+    info.mipmap_mode    = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+    info.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    info.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    info.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    return backend.create_sampler(info);
+}
+
+// The GPU form of one sprite_draw: the quad stands on the bottom-centre of the
+// draw's box, halfway into its depth.
+sprite_instance make_sprite_instance(const sprite_draw& draw)
+{
+    sprite_instance instance{};
+    instance.anchor  = {draw.min.x + draw.size.x * 0.5f, draw.min.y,
+                        draw.min.z + draw.size.z * 0.5f, 1.0f};
+    instance.size    = {draw.quad_size.x, draw.quad_size.y, 0.0f, 0.0f};
+    instance.uv_rect = draw.uv_rect;
+    instance.tint    = draw.tint;
+    return instance;
+}
+
 // The model matrix that fits a mesh's own bounds into a world-space box, so a
 // model authored at any scale lands exactly where the gameplay box says it is.
 // Axes the mesh has no extent along (a flat plane, a single point) are left
@@ -234,6 +294,7 @@ struct stage_source {
     SDL_ShaderCross_ShaderStage stage;
     uint32_t                    num_uniform_buffers;
     uint32_t                    num_storage_buffers = 0;
+    uint32_t                    num_samplers        = 0;
 };
 
 enum class refresh_result { unchanged, rebuilt, failed };
@@ -278,7 +339,7 @@ refresh_result refresh_stage(sdl_backend& backend, const stage_source& source,
 
     SDL_GPUShader* compiled = backend.compile_graphics_shader_hlsl_file(
         source.file, "main", source.stage, source.num_uniform_buffers,
-        source.num_storage_buffers);
+        source.num_storage_buffers, source.num_samplers);
     if (!compiled)
         return refresh_result::failed;
 
@@ -344,6 +405,31 @@ refresh_result refresh_mesh_pipeline(sdl_backend&      backend,
         state.mesh_pipeline, &create_mesh_pipeline, options);
 }
 
+refresh_result refresh_sprite_pipeline(sdl_backend&      backend,
+                                       gpu_render_state& state,
+                                       refresh_options   options)
+{
+    // Vertex stage: two uniform buffers (slot 0 the per-frame camera, slot 1
+    // the draw's first sprite) and one storage buffer (the sprite instances).
+    // Fragment stage: one texture/sampler pair, the sprite sheet.
+    return refresh_pipeline(
+        backend, "sprite", state.sprite_shaders,
+        {SPRITE_VERTEX_SHADER_FILE, SDL_SHADERCROSS_SHADERSTAGE_VERTEX, 2, 1},
+        {SPRITE_FRAGMENT_SHADER_FILE, SDL_SHADERCROSS_SHADERSTAGE_FRAGMENT, 0,
+         0, 1},
+        state.sprite_pipeline, &create_sprite_pipeline, options);
+}
+
+// Releases both stages of a pipeline and forgets their stamps.
+void release_pipeline_shaders(sdl_backend& backend, pipeline_shaders& shaders)
+{
+    if (shaders.vertex)
+        backend.release_shader(shaders.vertex);
+    if (shaders.fragment)
+        backend.release_shader(shaders.fragment);
+    shaders = {};
+}
+
 // The static draw-id buffer: 0..count-1, one uint per possible draw.
 SDL_GPUBuffer* create_draw_id_buffer(sdl_backend& backend, uint32_t count)
 {
@@ -374,6 +460,16 @@ bool renderer_init(sdl_backend& backend, gpu_render_state& state,
     // unlike a later reload a failed compile here has nothing to fall back on.
     if (refresh_mesh_pipeline(backend, state, {}) == refresh_result::failed)
         return false;
+    if (refresh_sprite_pipeline(backend, state, {}) == refresh_result::failed)
+        return false;
+
+    state.sprite_sampler = create_sprite_sampler(backend);
+    if (!state.sprite_sampler) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "renderer_init: failed to create sprite sampler: %s",
+                     SDL_GetError());
+        return false;
+    }
 
     // Capacities come from `config` rather than constants baked in here, so
     // the caller decides how much the scene may draw.
@@ -387,6 +483,7 @@ bool renderer_init(sdl_backend& backend, gpu_render_state& state,
                      SDL_GetError());
         return false;
     }
+    state.sprite_runs.reserve(state.frame.max_sprites);
 
     int window_width = 0, window_height = 0;
     backend.get_window_size_in_pixels(&window_width, &window_height);
@@ -414,13 +511,19 @@ bool renderer_reload_shaders(sdl_backend& backend, gpu_render_state& state)
 
     const refresh_options options{headers_changed, /*announce=*/true};
     const refresh_result  mesh = refresh_mesh_pipeline(backend, state, options);
+    const refresh_result  sprite =
+        refresh_sprite_pipeline(backend, state, options);
 
-    if (mesh == refresh_result::unchanged)
+    if (mesh == refresh_result::unchanged &&
+        sprite == refresh_result::unchanged)
         SDL_Log("Shader reload: no shader files changed");
     if (mesh == refresh_result::rebuilt)
         SDL_Log("Reloaded mesh pipeline");
+    if (sprite == refresh_result::rebuilt)
+        SDL_Log("Reloaded sprite pipeline");
 
-    return mesh == refresh_result::rebuilt;
+    return mesh == refresh_result::rebuilt ||
+           sprite == refresh_result::rebuilt;
 }
 
 void renderer_shutdown(sdl_backend& backend, gpu_render_state& state)
@@ -438,16 +541,18 @@ void renderer_shutdown(sdl_backend& backend, gpu_render_state& state)
         backend.release_graphics_pipeline(state.mesh_pipeline);
         state.mesh_pipeline = nullptr;
     }
+    if (state.sprite_pipeline) {
+        backend.release_graphics_pipeline(state.sprite_pipeline);
+        state.sprite_pipeline = nullptr;
+    }
+    if (state.sprite_sampler) {
+        backend.release_sampler(state.sprite_sampler);
+        state.sprite_sampler = nullptr;
+    }
     // Held across reloads rather than released right after pipeline creation,
     // so they outlive the pipeline and are freed here instead.
-    if (state.mesh_shaders.vertex) {
-        backend.release_shader(state.mesh_shaders.vertex);
-        state.mesh_shaders.vertex = nullptr;
-    }
-    if (state.mesh_shaders.fragment) {
-        backend.release_shader(state.mesh_shaders.fragment);
-        state.mesh_shaders.fragment = nullptr;
-    }
+    release_pipeline_shaders(backend, state.mesh_shaders);
+    release_pipeline_shaders(backend, state.sprite_shaders);
 }
 
 void renderer_draw_game(sdl_backend& backend, gpu_render_state& state,
@@ -490,7 +595,8 @@ void renderer_draw_game(sdl_backend& backend, gpu_render_state& state,
     // cannot be drawn - a failed upload, or not enough room left for all of its
     // primitives - it is drawn as a box in its fallback colour instead, so the
     // entity stays visible. Only when even that does not fit is a draw dropped.
-    draw_list       draws    = frame_state_begin(backend, state.frame);
+    sprite_list     sprites;
+    draw_list       draws    = frame_state_begin(backend, state.frame, sprites);
     const gpu_mesh& unit_box = resources.unit_box();
 
     uint32_t dropped_draws     = 0;
@@ -520,6 +626,40 @@ void renderer_draw_game(sdl_backend& backend, gpu_render_state& state,
             ++dropped_draws;
     }
 
+    // Sprites are batched into one instanced draw per run of consecutive
+    // sprites sharing a texture. Runs are not merged across the list: an
+    // extraction pass that interleaves textures gets one draw per switch,
+    // which is correct, just less batched. A sprite that cannot be drawn
+    // falls back to a box, like a mesh does.
+    uint32_t dropped_sprites = 0;
+    state.sprite_runs.clear();
+    for (const sprite_draw& draw : list.sprites) {
+        SDL_GPUTexture* texture =
+            draw.texture != INVALID_HANDLE
+                ? resources.get_or_upload_texture(asset_store, draw.texture)
+                : nullptr;
+
+        if (texture && sprite_list_push(sprites, make_sprite_instance(draw))) {
+            if (!state.sprite_runs.empty() &&
+                state.sprite_runs.back().texture == texture)
+                ++state.sprite_runs.back().count;
+            else
+                state.sprite_runs.push_back({texture, sprites.count - 1, 1});
+            continue;
+        }
+        if (texture)
+            ++dropped_sprites;
+
+        if (!push_box_draw(draws, unit_box, draw.min, draw.size,
+                           draw.fallback_color))
+            ++dropped_draws;
+    }
+
+    if (dropped_sprites > 0)
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "renderer_draw_game: more sprites than the frame holds "
+                     "(%u); drew %u as boxes",
+                     state.frame.max_sprites, dropped_sprites);
     if (meshes_overflowed)
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "renderer_draw_game: mesh primitives exceed the frame's "
@@ -532,7 +672,7 @@ void renderer_draw_game(sdl_backend& backend, gpu_render_state& state,
                      "(%u); dropped %u",
                      state.frame.max_draws, dropped_draws);
 
-    frame_state_upload(state.frame, draws);
+    frame_state_upload(state.frame, draws, sprites);
 
     SDL_GPUCopyPass* copy_pass = backend.begin_copy_pass(cmd_buf);
     upload_arena_flush(backend, state.frame.uploads, copy_pass);
@@ -584,6 +724,26 @@ void renderer_draw_game(sdl_backend& backend, gpu_render_state& state,
 
         backend.draw_indexed_primitives_indirect(
             render_pass, state.frame.indirect_buffer, 0, draws.count);
+    }
+
+    if (!state.sprite_runs.empty()) {
+        backend.bind_graphics_pipeline(render_pass, state.sprite_pipeline);
+
+        SDL_GPUBuffer* const sprite_buffers[] = {state.frame.sprite_buffer};
+        backend.bind_vertex_storage_buffers(render_pass, 0, sprite_buffers, 1);
+
+        for (const sprite_run& run : state.sprite_runs) {
+            SDL_GPUTextureSamplerBinding sampler_binding{};
+            sampler_binding.texture = run.texture;
+            sampler_binding.sampler = state.sprite_sampler;
+            backend.bind_fragment_samplers(render_pass, 0, &sampler_binding, 1);
+
+            const sprite_batch_constants batch{run.first, 0, 0, 0};
+            backend.push_vertex_uniform_data(cmd_buf, 1, &batch,
+                                             sizeof(batch));
+            backend.draw_primitives(render_pass, SPRITE_QUAD_VERTEX_COUNT,
+                                    run.count, 0, 0);
+        }
     }
 
     // Drawn last so the overlay always ends up on top of the scene.
