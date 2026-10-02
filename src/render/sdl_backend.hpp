@@ -1,11 +1,11 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 
 #include <SDL3/SDL.h>
 #include <SDL3_shadercross/SDL_shadercross.h>
-#include "backend.hpp"
 
 namespace lumi {
 
@@ -15,31 +15,43 @@ namespace lumi {
 // never a bare SDL_* symbol. Those other two files are themselves allowed to
 // call SDL directly: they *are* the wrapping layer for asset upload, in the
 // same way this class is the wrapping layer for pipelines/passes/draw calls.
-class sdl_backend : public backend {
+//
+// RAII: create() initialises SDL, opens the window, creates the GPU device and
+// starts SDL_shadercross; the destructor undoes all of it in reverse. It is
+// the root owner - everything GPU-side is created from its device and must be
+// destroyed before it, which app guarantees by declaring it first.
+//
+// One of the few classes with a hand-written destructor and move operations
+// (see CLAUDE.md): it owns process-wide SDL state rather than a single
+// handle, so a moved-from instance must know not to shut SDL down.
+
+// How the window is opened.
+struct window_config {
+    std::string title  = "SDL3 Platformer";
+    uint32_t    width  = 1200;
+    uint32_t    height = 800;
+    bool        hidden = false;
+};
+
+class sdl_backend {
    public:
-    bool init(backend_context context) override;
-    void shutdown() override;
+    // Logs the failing step and returns empty on failure; whatever was set up
+    // before it is torn down again.
+    [[nodiscard]] static std::optional<sdl_backend> create(
+        const window_config& config);
+
+    sdl_backend(const sdl_backend&)            = delete;
+    sdl_backend& operator=(const sdl_backend&) = delete;
+    sdl_backend(sdl_backend&& other) noexcept;
+    sdl_backend& operator=(sdl_backend&& other) noexcept;
+    ~sdl_backend();
 
     SDL_Window*    window() const { return m_window; }
     SDL_GPUDevice* device() const { return m_device; }
     const char*    get_device_driver() const;
 
-    // ---- Timing / platform -----------------------------------------------
-    static Uint64 get_ticks();
-    // Directory the executable lives in, with a trailing separator. Asset paths
-    // are built from this rather than the working directory, which depends on
-    // how the game was launched.
-    static std::string get_base_path();
-
     // ---- Shader compilation (SDL_shadercross) ---------------------------
-    // Directory assets/shaders is staged into next to the executable; shader
-    // file names passed to compile_graphics_shader_hlsl_file resolve here.
-    static std::string get_shader_dir();
-
-    // Directory the shared CPU/GPU headers (src/shared) are staged into next to
-    // the executable; pass it as `include_dir` so a shader can #include them.
-    static std::string get_shader_include_dir();
-
+    // Shader file names resolve against get_shader_dir() (platform/platform.hpp).
     // `include_dir` is what the HLSL compiler resolves #include against; empty
     // means the shader includes nothing. `debug_name` is what the shader is
     // called in compiler diagnostics and in tools like RenderDoc; without it
@@ -49,7 +61,7 @@ class sdl_backend : public backend {
         SDL_ShaderCross_ShaderStage stage, uint32_t num_uniform_buffers,
         uint32_t num_storage_buffers = 0, uint32_t num_samplers = 0,
         std::string const& include_dir = {},
-        std::string const& debug_name = {});
+        std::string const& debug_name  = {});
 
     // Same, but reads the HLSL from `file_name` inside get_shader_dir() and
     // always resolves #include against get_shader_include_dir(). Returns
@@ -58,7 +70,6 @@ class sdl_backend : public backend {
         std::string const& file_name, std::string const& entry_point,
         SDL_ShaderCross_ShaderStage stage, uint32_t num_uniform_buffers,
         uint32_t num_storage_buffers = 0, uint32_t num_samplers = 0);
-    void release_shader(SDL_GPUShader* shader);
 
     // Reads HLSL from `file_name` inside get_shader_dir(), resolving #include
     // against get_shader_include_dir(), and compiles it straight to a compute
@@ -69,30 +80,29 @@ class sdl_backend : public backend {
     // file can't be read or either compile step fails.
     SDL_GPUComputePipeline* compile_compute_pipeline_hlsl_file(
         std::string const& file_name, std::string const& entry_point);
-    void release_compute_pipeline(SDL_GPUComputePipeline* pipeline);
 
     // ---- Pipelines ---------------------------------------------------------
     SDL_GPUTextureFormat get_swapchain_texture_format() const;
 
     SDL_GPUGraphicsPipeline* create_graphics_pipeline(
         const SDL_GPUGraphicsPipelineCreateInfo& info);
-    void release_graphics_pipeline(SDL_GPUGraphicsPipeline* pipeline);
 
     // ---- Buffers / textures -------------------------------------------------
     SDL_GPUBuffer* create_buffer(const SDL_GPUBufferCreateInfo& info);
-    void           release_buffer(SDL_GPUBuffer* buffer);
 
     SDL_GPUTransferBuffer* create_transfer_buffer(
         const SDL_GPUTransferBufferCreateInfo& info);
-    void  release_transfer_buffer(SDL_GPUTransferBuffer* buffer);
     void* map_transfer_buffer(SDL_GPUTransferBuffer* buffer, bool cycle);
     void  unmap_transfer_buffer(SDL_GPUTransferBuffer* buffer);
 
     SDL_GPUTexture* create_texture(const SDL_GPUTextureCreateInfo& info);
-    void            release_texture(SDL_GPUTexture* texture);
+    // Whether a texture of `type` in `format` can be created with all of
+    // `usage` at once on this device.
+    bool texture_supports_format(SDL_GPUTextureFormat     format,
+                                 SDL_GPUTextureType       type,
+                                 SDL_GPUTextureUsageFlags usage) const;
 
     SDL_GPUSampler* create_sampler(const SDL_GPUSamplerCreateInfo& info);
-    void            release_sampler(SDL_GPUSampler* sampler);
 
     // ---- Command buffer / passes ---------------------------------------------
     SDL_GPUCommandBuffer* acquire_command_buffer();
@@ -133,6 +143,13 @@ class sdl_backend : public backend {
     void bind_vertex_storage_buffers(SDL_GPURenderPass* pass, Uint32 first_slot,
                                      SDL_GPUBuffer* const* buffers,
                                      Uint32                num_buffers);
+    // Storage buffers readable from the fragment stage, bound starting at
+    // `first_slot`. In HLSL they follow the stage's samplers in space2; see
+    // LUMI_FRAGMENT_STRUCTURED_BUFFER.
+    void bind_fragment_storage_buffers(SDL_GPURenderPass*    pass,
+                                       Uint32                first_slot,
+                                       SDL_GPUBuffer* const* buffers,
+                                       Uint32                num_buffers);
     // Texture/sampler pairs readable from the fragment stage, bound starting
     // at `first_slot` (HLSL register t/s N in space2).
     void bind_fragment_samplers(SDL_GPURenderPass* pass, Uint32 first_slot,
@@ -152,6 +169,10 @@ class sdl_backend : public backend {
                          Uint32 first_instance);
     void push_vertex_uniform_data(SDL_GPUCommandBuffer* cmd_buf, Uint32 slot,
                                   const void* data, Uint32 size);
+    // Fragment-stage counterpart of push_vertex_uniform_data; HLSL register
+    // b`slot` in space3.
+    void push_fragment_uniform_data(SDL_GPUCommandBuffer* cmd_buf, Uint32 slot,
+                                    const void* data, Uint32 size);
 
     // A compute pass takes read-write storage bindings instead of color/depth
     // targets, so it gets its own begin/end pair rather than reusing
@@ -166,15 +187,22 @@ class sdl_backend : public backend {
     void end_compute_pass(SDL_GPUComputePass* pass);
     void bind_compute_pipeline(SDL_GPUComputePass*     pass,
                                SDL_GPUComputePipeline* pipeline);
-    void bind_compute_storage_buffers(SDL_GPUComputePass* pass,
-                                      Uint32 first_slot,
+    void bind_compute_storage_buffers(SDL_GPUComputePass*   pass,
+                                      Uint32                first_slot,
                                       SDL_GPUBuffer* const* buffers,
                                       Uint32                num_buffers);
     void dispatch_compute(SDL_GPUComputePass* pass, Uint32 groupcount_x,
-                         Uint32 groupcount_y, Uint32 groupcount_z);
+                          Uint32 groupcount_y, Uint32 groupcount_z);
 
    private:
-    SDL_Window*    m_window = nullptr;
-    SDL_GPUDevice* m_device = nullptr;
+    sdl_backend() = default;
+    void release();
+
+    // Whether this instance initialised SDL (and must quit it). False once
+    // moved from.
+    bool           m_owns_sdl         = false;
+    bool           m_owns_shadercross = false;
+    SDL_Window*    m_window           = nullptr;
+    SDL_GPUDevice* m_device           = nullptr;
 };
 }  // namespace lumi

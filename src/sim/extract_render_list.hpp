@@ -16,7 +16,19 @@ namespace lumi {
 // state after it, which is what keeps motion smooth when the display rate is
 // not a multiple of the fixed simulation rate.
 void extract_render_list(const entt::registry& registry,
-                         const world_bounds& bounds, float alpha,
+                         const world_bounds&   bounds,
+                         const ambient_light& ambient, float alpha,
                          render_list& out);
+
+// Rewrites just the lights and ambient in `out` (extract_render_list already
+// does this; call it again to pick up light edits made after extraction).
+void extract_lighting(const entt::registry& registry,
+                      const ambient_light& ambient, float alpha,
+                      render_list& out);
+
+// Where `l` shines from, given its entity's transform: the centre of the
+// transform box plus the light's offset. Uses the transform as is, with no
+// interpolation, which is what an editor placing the light wants.
+float3 light_world_position(const transform& t, const light& l);
 
 }  // namespace lumi

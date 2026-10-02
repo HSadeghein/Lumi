@@ -17,10 +17,10 @@ class buffer_data {
     buffer_data& operator=(buffer_data&&)      = default;
 
     const std::vector<uint8_t>& data() const;
-    bool is_valid() const;
+    bool                        is_valid() const;
 
    private:
-    std::vector<uint8_t> data_;
+    std::vector<uint8_t> m_data;
 };
 
 }  // namespace lumi

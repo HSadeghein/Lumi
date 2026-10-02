@@ -1,33 +1,55 @@
 #include "sim/schedule.hpp"
 
+#include <chrono>
+
 #include "sim/systems.hpp"
 
 namespace lumi {
 
 namespace {
 
-// Records the position each entity had before this step, so the render pass
-// can interpolate between the last two steps when the display rate is not the
-// simulation rate. Runs first so it captures the pre-step state.
-void snapshot_previous_transforms(entt::registry& registry)
-{
-    auto view = registry.view<transform, previous_transform>();
-    for (auto [entity, t, previous] : view.each())
-        previous.position = t.position;
-}
+// The frame's simulation, in order. snapshot_previous must stay first: it
+// records the pre-step state the renderer interpolates from.
+constexpr system_entry SIM_SCHEDULE[] = {
+    {"snapshot_previous", snapshot_previous_system},
+    {"player_control", player_control_system},
+    {"gravity", gravity_system},
+    {"integrate", integrate_system},
+    {"collision", collision_system},
+    {"player_animation", player_animation_system},
+    {"sprite_animation", sprite_animation_system},
+};
+
+static_assert(std::size(SIM_SCHEDULE) <= MAX_SIM_SYSTEMS,
+              "raise MAX_SIM_SYSTEMS in sim/schedule.hpp");
 
 }  // namespace
 
-void simulate(world& w, const input_state& input, float delta_seconds)
+std::span<const system_entry> sim_schedule()
 {
-    snapshot_previous_transforms(w.registry);
+    return SIM_SCHEDULE;
+}
 
-    player_control_system(w.registry, input);
-    gravity_system(w.registry, delta_seconds);
-    integrate_system(w.registry, delta_seconds);
-    collision_system(w.registry, w.bounds, w.solid_scratch);
-    player_animation_system(w.registry);
-    sprite_animation_system(w.registry, delta_seconds);
+void simulate(world& w, const input_state& input, float delta_seconds,
+              sim_timings* timings)
+{
+    const step_context step{input, delta_seconds};
+
+    if (!timings) {
+        for (const system_entry& system : SIM_SCHEDULE)
+            system.run(w, step);
+    } else {
+        using clock = std::chrono::steady_clock;
+        for (size_t i = 0; i < std::size(SIM_SCHEDULE); ++i) {
+            const auto start = clock::now();
+            SIM_SCHEDULE[i].run(w, step);
+            timings->seconds[i] +=
+                std::chrono::duration<double>(clock::now() - start).count();
+        }
+        ++timings->steps;
+    }
+
+    flush_destroy_queue(w);
 }
 
 }  // namespace lumi

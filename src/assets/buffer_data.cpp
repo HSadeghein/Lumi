@@ -2,12 +2,16 @@
 
 namespace lumi {
 
-buffer_data::buffer_data(std::vector<uint8_t> data)
-    : data_(std::move(data))
-{}
+buffer_data::buffer_data(std::vector<uint8_t> data) : m_data(std::move(data)) {}
 
-const std::vector<uint8_t>& buffer_data::data() const { return data_; }
+const std::vector<uint8_t>& buffer_data::data() const
+{
+    return m_data;
+}
 
-bool buffer_data::is_valid() const { return !data_.empty(); }
+bool buffer_data::is_valid() const
+{
+    return !m_data.empty();
+}
 
 }  // namespace lumi

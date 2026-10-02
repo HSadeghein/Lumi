@@ -36,35 +36,48 @@ sprite_draw make_sprite_draw(const sprite& s, const float3& position,
     return draw;
 }
 
+// Centre of a box whose min corner is `position`.
+float3 box_centre(const float3& position, const float3& size)
+{
+    return position + size * 0.5f;
+}
+
 }  // namespace
 
+float3 light_world_position(const transform& t, const light& l)
+{
+    return box_centre(t.position, t.size) + l.offset;
+}
+
 void extract_render_list(const entt::registry& registry,
-                         const world_bounds& bounds, float alpha,
+                         const world_bounds&   bounds,
+                         const ambient_light& ambient, float alpha,
                          render_list& out)
 {
     out.clear();
-
+    extract_lighting(registry, ambient, alpha, out);
     // A view on a const registry has no storage to point at for a component
     // type that was never emplaced, and iterating it is not safe, hence the
     // `if (view)` guards below.
     const auto drawables = registry.view<const transform>();
     if (drawables) {
-        for (auto [entity, t] : drawables.each()) {
-            const auto*  previous = registry.try_get<previous_transform>(entity);
+        for (const auto& [entity, t] : drawables.each()) {
+            const auto* previous = registry.try_get<previous_transform>(entity);
             const float3 position =
                 previous ? interpolated_position(t, *previous, alpha)
                          : t.position;
             const auto* sprite = registry.try_get<box_sprite>(entity);
 
             if (const auto* image = registry.try_get<lumi::sprite>(entity);
-                image && image->texture != INVALID_HANDLE) {
-                out.sprites.push_back(make_sprite_draw(*image, position, t.size));
+                image && image->texture.valid()) {
+                out.sprites.push_back(
+                    make_sprite_draw(*image, position, t.size));
                 if (sprite)
                     out.sprites.back().fallback_color = sprite->color;
                 continue;
             }
             if (const auto* mesh = registry.try_get<mesh_sprite>(entity);
-                mesh && mesh->mesh != INVALID_HANDLE) {
+                mesh && mesh->mesh.valid()) {
                 mesh_draw draw{mesh->mesh, position, t.size};
                 if (sprite)
                     draw.fallback_color = sprite->color;
@@ -72,7 +85,8 @@ void extract_render_list(const entt::registry& registry,
                 continue;
             }
             if (sprite)
-                out.boxes.push_back(box_draw{position, t.size, sprite->color});
+                out.boxes.push_back(box_draw{position, t.size, sprite->color,
+                                             sprite->material});
         }
     }
 
@@ -97,12 +111,46 @@ void extract_render_list(const entt::registry& registry,
     const auto players = registry.view<const player_tag, const transform>();
     if (!players)
         return;
-    for (auto [entity, t] : players.each()) {
+    for (const auto& [entity, t] : players.each()) {
         const auto*  previous = registry.try_get<previous_transform>(entity);
         const float3 position =
             previous ? interpolated_position(t, *previous, alpha) : t.position;
         out.focus.target = {position.x + t.size.x * 0.5f, 0.0f, 0.0f};
         break;
+    }
+}
+
+void extract_lighting(const entt::registry& registry,
+                      const ambient_light& ambient, float alpha,
+                      render_list& out)
+{
+    // Rebuilt from scratch on every call. The app calls this a second time
+    // after the light editor has run, to pick up its edits in the same frame;
+    // appending instead would draw every light twice.
+    out.lights.clear();
+    out.environment.ambient_sky    = ambient.sky;
+    out.environment.ambient_ground = ambient.ground;
+
+    // Any entity with a light is a light source, whatever else it is. Placed
+    // at the same interpolated position the entity itself is drawn at, so a
+    // light carried by the player moves with the sprite rather than a step
+    // ahead of it.
+    const auto lights = registry.view<const transform, const light>();
+    if (lights) {
+        for (const auto& [entity, t, l] : lights.each()) {
+            const auto* previous = registry.try_get<previous_transform>(entity);
+            const float3 position =
+                previous ? interpolated_position(t, *previous, alpha)
+                         : t.position;
+
+            light_draw draw;
+            draw.type      = l.type;
+            draw.position  = box_centre(position, t.size) + l.offset;
+            draw.color     = l.color;
+            draw.intensity = l.intensity;
+            draw.range     = l.range;
+            out.lights.push_back(draw);
+        }
     }
 }
 

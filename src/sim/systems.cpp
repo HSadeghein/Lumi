@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <vector>
 
 namespace lumi {
 
@@ -81,15 +80,24 @@ bool same_clip(const sprite_clip& a, const sprite_clip& b)
 
 }  // namespace
 
-void player_control_system(entt::registry& registry, const input_state& input)
+void snapshot_previous_system(world& w, const step_context& /*step*/)
 {
+    auto view = w.registry.view<transform, previous_transform>();
+    for (auto [entity, t, previous] : view.each())
+        previous.position = t.position;
+}
+
+void player_control_system(world& w, const step_context& step)
+{
+    const input_state& input = step.input;
+
     float move_axis = 0.0f;
     if (input.move_left)
         move_axis -= 1.0f;
     if (input.move_right)
         move_axis += 1.0f;
 
-    auto view = registry.view<player_movement, velocity, kinematic>();
+    auto view = w.registry.view<player_movement, velocity, kinematic>();
     for (auto [entity, movement, vel, state] : view.each()) {
         // Horizontal speed is set outright rather than accelerated: the test
         // game has no friction model yet, and this matches how it moved before
@@ -103,23 +111,26 @@ void player_control_system(entt::registry& registry, const input_state& input)
     }
 }
 
-void gravity_system(entt::registry& registry, float delta_seconds)
+void gravity_system(world& w, const step_context& step)
 {
-    auto view = registry.view<player_movement, velocity>();
+    auto view = w.registry.view<player_movement, velocity>();
     for (auto [entity, movement, vel] : view.each())
-        vel.linear.y -= movement.gravity * delta_seconds;
+        vel.linear.y -= movement.gravity * step.delta_seconds;
 }
 
-void integrate_system(entt::registry& registry, float delta_seconds)
+void integrate_system(world& w, const step_context& step)
 {
-    auto view = registry.view<transform, velocity>();
+    auto view = w.registry.view<transform, velocity>();
     for (auto [entity, t, vel] : view.each())
-        t.position += vel.linear * delta_seconds;
+        t.position += vel.linear * step.delta_seconds;
 }
 
-void collision_system(entt::registry& registry, const world_bounds& bounds,
-                      std::vector<transform>& solids)
+void collision_system(world& w, const step_context& /*step*/)
 {
+    entt::registry&         registry = w.registry;
+    const world_bounds&     bounds   = w.bounds;
+    std::vector<transform>& solids   = w.solid_scratch;
+
     // Only static solids are obstacles: anything with a velocity is a mover
     // and is excluded, so movers never resolve against each other's
     // half-updated positions and the result does not depend on iteration
@@ -129,7 +140,7 @@ void collision_system(entt::registry& registry, const world_bounds& bounds,
     solids.clear();
     auto solid_view =
         registry.view<collider, transform>(entt::exclude<velocity>);
-    for (auto [entity, col, t] : solid_view.each())
+    for (const auto& [entity, col, t] : solid_view.each())
         if (col.solid)
             solids.push_back(t);
 
@@ -159,10 +170,10 @@ void collision_system(entt::registry& registry, const world_bounds& bounds,
     }
 }
 
-void player_animation_system(entt::registry& registry)
+void player_animation_system(world& w, const step_context& /*step*/)
 {
-    auto view = registry.view<const player_animation_set, sprite_animation,
-                              sprite, const velocity, const kinematic>();
+    auto view = w.registry.view<const player_animation_set, sprite_animation,
+                                sprite, const velocity, const kinematic>();
     for (auto [entity, set, animation, sprite, vel, state] : view.each()) {
         const sprite_clip* clip = &set.idle;
         if (!state.grounded) {
@@ -188,9 +199,10 @@ void player_animation_system(entt::registry& registry)
     }
 }
 
-void sprite_animation_system(entt::registry& registry, float delta_seconds)
+void sprite_animation_system(world& w, const step_context& step)
 {
-    auto view = registry.view<sprite_animation, sprite>();
+    const float delta_seconds = step.delta_seconds;
+    auto        view          = w.registry.view<sprite_animation, sprite>();
     for (auto [entity, animation, sprite] : view.each()) {
         const sprite_clip& clip   = animation.clip;
         const uint32_t     frames = std::max(clip.frame_count, 1u);
@@ -202,9 +214,9 @@ void sprite_animation_system(entt::registry& registry, float delta_seconds)
         if (clip.loop && clip.fps > 0.0f && animation.time >= length)
             animation.time = std::fmod(animation.time, length);
 
-        uint32_t frame =
-            clip.fps > 0.0f ? static_cast<uint32_t>(animation.time * clip.fps)
-                            : 0;
+        uint32_t frame = clip.fps > 0.0f
+                             ? static_cast<uint32_t>(animation.time * clip.fps)
+                             : 0;
         frame = clip.loop ? frame % frames : std::min(frame, frames - 1);
 
         sprite.row    = clip.row;

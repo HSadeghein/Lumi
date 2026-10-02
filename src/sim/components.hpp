@@ -1,9 +1,12 @@
 #pragma once
 
 #include <cstdint>
+#include <type_traits>
 
 #include "core/handles.hpp"
+#include "core/light_type.hpp"
 #include "core/math.hpp"
+#include "core/surface_material.hpp"
 
 namespace lumi {
 
@@ -56,16 +59,33 @@ struct player_movement {
     float gravity    = 1400.0f;
 };
 
-// Draws the entity as a procedural box in this colour.
+// Makes the entity a light source. The light sits at the centre of the
+// entity's transform box plus `offset`, so it can ride on anything with a
+// transform: a standalone light is an entity with a zero-size transform and
+// this (see spawn_light), a torch is this on the player with the offset
+// pointing at its hand. Which fields matter depends on `type`; see
+// core/light_type.hpp for what adding a type involves.
+struct light {
+    light_type type = light_type::point;
+    // Linear colour, scaled by intensity.
+    float3 color{1.0f, 1.0f, 1.0f};
+    float  intensity = 1.0f;
+    // Distance at which the light has faded to zero, in world units.
+    float  range = 300.0f;
+    float3 offset{};
+};
+
+// Draws the entity as a procedural box in this colour, with this surface.
 struct box_sprite {
-    float4 color{1.0f, 1.0f, 1.0f, 1.0f};
+    float4           color{1.0f, 1.0f, 1.0f, 1.0f};
+    surface_material material = surface_material::lit;
 };
 
 // Draws the entity as an uploaded mesh fitted into its transform box. Takes
 // precedence over box_sprite when both are present; the box_sprite's colour is
 // then what the renderer falls back to if it cannot draw the mesh.
 struct mesh_sprite {
-    mesh_handle mesh = INVALID_HANDLE;
+    mesh_handle mesh{};
 };
 
 // Draws the entity as one frame of a sprite sheet: a camera-facing quad
@@ -75,7 +95,7 @@ struct mesh_sprite {
 // `column`/`row` pick one - sprite_animation_system rewrites them every step
 // when the entity is animated.
 struct sprite {
-    texture_handle texture = INVALID_HANDLE;
+    texture_handle texture{};
     // One frame's size as a fraction of the sheet: frame width / sheet width,
     // frame height / sheet height.
     float2 frame_uv_size{1.0f, 1.0f};
@@ -120,5 +140,38 @@ struct player_animation_set {
     // shows the apex pose instead of rising or falling.
     float apex_speed = 150.0f;
 };
+
+// Every component type, exactly once. A new component is added here as well
+// as defined above: the checks below run over this list, and tools that need
+// to walk all components (tests, an entity inspector, a prefab loader) expand
+// it instead of keeping their own copy that would drift.
+// clang-format off
+#define LUMI_COMPONENT_LIST(X) \
+    X(transform)               \
+    X(previous_transform)      \
+    X(velocity)                \
+    X(collider)                \
+    X(kinematic)               \
+    X(player_tag)              \
+    X(player_movement)         \
+    X(light)                   \
+    X(box_sprite)              \
+    X(mesh_sprite)             \
+    X(sprite)                  \
+    X(sprite_animation)        \
+    X(player_animation_set)
+// clang-format on
+
+// Components are plain values: copied with memcpy, no owned memory, no
+// constructor logic. That is what keeps EnTT's pools contiguous and makes
+// snapshots, replays and prefabs a matter of copying bytes.
+#define LUMI_CHECK_COMPONENT(T)                                                \
+    static_assert(                                                             \
+        std::is_trivially_copyable_v<T> && std::is_default_constructible_v<T>, \
+        #T                                                                     \
+        " is a component and must be plain data: no owning members, no "       \
+        "user-written copy/destructor");
+LUMI_COMPONENT_LIST(LUMI_CHECK_COMPONENT)
+#undef LUMI_CHECK_COMPONENT
 
 }  // namespace lumi

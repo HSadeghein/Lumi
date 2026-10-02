@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <cstdint>
 #include <vector>
 
 #include <entt/entity/registry.hpp>
@@ -17,6 +19,17 @@ struct world_bounds {
     float max_x = 0.0f;
 };
 
+// Light that reaches everything, from no particular light. Hemisphere
+// ambient: `sky` arrives from straight above and `ground` from straight
+// below, blended by each surface's normal.
+// Most entities one step may queue for destruction; see queue_destroy.
+inline constexpr uint32_t MAX_PENDING_DESTROYS = 256;
+
+struct ambient_light {
+    float3 sky{0.72f, 0.74f, 0.8f};
+    float3 ground{0.26f, 0.24f, 0.22f};
+};
+
 // The entity store plus the level-wide data every system needs. `registry` is
 // the EnTT world: create entities with registry.create(), attach components
 // with registry.emplace<T>(), and walk them with registry.view<Ts...>().
@@ -27,22 +40,53 @@ struct world_bounds {
 struct world {
     entt::registry registry{};
     world_bounds   bounds{};
+    ambient_light  ambient{};
 
     // Scratch for collision_system: this step's static solids. Kept here
     // rather than allocated per step; it only grows when the level gains
     // solids.
     std::vector<transform> solid_scratch{};
+
+    // Entities to destroy at the end of the current step. Filled by
+    // queue_destroy, emptied by flush_destroy_queue; fixed-size so queuing
+    // never allocates.
+    std::array<entt::entity, MAX_PENDING_DESTROYS> pending_destroy{};
+    uint32_t                                       pending_destroy_count = 0;
 };
 
-// Spawns a fully-specified box: position/size in world units, its colour, and
-// whether it blocks movement.
+// Marks `entity` for destruction once the current step's systems have all
+// run. Systems use this instead of registry.destroy(), which would invalidate
+// any view still iterating. Returns false, queuing nothing, when the queue is
+// full; raise MAX_PENDING_DESTROYS if that ever happens.
+bool queue_destroy(world& w, entt::entity entity);
+
+// Destroys everything queue_destroy collected. simulate() calls this once at
+// the end of every step; nothing else should need to.
+void flush_destroy_queue(world& w);
+
+// Spawns a fully-specified box: position/size in world units, its colour,
+// whether it blocks movement, and how its surface is drawn.
 entt::entity spawn_box(world& w, const float3& position, const float3& size,
-                       const float4& color, bool solid = true);
+                       const float4& color, bool solid = true,
+                       surface_material material = surface_material::lit);
 
 // Spawns the player: a box with movement, collision and a camera target, so
 // the control/gravity/integrate/collision systems all pick it up.
 entt::entity spawn_player(world& w, const float3& position, const float3& size,
                           const float4& color);
+
+// Spawns a standalone light at `position`: an entity with a zero-size
+// transform, so the light sits exactly there (plus the light's own offset).
+entt::entity spawn_light(world& w, const float3& position, const light& light);
+
+// Makes an existing entity a light source as well, carried along wherever it
+// moves; see the light component for where on it the light sits.
+void set_light(world& w, entt::entity entity, const light& light);
+
+// Takes the light off `entity`. An entity left with nothing but its
+// transform - one spawn_light made - is destroyed along with it; anything
+// else keeps living without its light.
+void remove_light(world& w, entt::entity entity);
 
 // Draws an entity as an uploaded mesh instead of its procedural box. The box
 // stays on the entity as the fallback when the mesh cannot be drawn.

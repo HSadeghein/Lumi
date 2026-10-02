@@ -8,7 +8,7 @@ namespace lumi {
 // pattern: stage into a transfer buffer, then copy through a one-shot command
 // buffer. Not for per-frame uploads - each call creates and submits its own
 // command buffer, which is too slow to do every frame. The per-frame draw path
-// (renderer_draw_game) stages through a persistent upload_arena instead.
+// (renderer::draw) stages through a persistent upload_arena instead.
 //
 // Free functions, not methods on a device wrapper: nothing here owns state
 // beyond the `device` passed in, so there is nothing for an object to add.

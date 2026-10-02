@@ -522,6 +522,9 @@ std::vector<mesh_material> convert_materials(const tg3_model& model)
                 static_cast<float>(pbr.base_color_factor[c]);
         material.metallic  = static_cast<float>(pbr.metallic_factor);
         material.roughness = static_cast<float>(pbr.roughness_factor);
+        for (int c = 0; c < 3; ++c)
+            material.emissive[c] =
+                static_cast<float>(source.emissive_factor[c]);
 
         const int32_t texture_index = pbr.base_color_texture.index;
         if (texture_index >= 0 &&

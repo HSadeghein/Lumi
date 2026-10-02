@@ -17,10 +17,10 @@ class shader_data {
     shader_data& operator=(shader_data&&)      = default;
 
     const std::vector<uint8_t>& bytecode() const;
-    bool is_valid() const;
+    bool                        is_valid() const;
 
    private:
-    std::vector<uint8_t> bytecode_;
+    std::vector<uint8_t> m_bytecode;
 };
 
 }  // namespace lumi

@@ -4,97 +4,93 @@ namespace lumi {
 
 namespace {
 
-SDL_GPUBuffer* create_gpu_buffer(sdl_backend&            backend,
-                                 SDL_GPUBufferUsageFlags usage, Uint32 size)
+gpu_buffer create_gpu_buffer(sdl_backend&            backend,
+                             SDL_GPUBufferUsageFlags usage, Uint32 size)
 {
     SDL_GPUBufferCreateInfo info{};
     info.usage = usage;
     info.size  = size;
-    return backend.create_buffer(info);
+    return {backend.device(), backend.create_buffer(info)};
 }
 
 }  // namespace
 
-bool frame_state_init(sdl_backend& backend, frame_state& frame,
-                      const frame_config& config)
+std::optional<frame_state> frame_state::create(sdl_backend&        backend,
+                                               const frame_config& config)
 {
-    // At least one: a zero-sized buffer is rejected by some backends, and an
-    // empty scene is a perfectly valid thing to render.
-    frame.max_draws   = config.max_draws > 0 ? config.max_draws : 1;
-    frame.max_sprites = config.max_sprites > 0 ? config.max_sprites : 1;
+    const uint32_t max_draws = config.max_draws > 0 ? config.max_draws : 1;
+    const uint32_t max_sprites =
+        config.max_sprites > 0 ? config.max_sprites : 1;
+    const uint32_t max_lights = config.max_lights > 0 ? config.max_lights : 1;
 
     const Uint32 object_bytes =
-        static_cast<Uint32>(frame.max_draws * sizeof(object_constants));
+        static_cast<Uint32>(max_draws * sizeof(object_constants));
     const Uint32 indirect_bytes = static_cast<Uint32>(
-        frame.max_draws * sizeof(SDL_GPUIndexedIndirectDrawCommand));
+        max_draws * sizeof(SDL_GPUIndexedIndirectDrawCommand));
     const Uint32 sprite_bytes =
-        static_cast<Uint32>(frame.max_sprites * sizeof(sprite_instance));
+        static_cast<Uint32>(max_sprites * sizeof(sprite_instance));
+    const Uint32 light_bytes =
+        static_cast<Uint32>(max_lights * sizeof(gpu_light));
 
-    frame.object_buffer = create_gpu_buffer(
+    // Room for all four streams plus the alignment padding between them.
+    std::optional<upload_arena> uploads = upload_arena::create(
+        backend, object_bytes + indirect_bytes + sprite_bytes + light_bytes +
+                     4 * UPLOAD_ALIGNMENT);
+    if (!uploads)
+        return std::nullopt;
+
+    frame_state frame(std::move(*uploads));
+    frame.m_max_draws     = max_draws;
+    frame.m_max_sprites   = max_sprites;
+    frame.m_max_lights    = max_lights;
+    frame.m_object_buffer = create_gpu_buffer(
         backend, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, object_bytes);
-    frame.indirect_buffer = create_gpu_buffer(
+    frame.m_indirect_buffer = create_gpu_buffer(
         backend, SDL_GPU_BUFFERUSAGE_INDIRECT, indirect_bytes);
-    frame.sprite_buffer = create_gpu_buffer(
+    frame.m_sprite_buffer = create_gpu_buffer(
         backend, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, sprite_bytes);
+    frame.m_light_buffer = create_gpu_buffer(
+        backend, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, light_bytes);
 
-    // Room for all three streams plus the alignment padding between them.
-    const bool arena_ok = upload_arena_init(
-        backend, frame.uploads,
-        object_bytes + indirect_bytes + sprite_bytes + 3 * UPLOAD_ALIGNMENT);
-
-    if (!frame.object_buffer || !frame.indirect_buffer ||
-        !frame.sprite_buffer || !arena_ok) {
+    if (!frame.m_object_buffer || !frame.m_indirect_buffer ||
+        !frame.m_sprite_buffer || !frame.m_light_buffer) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "frame_state_init: failed to create buffers: %s",
+                     "frame_state: failed to create buffers: %s",
                      SDL_GetError());
-        frame_state_shutdown(backend, frame);
-        return false;
+        return std::nullopt;
     }
-    return true;
+    return frame;
 }
 
-void frame_state_shutdown(sdl_backend& backend, frame_state& frame)
+draw_list frame_state::begin(sdl_backend& backend, sprite_list& sprites,
+                             light_list& lights)
 {
-    upload_arena_shutdown(backend, frame.uploads);
-    if (frame.object_buffer)
-        backend.release_buffer(frame.object_buffer);
-    if (frame.indirect_buffer)
-        backend.release_buffer(frame.indirect_buffer);
-    if (frame.sprite_buffer)
-        backend.release_buffer(frame.sprite_buffer);
-    frame = {};
-}
-
-draw_list frame_state_begin(sdl_backend& backend, frame_state& frame,
-                            sprite_list& sprites)
-{
-    upload_arena_begin(backend, frame.uploads);
+    m_uploads.begin(backend);
 
     draw_list draws;
-    draws.commands = upload_arena_alloc<SDL_GPUIndexedIndirectDrawCommand>(
-        frame.uploads, frame.max_draws);
-    draws.constants =
-        upload_arena_alloc<object_constants>(frame.uploads, frame.max_draws);
+    draws.commands =
+        m_uploads.alloc<SDL_GPUIndexedIndirectDrawCommand>(m_max_draws);
+    draws.constants = m_uploads.alloc<object_constants>(m_max_draws);
 
     // Both or neither, so draw_list_remaining can trust either capacity.
     if (!draws.commands.data || !draws.constants.data)
         draws = {};
 
-    sprites = {};
-    sprites.instances =
-        upload_arena_alloc<sprite_instance>(frame.uploads, frame.max_sprites);
+    sprites           = {};
+    sprites.instances = m_uploads.alloc<sprite_instance>(m_max_sprites);
+
+    lights        = {};
+    lights.lights = m_uploads.alloc<gpu_light>(m_max_lights);
     return draws;
 }
 
-void frame_state_upload(frame_state& frame, const draw_list& draws,
-                        const sprite_list& sprites)
+void frame_state::upload(const draw_list& draws, const sprite_list& sprites,
+                         const light_list& lights)
 {
-    upload_arena_copy(frame.uploads, draws.constants, draws.count,
-                      frame.object_buffer);
-    upload_arena_copy(frame.uploads, draws.commands, draws.count,
-                      frame.indirect_buffer);
-    upload_arena_copy(frame.uploads, sprites.instances, sprites.count,
-                      frame.sprite_buffer);
+    m_uploads.copy(draws.constants, draws.count, m_object_buffer.get());
+    m_uploads.copy(draws.commands, draws.count, m_indirect_buffer.get());
+    m_uploads.copy(sprites.instances, sprites.count, m_sprite_buffer.get());
+    m_uploads.copy(lights.lights, lights.count, m_light_buffer.get());
 }
 
 bool draw_list_push(draw_list& draws, const gpu_mesh& mesh,
@@ -122,6 +118,14 @@ bool sprite_list_push(sprite_list& sprites, const sprite_instance& instance)
     if (sprites.count >= sprites.instances.capacity)
         return false;
     sprites.instances.data[sprites.count++] = instance;
+    return true;
+}
+
+bool light_list_push(light_list& lights, const gpu_light& light)
+{
+    if (lights.count >= lights.lights.capacity)
+        return false;
+    lights.lights.data[lights.count++] = light;
     return true;
 }
 

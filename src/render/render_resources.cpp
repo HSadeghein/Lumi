@@ -10,30 +10,28 @@ namespace lumi {
 namespace {
 
 // One face of the unit cube: four corners wound counter-clockwise when viewed
-// from outside, the outward normal, and the brightness that stands in for
-// lighting when the cube is drawn unlit, so the top/front/side faces stay
-// visually distinct even under a flat camera angle.
+// from outside, and the outward normal. The faces are told apart by lighting,
+// which reads the normals, so every vertex is plain white.
 struct unit_box_face {
     float3 corners[4];
     float3 normal;
-    float  brightness;
 };
 
 constexpr uint32_t UNIT_BOX_FACE_COUNT = 6;
 
 constexpr unit_box_face UNIT_BOX_FACES[UNIT_BOX_FACE_COUNT] = {
-    // Top (+Y): brightest, this is what a near-overhead-tilted camera sees most of.
-    {{{0, 1, 0}, {1, 1, 0}, {1, 1, 1}, {0, 1, 1}}, {0, 1, 0}, 1.0f},
-    // Front (-Z, faces the camera): nearly full brightness, the "2D sprite" face.
-    {{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}}, {0, 0, -1}, 0.9f},
-    // Back (+Z): darkest of the visible faces.
-    {{{1, 0, 1}, {0, 0, 1}, {0, 1, 1}, {1, 1, 1}}, {0, 0, 1}, 0.55f},
+    // Top (+Y).
+    {{{0, 1, 0}, {1, 1, 0}, {1, 1, 1}, {0, 1, 1}}, {0, 1, 0}},
+    // -Z: faces away from the fixed camera, which sits on the +Z side.
+    {{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}}, {0, 0, -1}},
+    // +Z: the face the fixed camera looks at.
+    {{{1, 0, 1}, {0, 0, 1}, {0, 1, 1}, {1, 1, 1}}, {0, 0, 1}},
     // Left (-X).
-    {{{0, 0, 1}, {0, 0, 0}, {0, 1, 0}, {0, 1, 1}}, {-1, 0, 0}, 0.7f},
+    {{{0, 0, 1}, {0, 0, 0}, {0, 1, 0}, {0, 1, 1}}, {-1, 0, 0}},
     // Right (+X).
-    {{{1, 0, 0}, {1, 0, 1}, {1, 1, 1}, {1, 1, 0}}, {1, 0, 0}, 0.7f},
-    // Bottom (-Y): never visible from above, kept dark.
-    {{{0, 0, 1}, {1, 0, 1}, {1, 0, 0}, {0, 0, 0}}, {0, -1, 0}, 0.4f},
+    {{{1, 0, 0}, {1, 0, 1}, {1, 1, 1}, {1, 1, 0}}, {1, 0, 0}},
+    // Bottom (-Y).
+    {{{0, 0, 1}, {1, 0, 1}, {1, 0, 0}, {0, 0, 0}}, {0, -1, 0}},
 };
 
 constexpr uint32_t UNIT_BOX_VERTEX_COUNT = UNIT_BOX_FACE_COUNT * 4;
@@ -52,10 +50,6 @@ mesh_data make_unit_box_mesh()
             mesh_vertex vertex{};
             vertex.position = corner;
             vertex.normal   = face.normal;
-            vertex.color[0] = face.brightness;
-            vertex.color[1] = face.brightness;
-            vertex.color[2] = face.brightness;
-            vertex.color[3] = 1.0f;
             vertices.push_back(vertex);
         }
         for (uint32_t corner : {0u, 1u, 2u, 0u, 2u, 3u})
@@ -71,74 +65,60 @@ mesh_data make_unit_box_mesh()
 
 }  // namespace
 
-render_resources::render_resources(sdl_backend& backend,
-                                   uint32_t     vertex_capacity,
-                                   uint32_t     index_capacity)
+std::optional<render_resources> render_resources::create(
+    sdl_backend& backend, uint32_t vertex_capacity, uint32_t index_capacity)
+{
+    render_resources resources;
+    resources.m_device = backend.device();
     // The unit box always lives in the arena, which also keeps both buffers
     // non-empty: a 0-byte buffer is rejected by some backends.
-    : m_backend(backend),
-      m_vertex_capacity(vertex_capacity + UNIT_BOX_VERTEX_COUNT),
-      m_index_capacity(index_capacity + UNIT_BOX_INDEX_COUNT)
-{
-    SDL_GPUDevice* device = m_backend.device();
+    resources.m_vertex_capacity = vertex_capacity + UNIT_BOX_VERTEX_COUNT;
+    resources.m_index_capacity  = index_capacity + UNIT_BOX_INDEX_COUNT;
 
     SDL_GPUBufferCreateInfo vertex_arena_info{};
     vertex_arena_info.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
     vertex_arena_info.size =
-        static_cast<Uint32>(m_vertex_capacity * sizeof(mesh_vertex));
-    m_vertex_arena = SDL_CreateGPUBuffer(device, &vertex_arena_info);
+        static_cast<Uint32>(resources.m_vertex_capacity * sizeof(mesh_vertex));
+    resources.m_vertex_arena = {
+        resources.m_device,
+        SDL_CreateGPUBuffer(resources.m_device, &vertex_arena_info)};
 
     SDL_GPUBufferCreateInfo index_arena_info{};
     index_arena_info.usage = SDL_GPU_BUFFERUSAGE_INDEX;
     index_arena_info.size =
-        static_cast<Uint32>(m_index_capacity * sizeof(uint32_t));
-    m_index_arena = SDL_CreateGPUBuffer(device, &index_arena_info);
+        static_cast<Uint32>(resources.m_index_capacity * sizeof(uint32_t));
+    resources.m_index_arena = {
+        resources.m_device,
+        SDL_CreateGPUBuffer(resources.m_device, &index_arena_info)};
 
-    if (!m_vertex_arena || !m_index_arena) {
+    if (!resources.m_vertex_arena || !resources.m_index_arena) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "render_resources: failed to create mesh arenas: %s",
                      SDL_GetError());
-        return;
+        return std::nullopt;
     }
 
-    upload_mesh(make_unit_box_mesh(), m_unit_box);
-}
-
-render_resources::~render_resources()
-{
-    SDL_GPUDevice* device = m_backend.device();
-
-    for (SDL_GPUTexture* tex : m_textures)
-        if (tex)
-            SDL_ReleaseGPUTexture(device, tex);
-
-    for (SDL_GPUShader* shader : m_shaders)
-        if (shader)
-            SDL_ReleaseGPUShader(device, shader);
-
-    if (m_vertex_arena)
-        SDL_ReleaseGPUBuffer(device, m_vertex_arena);
-    if (m_index_arena)
-        SDL_ReleaseGPUBuffer(device, m_index_arena);
+    resources.upload_mesh(make_unit_box_mesh(), resources.m_unit_box);
+    return resources;
 }
 
 SDL_GPUTexture* render_resources::get_or_upload_texture(assets& asset_store,
                                                         texture_handle handle)
 {
-    if (handle >= m_textures.size())
+    if (handle.index >= m_textures.size())
         return nullptr;
-    if (m_textures[handle])
-        return m_textures[handle];
+    if (m_textures[handle.index])
+        return m_textures[handle.index].get();
 
     const texture_data* td = asset_store.get_texture(handle);
     if (!td || !td->is_valid()) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "render_resources: texture handle %u not found in assets",
-                     handle);
+                     handle.index);
         return nullptr;
     }
 
-    SDL_GPUDevice* device = m_backend.device();
+    SDL_GPUDevice* device = m_device;
 
     SDL_GPUTextureCreateInfo texture_info{};
     texture_info.type                 = SDL_GPU_TEXTURETYPE_2D;
@@ -153,42 +133,42 @@ SDL_GPUTexture* render_resources::get_or_upload_texture(assets& asset_store,
     if (!texture) {
         SDL_LogError(
             SDL_LOG_CATEGORY_APPLICATION,
-            "render_resources: create_texture failed for handle %u: %s", handle,
-            SDL_GetError());
+            "render_resources: create_texture failed for handle %u: %s",
+            handle.index, SDL_GetError());
         return nullptr;
     }
 
     upload_to_gpu_texture_rgba8(device, texture, td->width(), td->height(),
                                 td->pixels().data());
 
-    m_textures[handle] = texture;
+    m_textures[handle.index] = {device, texture};
     return texture;
 }
 
 const gpu_mesh* render_resources::get_or_upload_mesh(assets&     asset_store,
                                                      mesh_handle handle)
 {
-    if (handle >= m_meshes.size())
+    if (handle.index >= m_meshes.size())
         return nullptr;
-    if (m_meshes[handle].vertex_count > 0)
-        return &m_meshes[handle];
+    if (m_meshes[handle.index].vertex_count > 0)
+        return &m_meshes[handle.index];
 
     const mesh_data* md = asset_store.get_mesh(handle);
     if (!md || !md->is_valid()) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "render_resources: mesh handle %u not found in assets",
-                     handle);
+                     handle.index);
         return nullptr;
     }
 
-    if (!upload_mesh(*md, m_meshes[handle])) {
+    if (!upload_mesh(*md, m_meshes[handle.index])) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "render_resources: mesh arenas exhausted uploading mesh "
                      "handle %u",
-                     handle);
+                     handle.index);
         return nullptr;
     }
-    return &m_meshes[handle];
+    return &m_meshes[handle.index];
 }
 
 bool render_resources::upload_mesh(const mesh_data& data, gpu_mesh& out)
@@ -200,7 +180,7 @@ bool render_resources::upload_mesh(const mesh_data& data, gpu_mesh& out)
         m_index_cursor + index_count > m_index_capacity)
         return false;
 
-    SDL_GPUDevice* device = m_backend.device();
+    SDL_GPUDevice* device = m_device;
 
     const Uint32 vertex_bytes =
         static_cast<Uint32>(vertex_count * sizeof(mesh_vertex));
@@ -208,10 +188,10 @@ bool render_resources::upload_mesh(const mesh_data& data, gpu_mesh& out)
         static_cast<Uint32>(index_count * sizeof(uint32_t));
 
     upload_to_gpu_buffer(
-        device, m_vertex_arena, data.vertices().data(), vertex_bytes,
+        device, m_vertex_arena.get(), data.vertices().data(), vertex_bytes,
         static_cast<Uint32>(m_vertex_cursor * sizeof(mesh_vertex)));
     upload_to_gpu_buffer(
-        device, m_index_arena, data.indices().data(), index_bytes,
+        device, m_index_arena.get(), data.indices().data(), index_bytes,
         static_cast<Uint32>(m_index_cursor * sizeof(uint32_t)));
 
     gpu_mesh mesh;
@@ -234,16 +214,16 @@ bool render_resources::upload_mesh(const mesh_data& data, gpu_mesh& out)
 SDL_GPUShader* render_resources::get_or_upload_shader(
     assets& asset_store, shader_handle handle, const shader_upload_desc& desc)
 {
-    if (handle >= m_shaders.size())
+    if (handle.index >= m_shaders.size())
         return nullptr;
-    if (m_shaders[handle])
-        return m_shaders[handle];
+    if (m_shaders[handle.index])
+        return m_shaders[handle.index].get();
 
     const shader_data* sd = asset_store.get_shader(handle);
     if (!sd || !sd->is_valid()) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "render_resources: shader handle %u not found in assets",
-                     handle);
+                     handle.index);
         return nullptr;
     }
 
@@ -256,15 +236,15 @@ SDL_GPUShader* render_resources::get_or_upload_shader(
     info.num_samplers        = desc.sampler_count;
     info.num_uniform_buffers = desc.uniform_buffers;
 
-    SDL_GPUShader* shader = SDL_CreateGPUShader(m_backend.device(), &info);
+    SDL_GPUShader* shader = SDL_CreateGPUShader(m_device, &info);
     if (!shader) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "render_resources: create_shader failed for handle %u: %s",
-                     handle, SDL_GetError());
+                     handle.index, SDL_GetError());
         return nullptr;
     }
 
-    m_shaders[handle] = shader;
+    m_shaders[handle.index] = {m_device, shader};
     return shader;
 }
 

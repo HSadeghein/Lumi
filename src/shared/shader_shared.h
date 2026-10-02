@@ -31,9 +31,10 @@ using float4x4 = lumi::float4x4;
 using uint     = std::uint32_t;
 
 // C++ has no register bindings; the shader side turns these into real ones.
-#define LUMI_CONSTANT_BUFFER(type, name, slot)          /* nothing */
-#define LUMI_FRAGMENT_CONSTANT_BUFFER(type, name, slot) /* nothing */
-#define LUMI_STRUCTURED_BUFFER(type, name, slot)        /* nothing */
+#define LUMI_CONSTANT_BUFFER(type, name, slot)            /* nothing */
+#define LUMI_FRAGMENT_CONSTANT_BUFFER(type, name, slot)   /* nothing */
+#define LUMI_STRUCTURED_BUFFER(type, name, slot)          /* nothing */
+#define LUMI_FRAGMENT_STRUCTURED_BUFFER(type, name, slot) /* nothing */
 
 #else  // HLSL
 
@@ -41,6 +42,16 @@ using uint     = std::uint32_t;
 // `slot` is the same index passed to push_vertex_uniform_data.
 #define LUMI_CONSTANT_BUFFER(type, name, slot) \
     ConstantBuffer<type> name : register(b##slot, space1)
+
+// `slot` is the same index passed to push_fragment_uniform_data.
+#define LUMI_FRAGMENT_CONSTANT_BUFFER(type, name, slot) \
+    ConstantBuffer<type> name : register(b##slot, space3)
+
+// Read-only storage buffers bound from the fragment stage live in space2
+// after the stage's samplers (and storage textures), so `slot` is the sampler
+// count plus the index passed to bind_fragment_storage_buffers.
+#define LUMI_FRAGMENT_STRUCTURED_BUFFER(type, name, slot) \
+    StructuredBuffer<type> name : register(t##slot, space2)
 
 // Read-only storage buffers bound from the vertex stage share space0 with
 // samplers/storage textures (the same index passed to

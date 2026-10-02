@@ -4,14 +4,29 @@
 
 namespace lumi {
 
-// Opaque indices into a fixed-capacity resource pool (see assets.hpp). A
-// handle is just the pool slot — no pointer, no name lookup — so storing one
-// and later doing pool[handle] is the whole access pattern.
-using texture_handle = uint32_t;
-using shader_handle  = uint32_t;
-using buffer_handle  = uint32_t;
-using mesh_handle    = uint32_t;
+inline constexpr uint32_t INVALID_INDEX = UINT32_MAX;
 
-inline constexpr uint32_t INVALID_HANDLE = UINT32_MAX;
+// An opaque index into a fixed-capacity resource pool (see assets.hpp). A
+// handle is just the pool slot - no pointer, no name lookup - so storing one
+// and later doing pool[handle.index] is the whole access pattern.
+//
+// Each resource kind gets its own handle type through the tag, so passing a
+// mesh handle where a texture is expected is a compile error rather than a
+// wrong picture. Default-constructed handles are invalid.
+template <typename TAG>
+struct handle {
+    uint32_t index = INVALID_INDEX;
+
+    [[nodiscard]] constexpr bool valid() const
+    {
+        return index != INVALID_INDEX;
+    }
+    friend constexpr bool operator==(handle, handle) = default;
+};
+
+using texture_handle = handle<struct texture_tag>;
+using shader_handle  = handle<struct shader_tag>;
+using buffer_handle  = handle<struct buffer_tag>;
+using mesh_handle    = handle<struct mesh_tag>;
 
 }  // namespace lumi

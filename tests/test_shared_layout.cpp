@@ -1,0 +1,37 @@
+// Compile-time checks on the structs src/shared/ declares for both C++ and
+// HLSL. HLSL packs constant and structured buffers in 16-byte rows; a struct
+// whose C++ size is not a whole number of rows will read shifted data on the
+// GPU with no error anywhere. Adding a shared struct means adding it here.
+#include <doctest.h>
+
+#include <type_traits>
+
+#include "shared/camera_constants.h"
+#include "shared/composite_constants.h"
+#include "shared/light_constants.h"
+#include "shared/object_constants.h"
+#include "shared/pixel_art.h"
+#include "shared/sprite_constants.h"
+
+namespace {
+
+template <typename T>
+constexpr bool GPU_LAYOUT_OK =
+    std::is_trivially_copyable_v<T> && sizeof(T) % 16 == 0;
+
+static_assert(GPU_LAYOUT_OK<camera_constants>);
+static_assert(GPU_LAYOUT_OK<composite_constants>);
+static_assert(GPU_LAYOUT_OK<gpu_light>);
+static_assert(GPU_LAYOUT_OK<object_constants>);
+static_assert(GPU_LAYOUT_OK<pixel_art_constants>);
+static_assert(GPU_LAYOUT_OK<sprite_instance>);
+static_assert(GPU_LAYOUT_OK<sprite_batch_constants>);
+
+}  // namespace
+
+TEST_CASE("shared GPU structs are whole 16-byte rows")
+{
+    // The real checks are the static_asserts above; this case only makes the
+    // file show up in the test list.
+    CHECK(sizeof(object_constants) % 16 == 0);
+}

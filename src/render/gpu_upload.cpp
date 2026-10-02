@@ -55,8 +55,9 @@ void upload_to_gpu_texture_rgba8(SDL_GPUDevice* device, SDL_GPUTexture* texture,
     SDL_GPUTransferBuffer* transfer_buffer =
         SDL_CreateGPUTransferBuffer(device, &transfer_info);
     if (!transfer_buffer) {
-        SDL_Log("upload_to_gpu_texture_rgba8: create_transfer_buffer failed: %s",
-                SDL_GetError());
+        SDL_Log(
+            "upload_to_gpu_texture_rgba8: create_transfer_buffer failed: %s",
+            SDL_GetError());
         return;
     }
 

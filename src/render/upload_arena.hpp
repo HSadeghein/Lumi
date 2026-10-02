@@ -1,9 +1,11 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 
 #include <SDL3/SDL.h>
 
+#include "render/gpu_resource.hpp"
 #include "render/sdl_backend.hpp"
 
 namespace lumi {
@@ -17,7 +19,7 @@ inline constexpr uint32_t MAX_UPLOAD_COPIES = 16;
 inline constexpr uint32_t UPLOAD_ALIGNMENT = 16;
 
 // One recorded transfer-buffer -> GPU-buffer copy, replayed by
-// upload_arena_flush inside the frame's copy pass.
+// upload_arena::flush inside the frame's copy pass.
 struct upload_copy {
     SDL_GPUBuffer* destination        = nullptr;
     uint32_t       source_offset      = 0;
@@ -26,7 +28,7 @@ struct upload_copy {
 };
 
 // A typed range of the mapped transfer buffer, handed out by
-// upload_arena_alloc. Written to directly - there is no CPU-side copy in
+// upload_arena::alloc. Written to directly - there is no CPU-side copy in
 // between. `data` is null when the arena had no room left.
 template <typename T>
 struct upload_span {
@@ -40,64 +42,68 @@ struct upload_span {
 // unmapped and copied into the GPU-only buffers in a single flush. Adding a new
 // per-frame stream means one more allocation, not another transfer buffer and
 // another copy block.
-struct upload_arena {
-    SDL_GPUTransferBuffer* transfer = nullptr;
-    uint8_t*               mapped   = nullptr;  // non-null between begin/flush
-    uint32_t               capacity = 0;        // bytes
-    uint32_t               offset   = 0;        // bytes handed out this frame
+//
+// RAII: owns the transfer buffer. Rule of zero - the gpu_transfer_buffer
+// member releases it.
+class upload_arena {
+   public:
+    // At least one byte is always reserved: some backends reject a zero-sized
+    // transfer buffer, and an arena nobody allocates from is still valid.
+    [[nodiscard]] static std::optional<upload_arena> create(
+        sdl_backend& backend, uint32_t capacity);
 
-    upload_copy copies[MAX_UPLOAD_COPIES];
-    uint32_t    copy_count = 0;
-};
+    // Maps the transfer buffer for this frame and resets the allocator.
+    // Cycles the buffer, so the GPU may still be reading last frame's
+    // contents meanwhile.
+    void begin(sdl_backend& backend);
 
-[[nodiscard]] bool upload_arena_init(sdl_backend& backend, upload_arena& arena,
-                                     uint32_t capacity);
-void upload_arena_shutdown(sdl_backend& backend, upload_arena& arena);
+    // Unmaps the transfer buffer and records every copy into `pass`. Must be
+    // called once for every begin(), even when nothing was copied.
+    void flush(sdl_backend& backend, SDL_GPUCopyPass* pass);
 
-// Maps the transfer buffer for this frame and resets the allocator. Cycles the
-// buffer, so the GPU may still be reading last frame's contents meanwhile.
-void upload_arena_begin(sdl_backend& backend, upload_arena& arena);
-
-// Unmaps the transfer buffer and records every copy into `pass`. Must be
-// called once for every upload_arena_begin, even when nothing was copied.
-void upload_arena_flush(sdl_backend& backend, upload_arena& arena,
-                        SDL_GPUCopyPass* pass);
-
-// Untyped core of the two templates below.
-uint8_t* upload_arena_alloc_bytes(upload_arena& arena, uint32_t size,
-                                  uint32_t* offset);
-void     upload_arena_copy_bytes(upload_arena& arena, uint32_t source_offset,
-                                 uint32_t size, SDL_GPUBuffer* destination,
-                                 uint32_t destination_offset);
-
-// Reserves room for `count` elements of T in the mapped transfer buffer.
-template <typename T>
-upload_span<T> upload_arena_alloc(upload_arena& arena, uint32_t count)
-{
-    upload_span<T> span;
-    uint8_t* bytes = upload_arena_alloc_bytes(
-        arena, static_cast<uint32_t>(count * sizeof(T)), &span.offset);
-    if (bytes) {
-        span.data     = reinterpret_cast<T*>(bytes);
-        span.capacity = count;
+    // Reserves room for `count` elements of T in the mapped transfer buffer.
+    template <typename T>
+    upload_span<T> alloc(uint32_t count)
+    {
+        upload_span<T> span;
+        uint8_t*       bytes =
+            alloc_bytes(static_cast<uint32_t>(count * sizeof(T)), &span.offset);
+        if (bytes) {
+            span.data     = reinterpret_cast<T*>(bytes);
+            span.capacity = count;
+        }
+        return span;
     }
-    return span;
-}
 
-// Records a copy of the first `count` elements of `span` into `destination`,
-// `destination_index` elements in. Only what was actually written needs to
-// travel, so a span can be allocated at its capacity and copied at its use.
-template <typename T>
-void upload_arena_copy(upload_arena& arena, const upload_span<T>& span,
-                       uint32_t count, SDL_GPUBuffer* destination,
-                       uint32_t destination_index = 0)
-{
-    if (!span.data || count == 0)
-        return;
-    upload_arena_copy_bytes(arena, span.offset,
-                            static_cast<uint32_t>(count * sizeof(T)),
-                            destination,
-                            static_cast<uint32_t>(destination_index * sizeof(T)));
-}
+    // Records a copy of the first `count` elements of `span` into
+    // `destination`, `destination_index` elements in. Only what was actually
+    // written needs to travel, so a span can be allocated at its capacity and
+    // copied at its use.
+    template <typename T>
+    void copy(const upload_span<T>& span, uint32_t count,
+              SDL_GPUBuffer* destination, uint32_t destination_index = 0)
+    {
+        if (!span.data || count == 0)
+            return;
+        copy_bytes(span.offset, static_cast<uint32_t>(count * sizeof(T)),
+                   destination,
+                   static_cast<uint32_t>(destination_index * sizeof(T)));
+    }
+
+    // Untyped core of the two templates above.
+    uint8_t* alloc_bytes(uint32_t size, uint32_t* offset);
+    void copy_bytes(uint32_t source_offset, uint32_t size,
+                    SDL_GPUBuffer* destination, uint32_t destination_offset);
+
+   private:
+    upload_arena() = default;
+
+    gpu_transfer_buffer m_transfer;
+    uint8_t*            m_mapped   = nullptr;  // non-null between begin/flush
+    uint32_t            m_capacity = 0;        // bytes
+    uint32_t            m_offset   = 0;        // bytes handed out this frame
+    upload_copy         m_copies[MAX_UPLOAD_COPIES]{};
+    uint32_t            m_copy_count = 0;
+};
 
 }  // namespace lumi

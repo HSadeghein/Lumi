@@ -242,11 +242,11 @@ struct float4x4 {
 
     // Right-handed perspective projection mapping depth to [0, 1], matching
     // orthographic() above. fov_y_radians is the full vertical field of view.
-    [[nodiscard]] static float4x4 perspective(float fov_y_radians,
-                                              float aspect, float near_plane,
-                                              float far_plane)
+    [[nodiscard]] static float4x4 perspective(float fov_y_radians, float aspect,
+                                              float near_plane, float far_plane)
     {
-        const float inverse_tan_half_fov = 1.0f / std::tan(fov_y_radians * 0.5f);
+        const float inverse_tan_half_fov =
+            1.0f / std::tan(fov_y_radians * 0.5f);
 
         float4x4 result;
         result.m[0]  = inverse_tan_half_fov / aspect;
@@ -286,6 +286,70 @@ struct float4x4 {
         result.m[13] = -real_up.dot(eye);
         result.m[14] = -forward.dot(eye);
         result.m[15] = 1.0f;
+        return result;
+    }
+
+    // General inverse by cofactor expansion. Storage order does not matter
+    // here: the inverse of the transpose is the transpose of the inverse, so
+    // the result comes back in the same column-major layout. A singular matrix
+    // returns identity rather than dividing by zero.
+    [[nodiscard]] constexpr float4x4 inverse() const
+    {
+        float r[16];
+        r[0]  = m[5] * m[10] * m[15] - m[5] * m[11] * m[14] -
+                m[9] * m[6] * m[15] + m[9] * m[7] * m[14] +
+                m[13] * m[6] * m[11] - m[13] * m[7] * m[10];
+        r[4]  = -m[4] * m[10] * m[15] + m[4] * m[11] * m[14] +
+                m[8] * m[6] * m[15] - m[8] * m[7] * m[14] -
+                m[12] * m[6] * m[11] + m[12] * m[7] * m[10];
+        r[8]  = m[4] * m[9] * m[15] - m[4] * m[11] * m[13] -
+                m[8] * m[5] * m[15] + m[8] * m[7] * m[13] +
+                m[12] * m[5] * m[11] - m[12] * m[7] * m[9];
+        r[12] = -m[4] * m[9] * m[14] + m[4] * m[10] * m[13] +
+                m[8] * m[5] * m[14] - m[8] * m[6] * m[13] -
+                m[12] * m[5] * m[10] + m[12] * m[6] * m[9];
+        r[1]  = -m[1] * m[10] * m[15] + m[1] * m[11] * m[14] +
+                m[9] * m[2] * m[15] - m[9] * m[3] * m[14] -
+                m[13] * m[2] * m[11] + m[13] * m[3] * m[10];
+        r[5]  = m[0] * m[10] * m[15] - m[0] * m[11] * m[14] -
+                m[8] * m[2] * m[15] + m[8] * m[3] * m[14] +
+                m[12] * m[2] * m[11] - m[12] * m[3] * m[10];
+        r[9]  = -m[0] * m[9] * m[15] + m[0] * m[11] * m[13] +
+                m[8] * m[1] * m[15] - m[8] * m[3] * m[13] -
+                m[12] * m[1] * m[11] + m[12] * m[3] * m[9];
+        r[13] = m[0] * m[9] * m[14] - m[0] * m[10] * m[13] -
+                m[8] * m[1] * m[14] + m[8] * m[2] * m[13] +
+                m[12] * m[1] * m[10] - m[12] * m[2] * m[9];
+        r[2] = m[1] * m[6] * m[15] - m[1] * m[7] * m[14] - m[5] * m[2] * m[15] +
+               m[5] * m[3] * m[14] + m[13] * m[2] * m[7] - m[13] * m[3] * m[6];
+        r[6] = -m[0] * m[6] * m[15] + m[0] * m[7] * m[14] +
+               m[4] * m[2] * m[15] - m[4] * m[3] * m[14] - m[12] * m[2] * m[7] +
+               m[12] * m[3] * m[6];
+        r[10] = m[0] * m[5] * m[15] - m[0] * m[7] * m[13] -
+                m[4] * m[1] * m[15] + m[4] * m[3] * m[13] +
+                m[12] * m[1] * m[7] - m[12] * m[3] * m[5];
+        r[14] = -m[0] * m[5] * m[14] + m[0] * m[6] * m[13] +
+                m[4] * m[1] * m[14] - m[4] * m[2] * m[13] -
+                m[12] * m[1] * m[6] + m[12] * m[2] * m[5];
+        r[3]  = -m[1] * m[6] * m[11] + m[1] * m[7] * m[10] +
+                m[5] * m[2] * m[11] - m[5] * m[3] * m[10] - m[9] * m[2] * m[7] +
+                m[9] * m[3] * m[6];
+        r[7] = m[0] * m[6] * m[11] - m[0] * m[7] * m[10] - m[4] * m[2] * m[11] +
+               m[4] * m[3] * m[10] + m[8] * m[2] * m[7] - m[8] * m[3] * m[6];
+        r[11] = -m[0] * m[5] * m[11] + m[0] * m[7] * m[9] +
+                m[4] * m[1] * m[11] - m[4] * m[3] * m[9] - m[8] * m[1] * m[7] +
+                m[8] * m[3] * m[5];
+        r[15] = m[0] * m[5] * m[10] - m[0] * m[6] * m[9] - m[4] * m[1] * m[10] +
+                m[4] * m[2] * m[9] + m[8] * m[1] * m[6] - m[8] * m[2] * m[5];
+
+        const float determinant =
+            m[0] * r[0] + m[1] * r[4] + m[2] * r[8] + m[3] * r[12];
+        if (determinant == 0.0f)
+            return identity();
+
+        float4x4 result;
+        for (int i = 0; i < 16; ++i)
+            result.m[i] = r[i] / determinant;
         return result;
     }
 

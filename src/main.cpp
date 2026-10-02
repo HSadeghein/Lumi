@@ -1,18 +1,15 @@
 #include "app/app.hpp"
+#include "app/app_options.hpp"
 
 int main(int argc, char* argv[])
 {
-    (void)argc;
-    (void)argv;
+    const std::optional<app_options> options = parse_app_options(argc, argv);
+    if (!options)
+        return 64;  // EX_USAGE: bad command line, usage already printed.
 
-    app_state app;
-    if (!app_init(app))
-    {
-        app_shutdown(app);
+    // Everything is torn down by app's destructor when this scope ends.
+    std::optional<app> game = app::create(*options);
+    if (!game)
         return 1;
-    }
-
-    app_run(app);
-    app_shutdown(app);
-    return 0;
+    return game->run();
 }

@@ -3,7 +3,9 @@
 #include <vector>
 
 #include "core/handles.hpp"
+#include "core/light_type.hpp"
 #include "core/math.hpp"
+#include "core/surface_material.hpp"
 
 namespace lumi {
 
@@ -24,9 +26,10 @@ struct camera_focus {
 // coordinates and `size` is the full extent. Colour is per-draw so an entity
 // can be tinted without a texture.
 struct box_draw {
-    float3 min{};
-    float3 size{1.0f, 1.0f, 1.0f};
-    float4 color{1.0f, 1.0f, 1.0f, 1.0f};
+    float3           min{};
+    float3           size{1.0f, 1.0f, 1.0f};
+    float4           color{1.0f, 1.0f, 1.0f, 1.0f};
+    surface_material material = surface_material::lit;
 };
 
 // One uploaded mesh, fitted into a world-space box the same way a box_draw is
@@ -38,7 +41,7 @@ struct box_draw {
 // frame has no room left for all of its primitives. An entity with a mesh
 // therefore never silently vanishes.
 struct mesh_draw {
-    mesh_handle mesh = INVALID_HANDLE;
+    mesh_handle mesh{};
     float3      min{};
     float3      size{1.0f, 1.0f, 1.0f};
     float4      fallback_color{1.0f, 1.0f, 1.0f, 1.0f};
@@ -55,7 +58,7 @@ struct mesh_draw {
 // uploaded, or the frame has no room left for another sprite, the renderer
 // draws a box over min/size in that colour instead.
 struct sprite_draw {
-    texture_handle texture = INVALID_HANDLE;
+    texture_handle texture{};
     float3         min{};
     float3         size{1.0f, 1.0f, 1.0f};
     float2         quad_size{1.0f, 1.0f};
@@ -64,14 +67,40 @@ struct sprite_draw {
     float4         fallback_color{1.0f, 1.0f, 1.0f, 1.0f};
 };
 
+// One light, in world units. Every type shares this struct and reads only the
+// fields it needs (see core/light_type.hpp); the renderer packs it into the
+// GPU's light buffer as is.
+struct light_draw {
+    light_type type = light_type::point;
+    float3     position{};
+    // Direction the light travels, for types that have one. Unused by point
+    // lights.
+    float3 direction{0.0f, -1.0f, 0.0f};
+    // Linear colour, scaled by intensity.
+    float3 color{1.0f, 1.0f, 1.0f};
+    float  intensity = 1.0f;
+    // Distance at which the light has faded to zero.
+    float range = 300.0f;
+};
+
+// Scene-wide lighting that belongs to no single light.
+struct light_environment {
+    // Hemisphere ambient: light from straight above and from straight below,
+    // blended by each surface's normal. Keeps faces the lights miss readable.
+    float3 ambient_sky{0.72f, 0.74f, 0.8f};
+    float3 ambient_ground{0.26f, 0.24f, 0.22f};
+};
+
 // Everything one frame needs to draw. Built from the world by
-// extract_render_list and consumed by renderer_draw_game. This is the only
+// extract_render_list and consumed by renderer::draw. This is the only
 // type the two sides share — the renderer never includes the simulation, and
 // the extraction step never touches a pipeline.
 struct render_list {
     std::vector<box_draw>    boxes;
     std::vector<mesh_draw>   meshes;
     std::vector<sprite_draw> sprites;
+    std::vector<light_draw>  lights;
+    light_environment        environment{};
     camera_focus             focus{};
 
     void clear()
@@ -79,7 +108,9 @@ struct render_list {
         boxes.clear();
         meshes.clear();
         sprites.clear();
-        focus = {};
+        lights.clear();
+        environment = {};
+        focus       = {};
     }
 };
 

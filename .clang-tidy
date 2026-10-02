@@ -1,0 +1,58 @@
+# Lint rules for src/ and tests/. Run through scripts/check.ps1, which lints the
+# files changed since HEAD (or every file with -All). The naming section is the
+# machine-checked form of the conventions in CLAUDE.md.
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-narrowing-conversions,
+  -bugprone-implicit-widening-of-multiplication-result,
+  performance-*,
+  -performance-enum-size,
+  modernize-use-override,
+  modernize-use-nullptr,
+  cppcoreguidelines-special-member-functions,
+  readability-identifier-naming
+
+WarningsAsErrors: ''
+HeaderFilterRegex: '.*[/\\](src|tests)[/\\].*'
+ExcludeHeaderFilterRegex: '.*[/\\](_deps|third_party|extern)[/\\].*'
+
+CheckOptions:
+  # A class whose destructor is the only special member it declares, defaulted,
+  # still follows the rule of zero.
+  - key: cppcoreguidelines-special-member-functions.AllowSoleDefaultDtor
+    value: true
+
+  # Types, functions, variables, members: snake_case.
+  - { key: readability-identifier-naming.NamespaceCase,        value: lower_case }
+  - { key: readability-identifier-naming.ClassCase,            value: lower_case }
+  - { key: readability-identifier-naming.StructCase,           value: lower_case }
+  - { key: readability-identifier-naming.UnionCase,            value: lower_case }
+  - { key: readability-identifier-naming.EnumCase,             value: lower_case }
+  - { key: readability-identifier-naming.EnumConstantCase,     value: lower_case }
+  - { key: readability-identifier-naming.TypeAliasCase,        value: lower_case }
+  - { key: readability-identifier-naming.FunctionCase,         value: lower_case }
+  - { key: readability-identifier-naming.MethodCase,           value: lower_case }
+  - { key: readability-identifier-naming.ParameterCase,        value: lower_case }
+  - { key: readability-identifier-naming.LocalVariableCase,    value: lower_case }
+  - { key: readability-identifier-naming.PublicMemberCase,     value: lower_case }
+
+  # Private and protected members of classes carry m_.
+  - { key: readability-identifier-naming.PrivateMemberCase,    value: lower_case }
+  - { key: readability-identifier-naming.PrivateMemberPrefix,  value: m_ }
+  - { key: readability-identifier-naming.ProtectedMemberCase,  value: lower_case }
+  - { key: readability-identifier-naming.ProtectedMemberPrefix, value: m_ }
+
+  # Constants at namespace or class scope: SCREAMING_SNAKE_CASE. Locals may
+  # be either, since a local constexpr is often just a named value.
+  - { key: readability-identifier-naming.GlobalConstantCase,   value: UPPER_CASE }
+  - { key: readability-identifier-naming.ClassConstantCase,    value: UPPER_CASE }
+  - { key: readability-identifier-naming.StaticConstantCase,   value: UPPER_CASE }
+  - { key: readability-identifier-naming.LocalConstantCase,    value: aNy_CasE }
+  - { key: readability-identifier-naming.MacroDefinitionCase,  value: UPPER_CASE }
+  - { key: readability-identifier-naming.TemplateParameterCase, value: UPPER_CASE }
+
+  # Mutable globals are rare and marked g_.
+  - { key: readability-identifier-naming.GlobalVariableCase,   value: lower_case }
+  - { key: readability-identifier-naming.GlobalVariablePrefix, value: g_ }

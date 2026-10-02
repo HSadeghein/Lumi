@@ -32,31 +32,29 @@ class assets {
     assets& operator=(assets&&)      = default;
 
     // Textures — decoded via stb_image, stored as raw RGBA pixels
-    texture_handle       load_texture(const std::string& name,
-                                      const std::string& path);
-    texture_data*        get_texture(texture_handle handle);
-    const texture_data*  get_texture(texture_handle handle) const;
-    void                 unload_texture(texture_handle handle);
+    texture_handle      load_texture(const std::string& name,
+                                     const std::string& path);
+    texture_data*       get_texture(texture_handle handle);
+    const texture_data* get_texture(texture_handle handle) const;
+    void                unload_texture(texture_handle handle);
 
     // Shaders — raw compiled bytecode (SPIR-V, DXBC, etc.)
-    shader_handle       load_shader(const std::string& name,
-                                    const std::string& path);
-    shader_data*        get_shader(shader_handle handle);
-    const shader_data*  get_shader(shader_handle handle) const;
-    void                unload_shader(shader_handle handle);
+    shader_handle load_shader(const std::string& name, const std::string& path);
+    shader_data*  get_shader(shader_handle handle);
+    const shader_data* get_shader(shader_handle handle) const;
+    void               unload_shader(shader_handle handle);
 
     // Buffers — raw binary data (vertex, index, uniform, etc.)
-    buffer_handle       load_buffer(const std::string& name,
-                                    const std::string& path);
-    buffer_data*        get_buffer(buffer_handle handle);
-    const buffer_data*  get_buffer(buffer_handle handle) const;
-    void                unload_buffer(buffer_handle handle);
+    buffer_handle load_buffer(const std::string& name, const std::string& path);
+    buffer_data*  get_buffer(buffer_handle handle);
+    const buffer_data* get_buffer(buffer_handle handle) const;
+    void               unload_buffer(buffer_handle handle);
 
     // Meshes — glTF/GLB models flattened into one vertex/index buffer pair
-    mesh_handle       load_mesh(const std::string& name, const std::string& path);
-    mesh_data*        get_mesh(mesh_handle handle);
-    const mesh_data*  get_mesh(mesh_handle handle) const;
-    void              unload_mesh(mesh_handle handle);
+    mesh_handle load_mesh(const std::string& name, const std::string& path);
+    mesh_data*  get_mesh(mesh_handle handle);
+    const mesh_data* get_mesh(mesh_handle handle) const;
+    void             unload_mesh(mesh_handle handle);
 
     void clear();
 

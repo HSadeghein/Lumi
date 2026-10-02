@@ -87,6 +87,20 @@ FetchContent_MakeAvailable(entt)
 # just the two backends this project actually uses (SDL3 for
 # window/input, SDL_GPU for rendering). imgui_demo.cpp is deliberately
 # excluded — nothing here uses the demo window.
+# ImGuizmo draws the editor's transform gizmos on top of ImGui. Pinned to a
+# commit known to build against the vendored ImGui, since it reaches into
+# ImGui's internals. Only ImGuizmo.cpp is compiled, straight into the ImGui
+# target: its own CMakeLists builds several unrelated editor widgets and links
+# no ImGui, so SOURCE_SUBDIR points at a directory with no CMakeLists to fetch
+# the sources without adding that project.
+FetchContent_Declare(
+    imguizmo
+    GIT_REPOSITORY https://github.com/CedricGuillemet/ImGuizmo
+    GIT_TAG 18cef5e031d8c6973d80284c67f60549fafd78c1
+    SOURCE_SUBDIR do-not-add-subdirectory
+)
+FetchContent_MakeAvailable(imguizmo)
+
 add_library(ImGui STATIC
     extern/imgui/imgui.cpp
     extern/imgui/imgui_draw.cpp
@@ -94,23 +108,35 @@ add_library(ImGui STATIC
     extern/imgui/imgui_widgets.cpp
     extern/imgui/backends/imgui_impl_sdl3.cpp
     extern/imgui/backends/imgui_impl_sdlgpu3.cpp
+    ${imguizmo_SOURCE_DIR}/src/ImGuizmo.cpp
 )
-target_include_directories(ImGui PUBLIC extern/imgui extern/imgui/backends)
+target_include_directories(ImGui PUBLIC extern/imgui extern/imgui/backends
+                                        ${imguizmo_SOURCE_DIR}/src)
 target_link_libraries(ImGui PUBLIC SDL3::SDL3-static)
 
-# Engine: SDL backend, rendering, assets, input, and the simulation layer.
-# Games link against it and provide only their own content (spawning entities,
-# world bounds) plus the App/main wiring.
-add_library(Lumi STATIC
+# -----------------------------------------------------------------------------
+# Engine layers. Each directory is its own library, and a library links only
+# the layers below it, so a forbidden dependency (render -> sim, sim -> SDL)
+# fails to compile or link instead of slipping through review. It also keeps
+# rebuilds small: editing a system recompiles lumi_sim, not the renderer.
+#
+#   lumi_core    core/, shared/, input/        no SDL, no GPU
+#   lumi_assets  assets/                       core + stb + tinygltf
+#   lumi_sim     sim/                          core + EnTT (+ render_list.hpp)
+#   lumi_render  render/, platform/            core + assets + SDL
+#   lumi_editor  editor/                       sim + render + ImGui
+#   TestSDL      app/, main.cpp                everything
+#
+# scripts/check_layers.py enforces the same table at the #include level (it
+# runs as a ctest), because all targets share the src/ include root.
+# -----------------------------------------------------------------------------
+add_library(lumi_core STATIC
     src/input/input.cpp
-    src/render/renderer.cpp
-    src/render/camera.cpp
-    src/render/render_resources.cpp
-    src/render/frame_state.cpp
-    src/render/upload_arena.cpp
-    src/render/gpu_upload.cpp
-    src/render/sdl_backend.cpp
-    src/render/imgui_overlay.cpp
+    src/input/input_recording.cpp
+)
+target_include_directories(lumi_core PUBLIC src)
+
+add_library(lumi_assets STATIC
     src/assets/assets.cpp
     src/assets/texture_data.cpp
     src/assets/shader_data.cpp
@@ -119,37 +145,106 @@ add_library(Lumi STATIC
     src/assets/mesh_data.cpp
     src/assets/gltf.cpp
     ${tinygltf_SOURCE_DIR}/tiny_gltf_v3.c
+)
+# tinygltf v3 is C11; only the .c file is affected by these.
+set_target_properties(lumi_assets PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+# Gives tg3_parse_file() its stdio-backed filesystem callbacks, which is also
+# what resolves a .gltf's external .bin buffers and image files.
+set_source_files_properties(${tinygltf_SOURCE_DIR}/tiny_gltf_v3.c
+    PROPERTIES COMPILE_DEFINITIONS TINYGLTF3_ENABLE_FS)
+target_include_directories(lumi_assets PUBLIC ${stb_SOURCE_DIR} ${tinygltf_SOURCE_DIR})
+target_link_libraries(lumi_assets PUBLIC lumi_core)
+
+add_library(lumi_sim STATIC
     src/sim/world.cpp
     src/sim/systems.cpp
     src/sim/schedule.cpp
     src/sim/extract_render_list.cpp
 )
+target_link_libraries(lumi_sim PUBLIC lumi_core EnTT::EnTT)
 
-# tinygltf v3 is C11; only the .c file is affected by these.
-set_target_properties(Lumi PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
-# Gives tg3_parse_file() its stdio-backed filesystem callbacks, which is also
-# what resolves a .gltf's external .bin buffers and image files.
-set_source_files_properties(${tinygltf_SOURCE_DIR}/tiny_gltf_v3.c
-    PROPERTIES COMPILE_DEFINITIONS TINYGLTF3_ENABLE_FS)
-
-target_include_directories(Lumi PUBLIC src ${stb_SOURCE_DIR} ${tinygltf_SOURCE_DIR})
-
+add_library(lumi_render STATIC
+    src/platform/platform.cpp
+    src/platform/sdl_input.cpp
+    src/render/renderer.cpp
+    src/render/camera.cpp
+    src/render/render_resources.cpp
+    src/render/frame_state.cpp
+    src/render/gbuffer.cpp
+    src/render/upload_arena.cpp
+    src/render/gpu_upload.cpp
+    src/render/sdl_backend.cpp
+    src/render/imgui_overlay.cpp
+    src/render/screenshot.cpp
+)
 # Shader hot reload (press Y) recompiles from the source tree, so an edit takes
-# effect without a rebuild re-staging the files. sdl_backend falls back to the
-# staged copies next to the executable when these directories are absent, which
-# is what a build run from anywhere but this machine sees.
-target_compile_definitions(Lumi PRIVATE
+# effect without a rebuild re-staging the files. The platform layer falls back
+# to the staged copies next to the executable when these directories are
+# absent, which is what a build run from anywhere but this machine sees.
+target_compile_definitions(lumi_render PRIVATE
     LUMI_SHADER_SOURCE_DIR="${CMAKE_SOURCE_DIR}/assets/shaders"
     LUMI_SHADER_INCLUDE_SOURCE_DIR="${CMAKE_SOURCE_DIR}/src/shared")
-target_link_libraries(Lumi PUBLIC SDL3::SDL3-static SDL3_shadercross::SDL3_shadercross
-                                 ImGui EnTT::EnTT)
+target_link_libraries(lumi_render PUBLIC lumi_core lumi_assets SDL3::SDL3-static
+                                         SDL3_shadercross::SDL3_shadercross ImGui)
+
+add_library(lumi_editor STATIC
+    src/editor/light_editor.cpp
+)
+target_link_libraries(lumi_editor PUBLIC lumi_sim lumi_render ImGui)
+
+# Heavy, rarely-changing headers compiled once per target instead of once per
+# .cpp. Only std/EnTT/SDL here: an engine header in this list would make every
+# edit to it rebuild the whole target.
+target_precompile_headers(lumi_sim PRIVATE
+    <vector> <cstdint> <entt/entity/registry.hpp>)
+target_precompile_headers(lumi_render PRIVATE
+    <vector> <string> <cstdint> <SDL3/SDL.h>)
 
 add_executable(TestSDL
     src/main.cpp
     src/app/app.cpp
+    src/app/app_options.cpp
+    src/app/demo_level.cpp
 )
 
-target_link_libraries(TestSDL PRIVATE Lumi)
+target_link_libraries(TestSDL PRIVATE lumi_sim lumi_render lumi_editor)
+
+# -----------------------------------------------------------------------------
+# Tests. lumi_tests links only the GPU-free layers, so it runs headless in well
+# under a second: `ctest --test-dir build`. See tests/ and CLAUDE.md.
+# -----------------------------------------------------------------------------
+FetchContent_Declare(
+    doctest
+    GIT_REPOSITORY https://github.com/doctest/doctest
+    GIT_TAG v2.4.12
+    GIT_SHALLOW TRUE
+    SOURCE_SUBDIR do-not-add-subdirectory
+)
+FetchContent_MakeAvailable(doctest)
+
+enable_testing()
+
+add_executable(lumi_tests
+    tests/test_main.cpp
+    tests/test_systems.cpp
+    tests/test_extract.cpp
+    tests/test_allocations.cpp
+    tests/test_math.cpp
+    tests/test_shared_layout.cpp
+)
+target_include_directories(lumi_tests PRIVATE ${doctest_SOURCE_DIR}/doctest tests)
+# Include the real <tuple>/<string> instead of doctest forward-declaring std
+# types, which newer MSVC rejects (warning C5285).
+target_compile_definitions(lumi_tests PRIVATE DOCTEST_CONFIG_USE_STD_HEADERS)
+target_link_libraries(lumi_tests PRIVATE lumi_sim lumi_assets)
+add_test(NAME lumi_tests COMMAND lumi_tests)
+
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME layer_check
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_layers.py
+             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+endif()
 
 # Models/textures are loaded relative to the executable (sdl_backend::get_base_path),
 # so the art tree is staged next to it rather than being read out of the source dir.

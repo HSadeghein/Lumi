@@ -16,15 +16,15 @@ texture_handle assets::find_texture(const std::string& name) const
 {
     for (size_t i = 0; i < m_texture_count; ++i)
         if (m_texture_names[i] == name)
-            return static_cast<texture_handle>(i);
-    return INVALID_HANDLE;
+            return texture_handle{static_cast<uint32_t>(i)};
+    return {};
 }
 
 texture_handle assets::find_or_alloc_texture(const std::string& name,
-                                             bool& found)
+                                             bool&              found)
 {
     const texture_handle existing = find_texture(name);
-    if (existing != INVALID_HANDLE) {
+    if (existing.valid()) {
         found = true;
         return existing;
     }
@@ -34,11 +34,12 @@ texture_handle assets::find_or_alloc_texture(const std::string& name,
         fprintf(stderr,
                 "assets: texture pool full (max %zu), cannot load '%s'\n",
                 MAX_TEXTURES, name.c_str());
-        return INVALID_HANDLE;
+        return {};
     }
 
-    const texture_handle handle = static_cast<texture_handle>(m_texture_count);
-    m_texture_names[handle]     = name;
+    const texture_handle handle =
+        texture_handle{static_cast<uint32_t>(m_texture_count)};
+    m_texture_names[handle.index] = name;
     ++m_texture_count;
     return handle;
 }
@@ -51,7 +52,7 @@ texture_handle assets::load_texture(const std::string& name,
     if (!raw) {
         fprintf(stderr, "assets: failed to load texture '%s' from '%s': %s\n",
                 name.c_str(), path.c_str(), stbi_failure_reason());
-        return INVALID_HANDLE;
+        return {};
     }
 
     const size_t         size = static_cast<size_t>(w) * h * 4;
@@ -60,31 +61,31 @@ texture_handle assets::load_texture(const std::string& name,
 
     bool                 found;
     const texture_handle handle = find_or_alloc_texture(name, found);
-    if (handle == INVALID_HANDLE)
-        return INVALID_HANDLE;
+    if (!handle.valid())
+        return {};
 
-    m_textures[handle] = texture_data(static_cast<uint32_t>(w),
-                                      static_cast<uint32_t>(h), uint8_t{4},
-                                      std::move(pixels));
+    m_textures[handle.index] =
+        texture_data(static_cast<uint32_t>(w), static_cast<uint32_t>(h),
+                     uint8_t{4}, std::move(pixels));
     return handle;
 }
 
 texture_data* assets::get_texture(texture_handle handle)
 {
-    return handle < m_texture_count ? &m_textures[handle] : nullptr;
+    return handle.index < m_texture_count ? &m_textures[handle.index] : nullptr;
 }
 
 const texture_data* assets::get_texture(texture_handle handle) const
 {
-    return handle < m_texture_count ? &m_textures[handle] : nullptr;
+    return handle.index < m_texture_count ? &m_textures[handle.index] : nullptr;
 }
 
 void assets::unload_texture(texture_handle handle)
 {
-    if (handle >= m_texture_count)
+    if (handle.index >= m_texture_count)
         return;
-    m_textures[handle]      = texture_data();
-    m_texture_names[handle] = std::string();
+    m_textures[handle.index]      = texture_data();
+    m_texture_names[handle.index] = std::string();
 }
 
 // ---- Shaders ----------------------------------------------------------------
@@ -93,15 +94,14 @@ shader_handle assets::find_shader(const std::string& name) const
 {
     for (size_t i = 0; i < m_shader_count; ++i)
         if (m_shader_names[i] == name)
-            return static_cast<shader_handle>(i);
-    return INVALID_HANDLE;
+            return shader_handle{static_cast<uint32_t>(i)};
+    return {};
 }
 
-shader_handle assets::find_or_alloc_shader(const std::string& name,
-                                           bool& found)
+shader_handle assets::find_or_alloc_shader(const std::string& name, bool& found)
 {
     const shader_handle existing = find_shader(name);
-    if (existing != INVALID_HANDLE) {
+    if (existing.valid()) {
         found = true;
         return existing;
     }
@@ -111,11 +111,12 @@ shader_handle assets::find_or_alloc_shader(const std::string& name,
         fprintf(stderr,
                 "assets: shader pool full (max %zu), cannot load '%s'\n",
                 MAX_SHADERS, name.c_str());
-        return INVALID_HANDLE;
+        return {};
     }
 
-    const shader_handle handle = static_cast<shader_handle>(m_shader_count);
-    m_shader_names[handle]     = name;
+    const shader_handle handle =
+        shader_handle{static_cast<uint32_t>(m_shader_count)};
+    m_shader_names[handle.index] = name;
     ++m_shader_count;
     return handle;
 }
@@ -127,7 +128,7 @@ shader_handle assets::load_shader(const std::string& name,
     if (!file.is_open()) {
         fprintf(stderr, "assets: failed to open shader '%s' from '%s'\n",
                 name.c_str(), path.c_str());
-        return INVALID_HANDLE;
+        return {};
     }
 
     std::vector<uint8_t> bytecode((std::istreambuf_iterator<char>(file)),
@@ -135,29 +136,29 @@ shader_handle assets::load_shader(const std::string& name,
 
     bool                found;
     const shader_handle handle = find_or_alloc_shader(name, found);
-    if (handle == INVALID_HANDLE)
-        return INVALID_HANDLE;
+    if (!handle.valid())
+        return {};
 
-    m_shaders[handle] = shader_data(std::move(bytecode));
+    m_shaders[handle.index] = shader_data(std::move(bytecode));
     return handle;
 }
 
 shader_data* assets::get_shader(shader_handle handle)
 {
-    return handle < m_shader_count ? &m_shaders[handle] : nullptr;
+    return handle.index < m_shader_count ? &m_shaders[handle.index] : nullptr;
 }
 
 const shader_data* assets::get_shader(shader_handle handle) const
 {
-    return handle < m_shader_count ? &m_shaders[handle] : nullptr;
+    return handle.index < m_shader_count ? &m_shaders[handle.index] : nullptr;
 }
 
 void assets::unload_shader(shader_handle handle)
 {
-    if (handle >= m_shader_count)
+    if (handle.index >= m_shader_count)
         return;
-    m_shaders[handle]      = shader_data();
-    m_shader_names[handle] = std::string();
+    m_shaders[handle.index]      = shader_data();
+    m_shader_names[handle.index] = std::string();
 }
 
 // ---- Buffers ----------------------------------------------------------------
@@ -166,15 +167,14 @@ buffer_handle assets::find_buffer(const std::string& name) const
 {
     for (size_t i = 0; i < m_buffer_count; ++i)
         if (m_buffer_names[i] == name)
-            return static_cast<buffer_handle>(i);
-    return INVALID_HANDLE;
+            return buffer_handle{static_cast<uint32_t>(i)};
+    return {};
 }
 
-buffer_handle assets::find_or_alloc_buffer(const std::string& name,
-                                           bool& found)
+buffer_handle assets::find_or_alloc_buffer(const std::string& name, bool& found)
 {
     const buffer_handle existing = find_buffer(name);
-    if (existing != INVALID_HANDLE) {
+    if (existing.valid()) {
         found = true;
         return existing;
     }
@@ -184,11 +184,12 @@ buffer_handle assets::find_or_alloc_buffer(const std::string& name,
         fprintf(stderr,
                 "assets: buffer pool full (max %zu), cannot load '%s'\n",
                 MAX_BUFFERS, name.c_str());
-        return INVALID_HANDLE;
+        return {};
     }
 
-    const buffer_handle handle = static_cast<buffer_handle>(m_buffer_count);
-    m_buffer_names[handle]     = name;
+    const buffer_handle handle =
+        buffer_handle{static_cast<uint32_t>(m_buffer_count)};
+    m_buffer_names[handle.index] = name;
     ++m_buffer_count;
     return handle;
 }
@@ -200,7 +201,7 @@ buffer_handle assets::load_buffer(const std::string& name,
     if (!file.is_open()) {
         fprintf(stderr, "assets: failed to open buffer '%s' from '%s'\n",
                 name.c_str(), path.c_str());
-        return INVALID_HANDLE;
+        return {};
     }
 
     std::vector<uint8_t> data((std::istreambuf_iterator<char>(file)),
@@ -208,29 +209,29 @@ buffer_handle assets::load_buffer(const std::string& name,
 
     bool                found;
     const buffer_handle handle = find_or_alloc_buffer(name, found);
-    if (handle == INVALID_HANDLE)
-        return INVALID_HANDLE;
+    if (!handle.valid())
+        return {};
 
-    m_buffers[handle] = buffer_data(std::move(data));
+    m_buffers[handle.index] = buffer_data(std::move(data));
     return handle;
 }
 
 buffer_data* assets::get_buffer(buffer_handle handle)
 {
-    return handle < m_buffer_count ? &m_buffers[handle] : nullptr;
+    return handle.index < m_buffer_count ? &m_buffers[handle.index] : nullptr;
 }
 
 const buffer_data* assets::get_buffer(buffer_handle handle) const
 {
-    return handle < m_buffer_count ? &m_buffers[handle] : nullptr;
+    return handle.index < m_buffer_count ? &m_buffers[handle.index] : nullptr;
 }
 
 void assets::unload_buffer(buffer_handle handle)
 {
-    if (handle >= m_buffer_count)
+    if (handle.index >= m_buffer_count)
         return;
-    m_buffers[handle]      = buffer_data();
-    m_buffer_names[handle] = std::string();
+    m_buffers[handle.index]      = buffer_data();
+    m_buffer_names[handle.index] = std::string();
 }
 
 // ---- Meshes -----------------------------------------------------------------
@@ -239,14 +240,14 @@ mesh_handle assets::find_mesh(const std::string& name) const
 {
     for (size_t i = 0; i < m_mesh_count; ++i)
         if (m_mesh_names[i] == name)
-            return static_cast<mesh_handle>(i);
-    return INVALID_HANDLE;
+            return mesh_handle{static_cast<uint32_t>(i)};
+    return {};
 }
 
 mesh_handle assets::find_or_alloc_mesh(const std::string& name, bool& found)
 {
     const mesh_handle existing = find_mesh(name);
-    if (existing != INVALID_HANDLE) {
+    if (existing.valid()) {
         found = true;
         return existing;
     }
@@ -255,11 +256,11 @@ mesh_handle assets::find_or_alloc_mesh(const std::string& name, bool& found)
     if (m_mesh_count >= MAX_MESHES) {
         fprintf(stderr, "assets: mesh pool full (max %zu), cannot load '%s'\n",
                 MAX_MESHES, name.c_str());
-        return INVALID_HANDLE;
+        return {};
     }
 
-    const mesh_handle handle = static_cast<mesh_handle>(m_mesh_count);
-    m_mesh_names[handle]     = name;
+    const mesh_handle handle = mesh_handle{static_cast<uint32_t>(m_mesh_count)};
+    m_mesh_names[handle.index] = name;
     ++m_mesh_count;
     return handle;
 }
@@ -270,34 +271,34 @@ mesh_handle assets::load_mesh(const std::string& name, const std::string& path)
     if (!load_gltf_mesh(path, mesh)) {
         fprintf(stderr, "assets: failed to load mesh '%s' from '%s'\n",
                 name.c_str(), path.c_str());
-        return INVALID_HANDLE;
+        return {};
     }
 
     bool              found;
     const mesh_handle handle = find_or_alloc_mesh(name, found);
-    if (handle == INVALID_HANDLE)
-        return INVALID_HANDLE;
+    if (!handle.valid())
+        return {};
 
-    m_meshes[handle] = std::move(mesh);
+    m_meshes[handle.index] = std::move(mesh);
     return handle;
 }
 
 mesh_data* assets::get_mesh(mesh_handle handle)
 {
-    return handle < m_mesh_count ? &m_meshes[handle] : nullptr;
+    return handle.index < m_mesh_count ? &m_meshes[handle.index] : nullptr;
 }
 
 const mesh_data* assets::get_mesh(mesh_handle handle) const
 {
-    return handle < m_mesh_count ? &m_meshes[handle] : nullptr;
+    return handle.index < m_mesh_count ? &m_meshes[handle.index] : nullptr;
 }
 
 void assets::unload_mesh(mesh_handle handle)
 {
-    if (handle >= m_mesh_count)
+    if (handle.index >= m_mesh_count)
         return;
-    m_meshes[handle]      = mesh_data();
-    m_mesh_names[handle] = std::string();
+    m_meshes[handle.index]     = mesh_data();
+    m_mesh_names[handle.index] = std::string();
 }
 
 // ---- Misc -------------------------------------------------------------------
@@ -323,8 +324,8 @@ void assets::clear()
     m_buffer_count = 0;
 
     for (size_t i = 0; i < m_mesh_count; ++i) {
-        m_meshes[i]      = mesh_data();
-        m_mesh_names[i]  = std::string();
+        m_meshes[i]     = mesh_data();
+        m_mesh_names[i] = std::string();
     }
     m_mesh_count = 0;
 }

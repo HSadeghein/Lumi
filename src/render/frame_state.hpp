@@ -1,12 +1,16 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
+#include <utility>
 
 #include <SDL3/SDL.h>
 
+#include "render/gpu_resource.hpp"
 #include "render/render_resources.hpp"
 #include "render/sdl_backend.hpp"
 #include "render/upload_arena.hpp"
+#include "shared/light_constants.h"
 #include "shared/object_constants.h"
 #include "shared/sprite_constants.h"
 
@@ -22,17 +26,10 @@ struct frame_config {
     // Sprite quads per frame, all textures together. Bounds the sprite
     // instance buffer.
     uint32_t max_sprites = 256;
-};
-
-// The GPU buffers rebuilt every frame, plus the one upload arena they are
-// staged through. Owned by gpu_render_state.
-struct frame_state {
-    upload_arena   uploads;
-    SDL_GPUBuffer* object_buffer   = nullptr;  // object_constants[max_draws]
-    SDL_GPUBuffer* indirect_buffer = nullptr;  // indirect commands[max_draws]
-    SDL_GPUBuffer* sprite_buffer   = nullptr;  // sprite_instance[max_sprites]
-    uint32_t       max_draws       = 0;
-    uint32_t       max_sprites     = 0;
+    // Lights per frame, all types together. Bounds the light buffer the
+    // lighting pass reads; every light is evaluated for every pixel, so this
+    // is also a cost ceiling.
+    uint32_t max_lights = 64;
 };
 
 // This frame's indirect draws, written straight into the mapped upload arena.
@@ -52,24 +49,64 @@ struct sprite_list {
     uint32_t                     count = 0;
 };
 
-// Creates the buffers for `config`. Returns false if any allocation failed,
-// having released whatever it did manage to create.
-[[nodiscard]] bool frame_state_init(sdl_backend& backend, frame_state& frame,
-                                    const frame_config& config);
+// This frame's lights, written straight into the mapped upload arena.
+struct light_list {
+    upload_span<gpu_light> lights;
+    uint32_t               count = 0;
+};
 
-// Releases every buffer and nulls the handles.
-void frame_state_shutdown(sdl_backend& backend, frame_state& frame);
+// The GPU buffers rebuilt every frame, plus the one upload arena they are
+// staged through. Owned by the renderer.
+//
+// RAII: owns the four buffers and the arena. Rule of zero.
+class frame_state {
+   public:
+    // Creates the buffers for `config`. Each capacity is at least one: a
+    // zero-sized buffer is rejected by some backends, and an empty scene is a
+    // perfectly valid thing to render.
+    [[nodiscard]] static std::optional<frame_state> create(
+        sdl_backend& backend, const frame_config& config);
 
-// Maps the upload arena and hands out an empty draw list sized to max_draws,
-// and an empty sprite list sized to max_sprites. Pair with frame_state_upload,
-// then upload_arena_flush in the copy pass.
-draw_list frame_state_begin(sdl_backend& backend, frame_state& frame,
-                            sprite_list& sprites);
+    // Maps the upload arena and hands out an empty draw list sized to
+    // max_draws, an empty sprite list sized to max_sprites and an empty light
+    // list sized to max_lights. Pair with upload(), then flush() in the copy
+    // pass.
+    draw_list begin(sdl_backend& backend, sprite_list& sprites,
+                    light_list& lights);
 
-// Records the copies that move `draws` into the object and indirect buffers,
-// and `sprites` into the sprite buffer.
-void frame_state_upload(frame_state& frame, const draw_list& draws,
-                        const sprite_list& sprites);
+    // Records the copies that move `draws` into the object and indirect
+    // buffers, `sprites` into the sprite buffer and `lights` into the light
+    // buffer.
+    void upload(const draw_list& draws, const sprite_list& sprites,
+                const light_list& lights);
+
+    // Replays the recorded copies into `pass`; see upload_arena::flush.
+    void flush(sdl_backend& backend, SDL_GPUCopyPass* pass)
+    {
+        m_uploads.flush(backend, pass);
+    }
+
+    SDL_GPUBuffer* object_buffer() const { return m_object_buffer.get(); }
+    SDL_GPUBuffer* indirect_buffer() const { return m_indirect_buffer.get(); }
+    SDL_GPUBuffer* sprite_buffer() const { return m_sprite_buffer.get(); }
+    SDL_GPUBuffer* light_buffer() const { return m_light_buffer.get(); }
+    uint32_t       max_draws() const { return m_max_draws; }
+    uint32_t       max_sprites() const { return m_max_sprites; }
+    uint32_t       max_lights() const { return m_max_lights; }
+
+   private:
+    explicit frame_state(upload_arena&& uploads) : m_uploads(std::move(uploads))
+    {}
+
+    upload_arena m_uploads;
+    gpu_buffer   m_object_buffer;    // object_constants[max_draws]
+    gpu_buffer   m_indirect_buffer;  // indirect commands[max_draws]
+    gpu_buffer   m_sprite_buffer;    // sprite_instance[max_sprites]
+    gpu_buffer   m_light_buffer;     // gpu_light[max_lights]
+    uint32_t     m_max_draws   = 0;
+    uint32_t     m_max_sprites = 0;
+    uint32_t     m_max_lights  = 0;
+};
 
 // Draws still free in `draws`.
 inline uint32_t draw_list_remaining(const draw_list& draws)
@@ -85,5 +122,8 @@ bool draw_list_push(draw_list& draws, const gpu_mesh& mesh,
 
 // Appends one sprite. Returns false, appending nothing, when the list is full.
 bool sprite_list_push(sprite_list& sprites, const sprite_instance& instance);
+
+// Appends one light. Returns false, appending nothing, when the list is full.
+bool light_list_push(light_list& lights, const gpu_light& light);
 
 }  // namespace lumi

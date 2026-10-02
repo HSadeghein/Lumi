@@ -52,7 +52,7 @@ struct camera {
 // Either frames `focus` (fixed-angle mode, cam.free_mode == false) or moves the
 // camera from mouse look and the fly_* keys (free-fly mode), then fills in the
 // camera's derived placement and matrices for this frame. cam.free_mode itself
-// is toggled by the caller (see app_run), not by this function.
+// is toggled by the caller (see app::pump_events), not by this function.
 //
 // `focus` is pure data rather than the simulation state, which is what keeps
 // the renderer from having to know what a player is. delta_seconds is real

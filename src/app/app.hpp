@@ -1,39 +1,64 @@
 #pragma once
 
-#include <memory>
+#include <optional>
 
+#include "app/app_options.hpp"
 #include "assets/assets.hpp"
+#include "editor/light_editor.hpp"
 #include "input/input.hpp"
+#include "render/imgui_overlay.hpp"
 #include "render/render_list.hpp"
 #include "render/render_resources.hpp"
 #include "render/renderer.hpp"
 #include "render/sdl_backend.hpp"
 #include "sim/world.hpp"
 
-struct app_state {
-    lumi::sdl_backend backend;
-    bool              running       = true;
-    int               window_width  = 1200;
-    int               window_height = 800;
+// The game: owns every engine object and runs the frame loop that ties them
+// together - input, fixed-step simulation, render-list extraction, drawing.
+//
+// RAII: create() builds each part in dependency order and hands them to the
+// constructor; if any step fails, the parts already built are destroyed in
+// reverse as create() returns. Rule of zero: members are declared in the
+// order they depend on each other, so C++ destroys them in the right order
+// (the GPU device in m_backend outlives everything created from it).
+class app {
+   public:
+    [[nodiscard]] static std::optional<app> create(const app_options& options);
 
-    lumi::input_state input{};
+    // Runs until the window closes or options.frame_limit is reached. Returns
+    // the process exit code: 0, or non-zero when a replay could not be read
+    // or a requested screenshot or recording could not be written.
+    int run();
+
+   private:
+    app(const app_options& options, lumi::sdl_backend&& backend,
+        lumi::imgui_overlay&& overlay, lumi::assets&& asset_store,
+        lumi::render_resources&& resources, lumi::renderer&& renderer,
+        lumi::world&& world);
+
+    // Reads this frame's window events and keyboard state into m_input and
+    // handles the app-level keys: quit, shader reload, free camera.
+    void pump_events();
+
+    app_options m_options;
+
+    // ---- Owners, in dependency order (destroyed bottom to top) -----------
+    lumi::sdl_backend      m_backend;
+    lumi::imgui_overlay    m_overlay;
+    lumi::assets           m_assets;
+    lumi::render_resources m_resources;
+    lumi::renderer         m_renderer;
+    lumi::light_editor     m_light_editor;
 
     // The simulation: the entities in the level plus its horizontal bounds.
     // Stepped by lumi::simulate at a fixed rate; the renderer never sees it.
-    lumi::world world{};
+    lumi::world m_world;
 
-    // This frame's draw data, rebuilt from `world` by lumi::extract_render_list
-    // after the step loop and before the draw. The only thing the renderer
-    // reads, which is what keeps the two halves independent.
-    lumi::render_list render_list{};
+    // This frame's draw data, rebuilt from m_world by
+    // lumi::extract_render_list after the step loop and before the draw. The
+    // only thing the renderer reads, which keeps the two halves independent.
+    lumi::render_list m_render_list;
 
-    lumi::assets assets;
-    // Constructed after the GPU device is created; reset before SDL_DestroyGPUDevice.
-    std::unique_ptr<lumi::render_resources> resources;
-    // GPU pipelines and per-frame buffers; created via lumi::renderer_init.
-    lumi::gpu_render_state render_state{};
+    lumi::input_state m_input{};
+    bool              m_running = true;
 };
-
-bool app_init(app_state& app);
-void app_run(app_state& app);
-void app_shutdown(app_state& app);

@@ -1,0 +1,148 @@
+# Recipes
+
+Each recipe lists every file a change touches, in the order to touch them.
+If a recipe sends you somewhere it no longer matches, fix the recipe in the
+same change. Finish every recipe with `pwsh scripts/check.ps1`.
+
+---
+
+## Add a component
+
+1. `src/sim/components.hpp` - define the struct: plain data, default member
+   initializers, a comment saying what it means and which systems use it.
+2. Same file - add `X(your_component)` to `LUMI_COMPONENT_LIST`. The build
+   then fails if the struct is not plain data.
+3. Attach it: a `spawn_*` / `set_*` helper in `src/sim/world.hpp/.cpp`, or
+   `w.registry.emplace<your_component>(entity, ...)` in level code.
+4. If it affects drawing: read it in `src/sim/extract_render_list.cpp` and
+   write the result into the `render_list`. The renderer never reads
+   components.
+5. `tests/` - a case that spawns an entity with it and checks the systems
+   that use it.
+
+## Add a system
+
+1. `src/sim/systems.hpp` - declare `void name_system(world& w, const
+   step_context& step);` with a comment saying what it reads and writes.
+2. `src/sim/systems.cpp` - implement it. Iterate with
+   `w.registry.view<...>()`. Never `registry.destroy()` inside a view: use
+   `queue_destroy(w, entity)`. Need scratch memory? Add a reserved container
+   to `world` (like `solid_scratch`) instead of a local.
+3. `src/sim/schedule.cpp` - add `{"name", name_system}` to `SIM_SCHEDULE` at
+   the point in the step where its inputs are ready.
+4. `tests/test_systems.cpp` - simulate a few steps, check the result. The
+   zero-allocation test covers it automatically.
+5. `TestSDL --bench --frames 600 --fixed-frame --hidden` - its cost appears
+   under `system_ms_per_step`.
+
+## Add level content (boxes, lights, the player)
+
+`src/app/demo_level.cpp` - constants at the top, spawn calls in
+`spawn_demo_level`. Positions are a box's min corner, in world units (one
+unit = one screen pixel with the fixed camera). A solid ledge taller than the
+jump apex (~97 units) blocks the player completely.
+
+## Add a light type
+
+The checklist lives with the enum, in `src/core/light_type.hpp`:
+
+1. A value in `light_type` plus its name in `LIGHT_TYPE_NAMES`, bump
+   `LIGHT_TYPE_COUNT`.
+2. The matching `LIGHT_TYPE_*` constant in `src/shared/light_constants.h`, and
+   a `static_assert` next to the existing one at the top of
+   `src/render/renderer.cpp`.
+3. An `evaluate_*_light` function and its case in `evaluate_light`, in
+   `src/shared/lighting.h`.
+4. If it needs fields `gpu_light` lacks: pack them in `make_gpu_light`
+   (`renderer.cpp`) and edit them in `src/editor/light_editor.cpp`.
+
+## Add a surface material
+
+1. `src/core/surface_material.hpp` - a value, with a comment on how it looks.
+2. `src/shared/material_ids.h` - a `MATERIAL_ID_*` constant.
+3. `src/render/renderer.cpp` - its case in `box_material_id`.
+4. `assets/shaders/mesh.hlsl` (albedo) and `assets/shaders/composite.hlsl`
+   (lighting) - the branches on the new id. Press **Y** in game to reload.
+
+## Add a GPU-shared constant block
+
+1. `src/shared/your_constants.h` - include `shader_shared.h`; only
+   float/uint vector members; pad to 16-byte rows. Use the
+   `LUMI_*_BUFFER` macros from `shader_shared.h` to declare it in HLSL.
+2. `tests/test_shared_layout.cpp` - include it and add a
+   `static_assert(GPU_LAYOUT_OK<your_constants>)`.
+3. The `.hlsl` that reads it: `#include "your_constants.h"` (no `shared/`
+   prefix; the directory is the shader include path).
+4. `src/render/renderer.cpp` - push it (`push_*_uniform_data`) or upload it
+   through `frame_state`. Update the stage's buffer counts in its
+   `pipeline_recipe`, or creating the shader fails.
+
+## Add a render pipeline
+
+1. `assets/shaders/name.hlsl` with `vertex_main` / `fragment_main`.
+2. `src/render/renderer.cpp`:
+   - a `create_name_pipeline(sdl_backend&, const gbuffer&, SDL_GPUShader*,
+     SDL_GPUShader*)` building the pipeline state (`target_gbuffer` for a
+     geometry pass);
+   - a `constexpr pipeline_recipe NAME_PIPELINE{...}` with each stage's
+     uniform/storage/sampler counts;
+   - `refresh_pipeline(...)` calls for it in `renderer::create` and
+     `renderer::reload_shaders`;
+   - its binds and draw in `renderer::draw`.
+3. `src/render/renderer.hpp` - `gpu_graphics_pipeline m_name_pipeline;` and
+   `pipeline_shaders m_name_shaders;`.
+4. Check: `TestSDL --frames 30 --hidden --screenshot out.png`.
+
+## Add per-frame GPU data (a new stream like sprites or lights)
+
+1. `src/render/frame_state.hpp` - a `*_list` packet struct (`upload_span` +
+   count), a capacity in `frame_config`, and a `gpu_buffer` member.
+2. `src/render/frame_state.cpp` - size it in `create`, add its bytes to the
+   arena size, allocate it in `begin`, copy it in `upload`.
+3. Write into it in `renderer::draw`. Respect the capacity and log when it
+   overflows, as the existing lists do.
+
+## Add an asset type
+
+1. `src/assets/name_data.hpp/.cpp` - a class holding the decoded CPU data.
+2. `src/core/handles.hpp` - `using name_handle = handle<struct name_tag>;`.
+3. `src/assets/assets.hpp/.cpp` - `MAX_NAMES`, the pool arrays, and
+   `load_name` / `get_name` / `unload_name` following the texture ones.
+4. If the GPU needs it: an upload-on-first-use `get_or_upload_name` in
+   `src/render/render_resources.hpp/.cpp` storing an RAII `gpu_*` member.
+
+## Add an owner class (anything holding a resource)
+
+Copy the shape from `src/render/gbuffer.hpp` (and CLAUDE.md, "Owner classes"):
+private constructor, `static std::optional<T> create(...)`, RAII members,
+no destructor. Pass `sdl_backend&` into methods instead of storing it. Add
+the `.cpp` to its layer's library in `CMakeLists.txt`. If the app owns it,
+add a member to `app` in dependency order and build it in `app::create`.
+
+## Add an editor panel
+
+1. `src/editor/name_editor.hpp/.cpp` - a class with
+   `void draw(world& w, const camera& cam);` that calls ImGui directly
+   (model: `light_editor`). Keep UI state in members.
+2. `CMakeLists.txt` - add the `.cpp` to `lumi_editor`.
+3. `src/app/app.hpp` - a member; `src/app/app.cpp` - call `draw` next to
+   `m_light_editor.draw` (between `begin_frame` and `draw`).
+
+## Add a command-line flag
+
+`src/app/app_options.hpp` (field + comment), `src/app/app_options.cpp`
+(parsing + `USAGE`), use it in `src/app/app.cpp`, and add it to the table in
+`CLAUDE.md`.
+
+## Add a test
+
+Add cases to the matching `tests/test_*.cpp`; build a world with
+`test::make_level` from `tests/test_world.hpp`. A new file must be added to
+`lumi_tests` in `CMakeLists.txt`. Tests may only use the GPU-free layers.
+
+## Add a source directory (a new layer)
+
+1. `CMakeLists.txt` - a library target that links only the layers below it.
+2. `scripts/check_layers.py` - its row in `ALLOWED` (and `FORBIDDEN_EXTERNAL`
+   if it must stay free of SDL/EnTT/ImGui).
+3. The layer table in `CLAUDE.md`.

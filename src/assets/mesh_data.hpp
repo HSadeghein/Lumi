@@ -34,6 +34,9 @@ struct mesh_material {
     float       base_color[4] = {1.0f, 1.0f, 1.0f, 1.0f};
     float       metallic      = 1.0f;
     float       roughness     = 1.0f;
+    // Linear emitted radiance, before any texture. Black unless the source
+    // material emits.
+    float emissive[3] = {0.0f, 0.0f, 0.0f};
     // Base color image as the source file named it: a path relative to the
     // model file. Empty when the material has no base color texture or the
     // image is embedded in the file rather than referenced by URI, since only
@@ -71,12 +74,12 @@ class mesh_data {
     bool is_valid() const;
 
    private:
-    std::vector<mesh_vertex>    vertices_;
-    std::vector<uint32_t>       indices_;
-    std::vector<mesh_primitive> primitives_;
-    std::vector<mesh_material>  materials_;
-    float3                      bounds_min_{};
-    float3                      bounds_max_{};
+    std::vector<mesh_vertex>    m_vertices;
+    std::vector<uint32_t>       m_indices;
+    std::vector<mesh_primitive> m_primitives;
+    std::vector<mesh_material>  m_materials;
+    float3                      m_bounds_min{};
+    float3                      m_bounds_max{};
 };
 
 }  // namespace lumi

@@ -1,9 +1,11 @@
-#include "sdl_backend.hpp"
+#include "render/sdl_backend.hpp"
+
+#include "platform/platform.hpp"
 
 #include <cstdio>
-#include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <utility>
 
 namespace lumi {
 
@@ -23,118 +25,103 @@ void SDLCALL log_message_once(void* /*userdata*/, int /*category*/,
 }
 }  // namespace
 
-bool sdl_backend::init(backend::backend_context context)
+std::optional<sdl_backend> sdl_backend::create(const window_config& config)
 {
     // Before SDL_Init, so a failure below is reported through it too.
     SDL_SetLogOutputFunction(log_message_once, nullptr);
 
+    // Filled in step by step; returning early destroys it, which releases
+    // exactly the steps that succeeded.
+    sdl_backend backend;
+
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         SDL_Log("SDL_Init failed: %s", SDL_GetError());
-        return false;
+        return std::nullopt;
     }
+    backend.m_owns_sdl = true;
 
-    m_window = SDL_CreateWindow(context.window_title.c_str(),
-                                static_cast<int>(context.window_width),
-                                static_cast<int>(context.window_height), 0);
-    if (!m_window) {
+    backend.m_window = SDL_CreateWindow(
+        config.title.c_str(), static_cast<int>(config.width),
+        static_cast<int>(config.height), config.hidden ? SDL_WINDOW_HIDDEN : 0);
+    if (!backend.m_window) {
         SDL_Log("SDL_CreateWindow failed: %s", SDL_GetError());
-        return false;
+        return std::nullopt;
     }
 
     const SDL_GPUShaderFormat shader_format =
         SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_DXIL;
     constexpr bool use_debug_mode = false;
-    m_device = SDL_CreateGPUDevice(shader_format, use_debug_mode, nullptr);
-    if (!m_device) {
+    backend.m_device =
+        SDL_CreateGPUDevice(shader_format, use_debug_mode, nullptr);
+    if (!backend.m_device) {
         SDL_Log("SDL_CreateGPUDevice failed: %s", SDL_GetError());
-        return false;
+        return std::nullopt;
     }
 
-    if (!SDL_ClaimWindowForGPUDevice(m_device, m_window)) {
+    if (!SDL_ClaimWindowForGPUDevice(backend.m_device, backend.m_window)) {
         SDL_Log("SDL_ClaimWindowForGPUDevice failed: %s", SDL_GetError());
-        return false;
+        return std::nullopt;
     }
 
     if (!SDL_ShaderCross_Init()) {
         SDL_Log("SDL_ShaderCross_Init failed: %s", SDL_GetError());
-        return false;
+        return std::nullopt;
     }
+    backend.m_owns_shadercross = true;
 
-    return true;
+    return backend;
 }
 
-void sdl_backend::shutdown()
+sdl_backend::sdl_backend(sdl_backend&& other) noexcept
+    : m_owns_sdl(std::exchange(other.m_owns_sdl, false)),
+      m_owns_shadercross(std::exchange(other.m_owns_shadercross, false)),
+      m_window(std::exchange(other.m_window, nullptr)),
+      m_device(std::exchange(other.m_device, nullptr))
+{}
+
+sdl_backend& sdl_backend::operator=(sdl_backend&& other) noexcept
 {
-    SDL_ShaderCross_Quit();
+    if (this != &other) {
+        release();
+        m_owns_sdl         = std::exchange(other.m_owns_sdl, false);
+        m_owns_shadercross = std::exchange(other.m_owns_shadercross, false);
+        m_window           = std::exchange(other.m_window, nullptr);
+        m_device           = std::exchange(other.m_device, nullptr);
+    }
+    return *this;
+}
+
+sdl_backend::~sdl_backend()
+{
+    release();
+}
+
+void sdl_backend::release()
+{
+    if (m_owns_shadercross)
+        SDL_ShaderCross_Quit();
 
     if (m_device) {
+        // Harmless if the claim never happened: SDL ignores an unclaimed
+        // window here.
         if (m_window)
             SDL_ReleaseWindowFromGPUDevice(m_device, m_window);
         SDL_DestroyGPUDevice(m_device);
-        m_device = nullptr;
     }
-
-    if (m_window) {
+    if (m_window)
         SDL_DestroyWindow(m_window);
-        m_window = nullptr;
-    }
+    if (m_owns_sdl)
+        SDL_Quit();
 
-    SDL_Quit();
+    m_owns_sdl         = false;
+    m_owns_shadercross = false;
+    m_window           = nullptr;
+    m_device           = nullptr;
 }
 
 const char* sdl_backend::get_device_driver() const
 {
     return SDL_GetGPUDeviceDriver(m_device);
-}
-
-Uint64 sdl_backend::get_ticks()
-{
-    return SDL_GetTicks();
-}
-
-std::string sdl_backend::get_base_path()
-{
-    // SDL owns the returned string; it stays valid for the process lifetime.
-    const char* base = SDL_GetBasePath();
-    return base ? std::string(base) : std::string();
-}
-
-namespace {
-// Prefers the in-tree directory CMake baked in, so editing a shader takes
-// effect on the next reload without a rebuild re-staging it. Falls back to the
-// staged copy next to the executable whenever that path is not there - an
-// installed build, or the tree moved since it was compiled.
-std::string resolve_shader_dir(const char*        source_dir,
-                               const std::string& staged_dir)
-{
-    std::error_code error;
-    if (source_dir && std::filesystem::is_directory(source_dir, error))
-        return source_dir;
-    return staged_dir;
-}
-}  // namespace
-
-std::string sdl_backend::get_shader_dir()
-{
-    // CMake stages assets/shaders next to the executable as a post-build step.
-#ifdef LUMI_SHADER_SOURCE_DIR
-    return resolve_shader_dir(LUMI_SHADER_SOURCE_DIR,
-                              get_base_path() + "shaders");
-#else
-    return get_base_path() + "shaders";
-#endif
-}
-
-std::string sdl_backend::get_shader_include_dir()
-{
-    // CMake stages src/shared here as a post-build step, so shaders resolve
-    // their #includes against the same headers the C++ side compiled.
-#ifdef LUMI_SHADER_INCLUDE_SOURCE_DIR
-    return resolve_shader_dir(LUMI_SHADER_INCLUDE_SOURCE_DIR,
-                              get_base_path() + "shaders/include");
-#else
-    return get_base_path() + "shaders/include";
-#endif
 }
 
 SDL_GPUShader* sdl_backend::compile_graphics_shader_hlsl(
@@ -217,21 +204,16 @@ SDL_GPUShader* sdl_backend::compile_graphics_shader_hlsl_file(
     // Logged per file rather than per pipeline so a reload shows exactly which
     // shaders were recompiled, and a compile error is preceded by the name of
     // the file that produced it.
-    SDL_Log("Compiling shader '%s'", file_name.c_str());
+    SDL_Log("Compiling shader '%s' (%s)", file_name.c_str(),
+            entry_point.c_str());
 
     // Passed as the debug name so a compiler error names this file rather than
     // DXC's placeholder. Deliberately the bare file name, not the full path:
     // DXC treats it as the source's own location when resolving quoted
     // #includes, and the shared headers are meant to come from include_dir.
-    return compile_graphics_shader_hlsl(source.str(), entry_point, stage,
-                                        num_uniform_buffers,
-                                        num_storage_buffers, num_samplers,
-                                        get_shader_include_dir(), file_name);
-}
-
-void sdl_backend::release_shader(SDL_GPUShader* shader)
-{
-    SDL_ReleaseGPUShader(m_device, shader);
+    return compile_graphics_shader_hlsl(
+        source.str(), entry_point, stage, num_uniform_buffers,
+        num_storage_buffers, num_samplers, get_shader_include_dir(), file_name);
 }
 
 SDL_GPUComputePipeline* sdl_backend::compile_compute_pipeline_hlsl_file(
@@ -248,16 +230,17 @@ SDL_GPUComputePipeline* sdl_backend::compile_compute_pipeline_hlsl_file(
     std::ostringstream source;
     source << file.rdbuf();
 
-    SDL_Log("Compiling shader '%s'", file_name.c_str());
+    SDL_Log("Compiling shader '%s' (%s)", file_name.c_str(),
+            entry_point.c_str());
 
     const std::string include_dir = get_shader_include_dir();
 
     SDL_ShaderCross_HLSL_Info hlsl_info{};
     const std::string         source_str = source.str();
-    hlsl_info.source       = source_str.c_str();
-    hlsl_info.entrypoint   = entry_point.c_str();
-    hlsl_info.include_dir  = include_dir.empty() ? nullptr : include_dir.c_str();
-    hlsl_info.defines      = nullptr;
+    hlsl_info.source                     = source_str.c_str();
+    hlsl_info.entrypoint                 = entry_point.c_str();
+    hlsl_info.include_dir = include_dir.empty() ? nullptr : include_dir.c_str();
+    hlsl_info.defines     = nullptr;
     hlsl_info.shader_stage = SDL_SHADERCROSS_SHADERSTAGE_COMPUTE;
 
     size_t spirv_size = 0;
@@ -297,11 +280,6 @@ SDL_GPUComputePipeline* sdl_backend::compile_compute_pipeline_hlsl_file(
     return pipeline;
 }
 
-void sdl_backend::release_compute_pipeline(SDL_GPUComputePipeline* pipeline)
-{
-    SDL_ReleaseGPUComputePipeline(m_device, pipeline);
-}
-
 SDL_GPUTextureFormat sdl_backend::get_swapchain_texture_format() const
 {
     return SDL_GetGPUSwapchainTextureFormat(m_device, m_window);
@@ -317,30 +295,15 @@ SDL_GPUGraphicsPipeline* sdl_backend::create_graphics_pipeline(
     return pipeline;
 }
 
-void sdl_backend::release_graphics_pipeline(SDL_GPUGraphicsPipeline* pipeline)
-{
-    SDL_ReleaseGPUGraphicsPipeline(m_device, pipeline);
-}
-
 SDL_GPUBuffer* sdl_backend::create_buffer(const SDL_GPUBufferCreateInfo& info)
 {
     return SDL_CreateGPUBuffer(m_device, &info);
-}
-
-void sdl_backend::release_buffer(SDL_GPUBuffer* buffer)
-{
-    SDL_ReleaseGPUBuffer(m_device, buffer);
 }
 
 SDL_GPUTransferBuffer* sdl_backend::create_transfer_buffer(
     const SDL_GPUTransferBufferCreateInfo& info)
 {
     return SDL_CreateGPUTransferBuffer(m_device, &info);
-}
-
-void sdl_backend::release_transfer_buffer(SDL_GPUTransferBuffer* buffer)
-{
-    SDL_ReleaseGPUTransferBuffer(m_device, buffer);
 }
 
 void* sdl_backend::map_transfer_buffer(SDL_GPUTransferBuffer* buffer,
@@ -360,19 +323,17 @@ SDL_GPUTexture* sdl_backend::create_texture(
     return SDL_CreateGPUTexture(m_device, &info);
 }
 
-void sdl_backend::release_texture(SDL_GPUTexture* texture)
+bool sdl_backend::texture_supports_format(SDL_GPUTextureFormat     format,
+                                          SDL_GPUTextureType       type,
+                                          SDL_GPUTextureUsageFlags usage) const
 {
-    SDL_ReleaseGPUTexture(m_device, texture);
+    return SDL_GPUTextureSupportsFormat(m_device, format, type, usage);
 }
 
-SDL_GPUSampler* sdl_backend::create_sampler(const SDL_GPUSamplerCreateInfo& info)
+SDL_GPUSampler* sdl_backend::create_sampler(
+    const SDL_GPUSamplerCreateInfo& info)
 {
     return SDL_CreateGPUSampler(m_device, &info);
-}
-
-void sdl_backend::release_sampler(SDL_GPUSampler* sampler)
-{
-    SDL_ReleaseGPUSampler(m_device, sampler);
 }
 
 SDL_GPUCommandBuffer* sdl_backend::acquire_command_buffer()
@@ -471,9 +432,17 @@ void sdl_backend::bind_index_buffer(SDL_GPURenderPass*          pass,
 void sdl_backend::bind_vertex_storage_buffers(SDL_GPURenderPass*    pass,
                                               Uint32                first_slot,
                                               SDL_GPUBuffer* const* buffers,
-                                              Uint32 num_buffers)
+                                              Uint32                num_buffers)
 {
     SDL_BindGPUVertexStorageBuffers(pass, first_slot, buffers, num_buffers);
+}
+
+void sdl_backend::bind_fragment_storage_buffers(SDL_GPURenderPass* pass,
+                                                Uint32             first_slot,
+                                                SDL_GPUBuffer* const* buffers,
+                                                Uint32 num_buffers)
+{
+    SDL_BindGPUFragmentStorageBuffers(pass, first_slot, buffers, num_buffers);
 }
 
 void sdl_backend::bind_fragment_samplers(
@@ -492,8 +461,8 @@ void sdl_backend::draw_indexed_primitives(
 }
 
 void sdl_backend::draw_indexed_primitives_indirect(SDL_GPURenderPass* pass,
-                                                   SDL_GPUBuffer*      buffer,
-                                                   Uint32 offset,
+                                                   SDL_GPUBuffer*     buffer,
+                                                   Uint32             offset,
                                                    Uint32 draw_count)
 {
     SDL_DrawGPUIndexedPrimitivesIndirect(pass, buffer, offset, draw_count);
@@ -512,6 +481,13 @@ void sdl_backend::push_vertex_uniform_data(SDL_GPUCommandBuffer* cmd_buf,
                                            Uint32 size)
 {
     SDL_PushGPUVertexUniformData(cmd_buf, slot, data, size);
+}
+
+void sdl_backend::push_fragment_uniform_data(SDL_GPUCommandBuffer* cmd_buf,
+                                             Uint32 slot, const void* data,
+                                             Uint32 size)
+{
+    SDL_PushGPUFragmentUniformData(cmd_buf, slot, data, size);
 }
 
 SDL_GPUComputePass* sdl_backend::begin_compute_pass(
@@ -537,10 +513,10 @@ void sdl_backend::bind_compute_pipeline(SDL_GPUComputePass*     pass,
     SDL_BindGPUComputePipeline(pass, pipeline);
 }
 
-void sdl_backend::bind_compute_storage_buffers(SDL_GPUComputePass* pass,
-                                               Uint32 first_slot,
+void sdl_backend::bind_compute_storage_buffers(SDL_GPUComputePass*   pass,
+                                               Uint32                first_slot,
                                                SDL_GPUBuffer* const* buffers,
-                                               Uint32                num_buffers)
+                                               Uint32 num_buffers)
 {
     SDL_BindGPUComputeStorageBuffers(pass, first_slot, buffers, num_buffers);
 }
