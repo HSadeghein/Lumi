@@ -2,10 +2,12 @@
 
 #include <array>
 #include <cstddef>
+#include <span>
 #include <string>
 
 #include "assets/buffer_data.hpp"
 #include "assets/mesh_data.hpp"
+#include "assets/palette_data.hpp"
 #include "assets/shader_data.hpp"
 #include "assets/texture_data.hpp"
 #include "core/handles.hpp"
@@ -22,6 +24,7 @@ class assets {
     static constexpr size_t MAX_SHADERS  = 64;
     static constexpr size_t MAX_BUFFERS  = 64;
     static constexpr size_t MAX_MESHES   = 64;
+    static constexpr size_t MAX_PALETTES = 16;
 
     assets()  = default;
     ~assets() = default;
@@ -56,6 +59,28 @@ class assets {
     const mesh_data* get_mesh(mesh_handle handle) const;
     void             unload_mesh(mesh_handle handle);
 
+    // Palettes - Lospec .hex files (see palette_data), for the post pass's
+    // palette snap. Listed by index for the overlay: handles run
+    // 0..palette_count()-1.
+    palette_handle      load_palette(const std::string& name,
+                                     const std::string& path);
+    const palette_data* get_palette(palette_handle handle) const;
+    const std::string&  palette_name(palette_handle handle) const;
+    size_t              palette_count() const { return m_palette_count; }
+    // The handle of the palette loaded as `name`, or an invalid one.
+    palette_handle find_palette(const std::string& name) const;
+
+    // Names of the loaded textures and meshes, indexed by handle. Lets code
+    // that cannot see this class (prefab files, the editor) name an asset.
+    std::span<const std::string> texture_names() const
+    {
+        return {m_texture_names.data(), m_texture_count};
+    }
+    std::span<const std::string> mesh_names() const
+    {
+        return {m_mesh_names.data(), m_mesh_count};
+    }
+
     void clear();
 
    private:
@@ -87,6 +112,10 @@ class assets {
     std::array<std::string, MAX_MESHES> m_mesh_names{};
     std::array<mesh_data, MAX_MESHES>   m_meshes{};
     size_t                              m_mesh_count = 0;
+
+    std::array<std::string, MAX_PALETTES>  m_palette_names{};
+    std::array<palette_data, MAX_PALETTES> m_palettes{};
+    size_t                                 m_palette_count = 0;
 };
 
 }  // namespace lumi

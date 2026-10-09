@@ -1,0 +1,9 @@
+# A solid ledge on the play plane. Keep it under ~97 units tall, the jump apex.
+transform
+    size = 110 48 48
+previous_transform
+box_sprite
+    color = 0.44314 0.40784 0.35294 1
+    material = pixel_art
+collider
+    solid = true

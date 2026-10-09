@@ -5,13 +5,14 @@
 // the rasteriser clips it to exactly the screen, which avoids the seam a
 // two-triangle quad has along its diagonal.
 //
-// Fragment stage: reads the G-buffer back, lights it, and writes the
-// swapchain. Every pixel gets hemisphere ambient plus each light in the
+// Fragment stage: reads the G-buffer back, lights it, and writes the linear
+// HDR scene target, which the post pass (post.hlsl) tonemaps to the screen. Every pixel gets hemisphere ambient plus each light in the
 // frame's light buffer; the debug views put a single target on screen instead.
 //
 // Every target is bound as a texture/sampler pair in slot order, matching
 // renderer.cpp, and read through a point sampler so each pixel gets exactly
 // its own texel.
+#include "color_space.h"
 #include "composite_constants.h"
 #include "gbuffer_layout.h"
 #include "lighting.h"
@@ -150,14 +151,17 @@ float4 fragment_main(VertexOutput input) : SV_Target0
     float3 normal = decode_normal(NormalTexture.Sample(NormalSampler, input.UV));
     float depth = DepthTexture.Sample(DepthSampler, input.UV);
 
+    // The final image is linear HDR for the post pass to tonemap. The debug
+    // views are finished display values the post pass passes through: colour
+    // targets encoded to sRGB, data targets (normals, ids, depth) raw.
     float3 color;
     if (Composite.view == GBUFFER_VIEW_ALBEDO)
-        color = albedo;
+        color = linear_to_srgb(albedo);
     else if (Composite.view == GBUFFER_VIEW_NORMAL)
         color = material == MATERIAL_ID_NONE ? float3(0.0f, 0.0f, 0.0f)
                                              : normal * 0.5f + 0.5f;
     else if (Composite.view == GBUFFER_VIEW_EMISSIVE)
-        color = emissive;
+        color = linear_to_srgb(emissive);
     else if (Composite.view == GBUFFER_VIEW_MATERIAL)
         color = material_debug_color(material);
     else if (Composite.view == GBUFFER_VIEW_DEPTH)

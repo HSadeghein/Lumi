@@ -121,11 +121,14 @@ SDL_GPUTexture* render_resources::get_or_upload_texture(assets& asset_store,
     SDL_GPUDevice* device = m_device;
 
     SDL_GPUTextureCreateInfo texture_info{};
-    texture_info.type                 = SDL_GPU_TEXTURETYPE_2D;
-    texture_info.format               = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-    texture_info.usage                = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    texture_info.width                = td->width();
-    texture_info.height               = td->height();
+    texture_info.type = SDL_GPU_TEXTURETYPE_2D;
+    // Every texture so far is colour art, authored in sRGB: the _SRGB format
+    // makes sampling return linear values (see shared/color_space.h). A data
+    // texture (normals, masks) would need plain UNORM instead.
+    texture_info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
+    texture_info.usage  = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    texture_info.width  = td->width();
+    texture_info.height = td->height();
     texture_info.layer_count_or_depth = 1;
     texture_info.num_levels           = 1;
 

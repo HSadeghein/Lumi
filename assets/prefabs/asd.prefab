@@ -1,0 +1,8 @@
+transform
+    size = 32 32 32
+previous_transform
+collider
+    solid = true
+box_sprite
+    color = 1 1 1 1
+    material = pixel_art

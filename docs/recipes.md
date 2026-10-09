@@ -12,12 +12,21 @@ same change. Finish every recipe with `pwsh scripts/check.ps1`.
    initializers, a comment saying what it means and which systems use it.
 2. Same file - add `X(your_component)` to `LUMI_COMPONENT_LIST`. The build
    then fails if the struct is not plain data.
-3. Attach it: a `spawn_*` / `set_*` helper in `src/sim/world.hpp/.cpp`, or
-   `w.registry.emplace<your_component>(entity, ...)` in level code.
-4. If it affects drawing: read it in `src/sim/extract_render_list.cpp` and
+3. `src/sim/component_fields.cpp` - a `fields_of` overload listing its
+   authored fields with `LUMI_FIELD` (leave out runtime state). The build
+   fails without one. Prefab files and the Prefabs tab then read, write
+   and edit it with no other change. A field of a type `field_type` lacks
+   needs a new value there (its header comment lists the files).
+4. Attach it: `prefab_set<your_component>(p)` on the prefab that should
+   have it (prefabs get a slot for every listed component automatically), a
+   `set_*` helper in `src/sim/world.hpp/.cpp`, or
+   `w.registry.emplace<your_component>(entity, ...)`. If it is runtime state
+   rather than an authored value, reset it in `spawn_prefab`
+   (`src/sim/prefab.cpp`) like `kinematic`.
+5. If it affects drawing: read it in `src/sim/extract_render_list.cpp` and
    write the result into the `render_list`. The renderer never reads
    components.
-5. `tests/` - a case that spawns an entity with it and checks the systems
+6. `tests/` - a case that spawns an entity with it and checks the systems
    that use it.
 
 ## Add a system
@@ -35,12 +44,26 @@ same change. Finish every recipe with `pwsh scripts/check.ps1`.
 5. `TestSDL --bench --frames 600 --fixed-frame --hidden` - its cost appears
    under `system_ms_per_step`.
 
+## Add a prefab
+
+In game: the **Prefabs** tab of the tools window (F1). Type a name, then **New prefab** (in the
+picked folder), add components and edit fields, then **Save**, which writes
+`assets/prefabs/<folder>/<name>.prefab`. **Spawn** places the prefab as shown
+beside the player, saved or not, and a gizmo moves what you placed. By hand:
+write the text file (the format is at the top of `src/sim/prefab_io.hpp`).
+`tests/test_prefab_io.cpp` loads every shipped `.prefab`, so a component
+change that breaks one fails `check.ps1`.
+
 ## Add level content (boxes, lights, the player)
 
-`src/app/demo_level.cpp` - constants at the top, spawn calls in
-`spawn_demo_level`. Positions are a box's min corner, in world units (one
-unit = one screen pixel with the fixed camera). A solid ledge taller than the
-jump apex (~97 units) blocks the player completely.
+`src/app/demo_level.cpp` - constants at the top. A new kind of entity is a
+prefab: build it with `prefab_set<T>` (or start from `make_box_prefab` /
+`make_player_prefab` / `make_light_prefab` in `sim/world.hpp`) and register it
+in `register_demo_prefabs`. Placing one is `spawn_prefab(w, handle,
+position)` in `spawn_demo_level`; per-instance differences are written onto
+the spawned entity (see `spawn_scenery`). Positions are a box's min corner,
+in world units (one unit = one screen pixel with the fixed camera). A solid
+ledge taller than the jump apex (~97 units) blocks the player completely.
 
 ## Add a light type
 
@@ -58,11 +81,35 @@ The checklist lives with the enum, in `src/core/light_type.hpp`:
 
 ## Add a surface material
 
-1. `src/core/surface_material.hpp` - a value, with a comment on how it looks.
+1. `src/core/surface_material.hpp` - a value, with a comment on how it
+   looks, and its name in `SURFACE_MATERIAL_NAMES` (bump the count).
 2. `src/shared/material_ids.h` - a `MATERIAL_ID_*` constant.
 3. `src/render/renderer.cpp` - its case in `box_material_id`.
 4. `assets/shaders/mesh.hlsl` (albedo) and `assets/shaders/composite.hlsl`
    (lighting) - the branches on the new id. Press **Y** in game to reload.
+
+## Add a tonemap operator
+
+The checklist lives with the enum, in `src/core/tonemap_operator.hpp`:
+
+1. A value in `tonemap_operator` plus its name in `TONEMAP_OPERATOR_NAMES`
+   (that name is also what `--tonemap` accepts), bump
+   `TONEMAP_OPERATOR_COUNT`.
+2. The matching `TONEMAP_*` constant in `src/shared/post_constants.h`, and a
+   `static_assert` next to the existing ones at the top of
+   `src/render/renderer.cpp` (update the count assert's number).
+3. Its curve and its case in `apply_tonemap`, in `src/shared/tonemap.h`. It
+   takes exposed linear HDR and returns linear 0..1; the post pass encodes
+   to sRGB afterwards. Press **Y** in game to reload.
+4. Compare: `TestSDL --frames 120 --fixed-frame --hidden --tonemap NAME
+   --exposure 2 --screenshot out.png` against `--tonemap agx`.
+
+## Add a snap palette
+
+Drop `name.hex` into `art/palettes/` - Lospec's ".hex" export, one RRGGBB
+per line, `;` comments allowed, at most 64 colours. It is loaded at startup,
+listed in the tools window's Look tab, and selectable with
+`--palette name`. No code changes.
 
 ## Add a GPU-shared constant block
 

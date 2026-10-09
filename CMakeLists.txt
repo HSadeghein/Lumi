@@ -144,6 +144,7 @@ add_library(lumi_assets STATIC
     src/assets/stb_impl.cpp
     src/assets/mesh_data.cpp
     src/assets/gltf.cpp
+    src/assets/palette_data.cpp
     ${tinygltf_SOURCE_DIR}/tiny_gltf_v3.c
 )
 # tinygltf v3 is C11; only the .c file is affected by these.
@@ -157,6 +158,10 @@ target_link_libraries(lumi_assets PUBLIC lumi_core)
 
 add_library(lumi_sim STATIC
     src/sim/world.cpp
+    src/sim/prefab.cpp
+    src/sim/prefab_io.cpp
+    src/sim/component_fields.cpp
+    src/sim/world_snapshot.cpp
     src/sim/systems.cpp
     src/sim/schedule.cpp
     src/sim/extract_render_list.cpp
@@ -183,12 +188,16 @@ add_library(lumi_render STATIC
 # absent, which is what a build run from anywhere but this machine sees.
 target_compile_definitions(lumi_render PRIVATE
     LUMI_SHADER_SOURCE_DIR="${CMAKE_SOURCE_DIR}/assets/shaders"
-    LUMI_SHADER_INCLUDE_SOURCE_DIR="${CMAKE_SOURCE_DIR}/src/shared")
+    LUMI_SHADER_INCLUDE_SOURCE_DIR="${CMAKE_SOURCE_DIR}/src/shared"
+    LUMI_PREFAB_SOURCE_DIR="${CMAKE_SOURCE_DIR}/assets/prefabs")
 target_link_libraries(lumi_render PUBLIC lumi_core lumi_assets SDL3::SDL3-static
                                          SDL3_shadercross::SDL3_shadercross ImGui)
 
 add_library(lumi_editor STATIC
     src/editor/light_editor.cpp
+    src/editor/prefab_browser.cpp
+    src/editor/scene_editor.cpp
+    src/editor/play_mode.cpp
 )
 target_link_libraries(lumi_editor PUBLIC lumi_sim lumi_render ImGui)
 
@@ -231,11 +240,17 @@ add_executable(lumi_tests
     tests/test_allocations.cpp
     tests/test_math.cpp
     tests/test_shared_layout.cpp
+    tests/test_palette.cpp
+    tests/test_prefab.cpp
+    tests/test_prefab_io.cpp
+    tests/test_world_snapshot.cpp
 )
 target_include_directories(lumi_tests PRIVATE ${doctest_SOURCE_DIR}/doctest tests)
 # Include the real <tuple>/<string> instead of doctest forward-declaring std
 # types, which newer MSVC rejects (warning C5285).
-target_compile_definitions(lumi_tests PRIVATE DOCTEST_CONFIG_USE_STD_HEADERS)
+target_compile_definitions(lumi_tests PRIVATE DOCTEST_CONFIG_USE_STD_HEADERS
+    # The shipped prefab files, which a test loads so they cannot go stale.
+    LUMI_PREFAB_SOURCE_DIR="${CMAKE_SOURCE_DIR}/assets/prefabs")
 target_link_libraries(lumi_tests PRIVATE lumi_sim lumi_assets)
 add_test(NAME lumi_tests COMMAND lumi_tests)
 
@@ -263,6 +278,15 @@ add_custom_command(TARGET TestSDL POST_BUILD
         "${CMAKE_SOURCE_DIR}/assets/shaders"
         "$<TARGET_FILE_DIR:TestSDL>/shaders"
     COMMENT "Staging assets/shaders next to TestSDL.exe"
+    VERBATIM
+)
+
+# Prefab files, for builds that cannot see the source tree; see get_prefab_dir.
+add_custom_command(TARGET TestSDL POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_SOURCE_DIR}/assets/prefabs"
+        "$<TARGET_FILE_DIR:TestSDL>/prefabs"
+    COMMENT "Staging assets/prefabs next to TestSDL.exe"
     VERBATIM
 )
 

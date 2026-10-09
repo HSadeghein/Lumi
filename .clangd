@@ -7,3 +7,7 @@ CompileFlags:
   Remove:
     - /Fo*
     - /Fd*
+    # MSVC precompiled headers (target_precompile_headers): clang cannot read
+    # the .pch, and the headers still come in through the /FI include.
+    - /Yu*
+    - /Fp*

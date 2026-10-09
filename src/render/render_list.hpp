@@ -76,7 +76,7 @@ struct light_draw {
     // Direction the light travels, for types that have one. Unused by point
     // lights.
     float3 direction{0.0f, -1.0f, 0.0f};
-    // Linear colour, scaled by intensity.
+    // sRGB colour as picked (see shared/color_space.h), scaled by intensity.
     float3 color{1.0f, 1.0f, 1.0f};
     float  intensity = 1.0f;
     // Distance at which the light has faded to zero.
@@ -91,6 +91,10 @@ struct light_environment {
     float3 ambient_ground{0.26f, 0.24f, 0.22f};
 };
 
+// Every colour in a render list is sRGB as authored - what a colour picker
+// shows. The renderer linearizes them when it packs GPU data; see
+// shared/color_space.h for the whole colour pipeline.
+//
 // Everything one frame needs to draw. Built from the world by
 // extract_render_list and consumed by renderer::draw. This is the only
 // type the two sides share — the renderer never includes the simulation, and

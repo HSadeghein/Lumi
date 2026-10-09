@@ -1,0 +1,9 @@
+# A warm point light on its own. Zero size, so it sits exactly where spawned.
+transform
+    size = 0 0 0
+light
+    type = Point
+    color = 1 0.72 0.42
+    intensity = 1.6
+    range = 380
+    offset = 0 0 0

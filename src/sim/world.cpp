@@ -21,46 +21,59 @@ void flush_destroy_queue(world& w)
     w.pending_destroy_count = 0;
 }
 
+prefab make_box_prefab(const float3& size, const float4& color, bool solid,
+                       surface_material material)
+{
+    prefab p{};
+    prefab_set<transform>(p).size = size;
+    prefab_set<previous_transform>(p);
+    prefab_set<box_sprite>(p) = box_sprite{color, material};
+    if (solid)
+        prefab_set<collider>(p) = collider{true};
+    return p;
+}
+
+prefab make_player_prefab(const float3& size, const float4& color)
+{
+    prefab p{};
+    prefab_set<transform>(p).size = size;
+    prefab_set<previous_transform>(p);
+    prefab_set<velocity>(p);
+    prefab_set<collider>(p) = collider{true};
+    prefab_set<kinematic>(p);
+    prefab_set<player_tag>(p);
+    prefab_set<player_movement>(p);
+    prefab_set<box_sprite>(p).color = color;
+    return p;
+}
+
+prefab make_light_prefab(const light& light)
+{
+    prefab p{};
+    // Zero size, so the light sits exactly at the spawn position. No
+    // previous_transform: a light nothing moves has nothing to interpolate.
+    prefab_set<transform>(p).size = {0.0f, 0.0f, 0.0f};
+    prefab_set<lumi::light>(p)    = light;
+    return p;
+}
+
 entt::entity spawn_box(world& w, const float3& position, const float3& size,
                        const float4& color, bool solid,
                        surface_material material)
 {
-    const entt::entity entity = w.registry.create();
-    w.registry.emplace<transform>(entity, transform{position, size});
-    w.registry.emplace<previous_transform>(entity,
-                                           previous_transform{position});
-    w.registry.emplace<box_sprite>(entity, box_sprite{color, material});
-    if (solid)
-        w.registry.emplace<collider>(entity, collider{true});
-    return entity;
+    return spawn_prefab(w, make_box_prefab(size, color, solid, material),
+                        position);
 }
 
 entt::entity spawn_player(world& w, const float3& position, const float3& size,
                           const float4& color)
 {
-    const entt::entity entity = w.registry.create();
-
-    w.registry.emplace<transform>(entity, transform{position, size});
-    w.registry.emplace<previous_transform>(entity,
-                                           previous_transform{position});
-    w.registry.emplace<velocity>(entity, velocity{});
-    w.registry.emplace<collider>(entity, collider{true});
-    w.registry.emplace<kinematic>(entity, kinematic{});
-    w.registry.emplace<player_tag>(entity);
-    w.registry.emplace<player_movement>(entity, player_movement{});
-    w.registry.emplace<box_sprite>(entity, box_sprite{color});
-
-    return entity;
+    return spawn_prefab(w, make_player_prefab(size, color), position);
 }
 
 entt::entity spawn_light(world& w, const float3& position, const light& light)
 {
-    const entt::entity entity = w.registry.create();
-    // No previous_transform: a light nothing moves has nothing to interpolate.
-    w.registry.emplace<transform>(entity,
-                                  transform{position, {0.0f, 0.0f, 0.0f}});
-    w.registry.emplace<lumi::light>(entity, light);
-    return entity;
+    return spawn_prefab(w, make_light_prefab(light), position);
 }
 
 void set_light(world& w, entt::entity entity, const light& light)

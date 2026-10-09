@@ -11,12 +11,27 @@ constexpr const char* USAGE =
     "  --frames N           exit after N frames (exit code 0 on success)\n"
     "  --fixed-frame        one simulation step per frame (deterministic)\n"
     "  --hidden             do not show the window\n"
+    "  --edit               start in Edit mode (--frames/--replay runs start\n"
+    "                       playing; interactive runs always start in Edit)\n"
     "  --screenshot FILE    write the last frame to FILE (PNG, no overlay);\n"
     "                       requires --frames\n"
     "  --record FILE        save per-step input to FILE on exit\n"
     "  --replay FILE        drive the simulation from a --record file\n"
     "  --bench              print average timings as JSON on exit\n"
+    "  --tonemap NAME       tonemap operator: none, agx\n"
+    "  --look NAME          AgX look: base, golden, punchy\n"
+    "  --exposure EV        exposure in stops (0 = unchanged)\n"
+    "  --palette NAME       snap to art/palettes/NAME.hex\n"
     "  --help               show this text\n";
+
+// Index of `name` in `names`, or -1 if it is missing or not there.
+int find_name(const char* name, const char* const* names, uint32_t count)
+{
+    for (uint32_t i = 0; name && i < count; ++i)
+        if (std::strcmp(name, names[i]) == 0)
+            return static_cast<int>(i);
+    return -1;
+}
 
 }  // namespace
 
@@ -44,6 +59,8 @@ std::optional<app_options> parse_app_options(int argc, char** argv)
             options.fixed_frame = true;
         } else if (std::strcmp(arg, "--hidden") == 0) {
             options.hidden = true;
+        } else if (std::strcmp(arg, "--edit") == 0) {
+            options.edit = true;
         } else if (std::strcmp(arg, "--bench") == 0) {
             options.bench = true;
         } else if (std::strcmp(arg, "--screenshot") == 0 ||
@@ -60,6 +77,46 @@ std::optional<app_options> parse_app_options(int argc, char** argv)
                 options.record_path = path;
             else
                 options.replay_path = path;
+        } else if (std::strcmp(arg, "--tonemap") == 0) {
+            const char* name  = value();
+            const int   index = find_name(name, lumi::TONEMAP_OPERATOR_NAMES,
+                                          lumi::TONEMAP_OPERATOR_COUNT);
+            if (index < 0) {
+                std::fprintf(stderr, "--tonemap needs one of:");
+                for (const char* known : lumi::TONEMAP_OPERATOR_NAMES)
+                    std::fprintf(stderr, " %s", known);
+                std::fprintf(stderr, "\n");
+                return std::nullopt;
+            }
+            options.tonemap = static_cast<lumi::tonemap_operator>(index);
+        } else if (std::strcmp(arg, "--look") == 0) {
+            const char* name = value();
+            const int   index =
+                find_name(name, lumi::AGX_LOOK_NAMES, lumi::AGX_LOOK_COUNT);
+            if (index < 0) {
+                std::fprintf(stderr, "--look needs one of:");
+                for (const char* known : lumi::AGX_LOOK_NAMES)
+                    std::fprintf(stderr, " %s", known);
+                std::fprintf(stderr, "\n");
+                return std::nullopt;
+            }
+            options.look = static_cast<lumi::agx_look>(index);
+        } else if (std::strcmp(arg, "--exposure") == 0) {
+            const char* ev  = value();
+            char*       end = nullptr;
+            const float n   = ev ? std::strtof(ev, &end) : 0.0f;
+            if (!ev || *end != '\0') {
+                std::fprintf(stderr, "--exposure needs a number of stops\n");
+                return std::nullopt;
+            }
+            options.exposure_ev = n;
+        } else if (std::strcmp(arg, "--palette") == 0) {
+            const char* name = value();
+            if (!name) {
+                std::fprintf(stderr, "--palette needs a palette name\n");
+                return std::nullopt;
+            }
+            options.palette = name;
         } else {
             if (std::strcmp(arg, "--help") != 0)
                 std::fprintf(stderr, "unknown option '%s'\n", arg);

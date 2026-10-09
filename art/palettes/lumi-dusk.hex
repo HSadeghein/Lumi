@@ -1,0 +1,38 @@
+; lumi-dusk: made for the test level. Ramps for the night-blue backdrop,
+; the grey floor, warm lamp light on wood, and the hero's skin, red and blue.
+; Night blues
+0b0e14
+151a26
+1e2433
+2a3247
+3a4560
+4f5d7d
+; Floor greys
+1c1d21
+2b2d33
+3e4048
+575a63
+777a84
+a3a6ae
+d4d6db
+; Wood and lamp light
+2e2219
+4a3426
+6e4c33
+9a6b42
+c98f52
+efc27a
+fff0c8
+; Skin and reds
+6b2230
+a83a3b
+e06c4f
+f2a07f
+; Greens
+2f4a3a
+4f7a52
+; Blues
+1f3f6e
+2f6aa8
+5fa3d9
+f4f4f0

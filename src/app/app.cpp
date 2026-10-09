@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <string>
 #include <utility>
 #include <vector>
@@ -99,6 +100,67 @@ void print_bench(const bench_totals& bench, uint32_t frames)
     std::fflush(stdout);
 }
 
+// Where the snap palettes live, relative to the executable (CMake stages art/
+// next to it). Every .hex file in it is loaded, named after the file.
+constexpr const char* PALETTE_DIR = "art/palettes";
+
+// Loads every palette in PALETTE_DIR into `asset_store`, sorted by name so
+// the overlay lists them, and hands them out, in the same order every run.
+void load_palettes(lumi::assets& asset_store)
+{
+    const std::filesystem::path dir =
+        std::filesystem::path(lumi::get_base_path()) / PALETTE_DIR;
+
+    std::vector<std::filesystem::path> files;
+    std::error_code                    error;
+    for (const auto& entry : std::filesystem::directory_iterator(dir, error))
+        if (entry.path().extension() == ".hex")
+            files.push_back(entry.path());
+    std::sort(files.begin(), files.end());
+
+    for (const std::filesystem::path& file : files)
+        asset_store.load_palette(file.stem().string(), file.string());
+    SDL_Log("Loaded %zu palette(s) from '%s'", asset_store.palette_count(),
+            dir.string().c_str());
+}
+
+// Applies the --tonemap/--look/--exposure/--palette choices. Returns false
+// (after logging) when the named palette was not loaded.
+bool apply_tonemap_options(const app_options&      options,
+                           const lumi::assets&     asset_store,
+                           lumi::tonemap_settings& settings)
+{
+    if (options.tonemap)
+        settings.op = *options.tonemap;
+    if (options.look)
+        settings.look = *options.look;
+    if (options.exposure_ev)
+        settings.exposure_ev = *options.exposure_ev;
+
+    if (!options.palette.empty()) {
+        settings.palette = asset_store.find_palette(options.palette);
+        if (!settings.palette.valid()) {
+            SDL_Log("No palette '%s' in %s", options.palette.c_str(),
+                    PALETTE_DIR);
+            return false;
+        }
+        settings.palette_snap = true;
+    } else if (asset_store.palette_count() > 0) {
+        // Preselected, so switching snapping on in the overlay has a palette.
+        settings.palette = lumi::palette_handle{0};
+    }
+    return true;
+}
+
+// An interactive session opens in Edit, like Unity. Unattended runs (a frame
+// limit or a replay) exist to watch the game, so they start playing unless
+// --edit asks otherwise.
+[[nodiscard]] bool starts_in_edit_mode(const app_options& options)
+{
+    return options.edit ||
+           (options.frame_limit == 0 && options.replay_path.empty());
+}
+
 }  // namespace
 
 std::optional<app> app::create(const app_options& options)
@@ -135,6 +197,10 @@ std::optional<app> app::create(const app_options& options)
     lumi::assets asset_store;
     lumi::world  world;
     lumi::spawn_demo_level(world, asset_store);
+    load_palettes(asset_store);
+
+    if (!apply_tonemap_options(options, asset_store, renderer->tonemap()))
+        return std::nullopt;
 
     SDL_Log("Using GPU driver: %s", backend->get_device_driver());
     return app(options, std::move(*backend), std::move(*overlay),
@@ -152,6 +218,8 @@ app::app(const app_options& options, lumi::sdl_backend&& backend,
       m_assets(std::move(asset_store)),
       m_resources(std::move(resources)),
       m_renderer(std::move(renderer)),
+      m_prefab_browser(lumi::get_prefab_dir()),
+      m_play_mode(!starts_in_edit_mode(options)),
       m_world(std::move(world))
 {}
 
@@ -167,6 +235,18 @@ void app::pump_events()
 
     lumi::input_update_keyboard_state(m_input);
 
+    // Typing a prefab name must not also walk the player, toggle the free
+    // camera or quit: keys go to the focused text field only. Closing the
+    // window and mouse look still get through.
+    if (m_overlay.wants_text_input()) {
+        lumi::input_state kept{};
+        kept.quit_requested  = m_input.quit_requested;
+        kept.mouse_delta_x   = m_input.mouse_delta_x;
+        kept.mouse_delta_y   = m_input.mouse_delta_y;
+        kept.mouse_look_held = m_input.mouse_look_held;
+        m_input              = kept;
+    }
+
     if (m_input.quit_requested || m_input.escape_pressed)
         m_running = false;
 
@@ -176,13 +256,45 @@ void app::pump_events()
         m_renderer.reload_shaders(m_backend);
 
     // Toggled here, before the step loop, so the same frame that enters
-    // free-fly mode also stops feeding WASD/space to the player - those keys
-    // fly the camera instead once free_mode is on.
-    if (m_input.free_camera_toggled) {
-        lumi::camera& cam = m_renderer.view_camera();
-        cam.free_mode     = !cam.free_mode;
-        m_backend.set_relative_mouse_mode(cam.free_mode);
+    // free-fly mode also stops feeding A/D/jump to the player when the camera
+    // captures input. The mouse mode is re-derived every frame because the
+    // checkbox can change mid-flight.
+    lumi::camera& cam = m_renderer.view_camera();
+    if (m_input.free_camera_toggled)
+        cam.free_mode = !cam.free_mode;
+    const bool capture = lumi::camera_captures_input(cam);
+    if (capture != m_mouse_captured) {
+        m_mouse_captured = capture;
+        m_backend.set_relative_mouse_mode(capture);
     }
+}
+
+void app::draw_tools(lumi::camera& cam)
+{
+    if (!m_overlay.begin_tools())
+        return;
+
+    if (m_overlay.begin_tab("View")) {
+        m_overlay.draw_gbuffer_view(m_renderer.gbuffer_view());
+        m_overlay.draw_camera(cam);
+        m_overlay.end_tab();
+    }
+    if (m_overlay.begin_tab("Look")) {
+        m_overlay.draw_pixel_art(m_renderer.pixel_art());
+        m_overlay.draw_tonemap(m_renderer.tonemap(), m_assets);
+        m_overlay.end_tab();
+    }
+    if (m_overlay.begin_tab("Scene")) {
+        m_scene_editor.draw_panel();
+        m_light_editor.draw_panel(m_world, cam);
+        m_overlay.end_tab();
+    }
+    if (m_overlay.begin_tab("Prefabs")) {
+        m_prefab_browser.draw_panel(
+            m_world, cam, {m_assets.texture_names(), m_assets.mesh_names()});
+        m_overlay.end_tab();
+    }
+    m_overlay.end_tools();
 }
 
 int app::run()
@@ -213,6 +325,9 @@ int app::run()
 
     uint64_t previous_ticks = lumi::get_ticks_ms();
 
+    // Edit starts with the free camera; Play with the game camera as before.
+    m_play_mode.begin(m_world, m_renderer.view_camera());
+
     // Real time observed but not yet simulated. Whatever is left over after the
     // step loop says how far the current frame falls between two steps.
     float accumulator = 0.0f;
@@ -238,11 +353,18 @@ int app::run()
         // jump_pressed edge must still be consumed below so a press made while
         // flying doesn't carry over into normal mode later.
         lumi::input_state sim_input = m_input;
-        if (m_renderer.view_camera().free_mode) {
+        if (lumi::camera_captures_input(m_renderer.view_camera())) {
             sim_input.move_left    = false;
             sim_input.move_right   = false;
             sim_input.jump_pressed = false;
         }
+
+        // Edit mode freezes the world so a moved entity is not pulled back by
+        // gravity; the backlog is dropped so play resumes without a burst.
+        // The player only sees input while playing: in Edit, WASD flies the
+        // camera instead.
+        if (m_play_mode.editing() && replay.empty())
+            accumulator = 0.0f;
 
         int steps = 0;
         while (accumulator >= FIXED_DELTA_SECONDS &&
@@ -284,10 +406,22 @@ int app::run()
         m_renderer.begin_frame(m_backend, m_overlay, m_render_list.focus,
                                m_input, frame_delta_seconds);
 
-        // After the camera is placed, so the gizmo lines up with this frame.
-        // Lighting is extracted again afterwards to pick up the editor's
-        // changes in this same frame.
-        m_light_editor.draw(m_world, m_renderer.view_camera());
+        // After the camera is placed, so the gizmos line up with this frame.
+        // The in-scene overlays come first because they validate the
+        // selections the tools window then shows. Lighting is extracted again
+        // afterwards to pick up the editors' changes in this same frame.
+        lumi::camera& cam        = m_renderer.view_camera();
+        const bool    tools_open = m_overlay.tools_visible();
+        // The toolbar may switch mode, so it runs before anything reads it
+        // this frame; the scene editor just mirrors the result.
+        m_play_mode.draw_toolbar(m_world, cam);
+        m_scene_editor.set_editing(m_play_mode.editing());
+        // Light icons show in Edit mode, or while playing with the tools open.
+        m_light_editor.draw(m_world, cam, m_play_mode.editing(),
+                            tools_open || m_play_mode.editing());
+        m_scene_editor.draw(m_world, cam, m_light_editor.hovering());
+        m_prefab_browser.draw(m_world, cam, tools_open);
+        draw_tools(cam);
         lumi::extract_lighting(m_world.registry, m_world.ambient, alpha,
                                m_render_list);
 

@@ -28,8 +28,8 @@ std::optional<imgui_overlay> imgui_overlay::create(sdl_backend& backend)
     overlay.m_owns_context = true;
     g_overlay_alive        = true;
 
-    // The overlay only shows small windows pinned in place (FPS, G-buffer
-    // view), so there is no layout worth persisting across runs.
+    // One tools window that starts hidden, so there is no layout worth
+    // persisting across runs.
     ImGui::GetIO().IniFilename = nullptr;
 
     if (!ImGui_ImplSDL3_InitForSDLGPU(backend.window())) {
@@ -55,7 +55,8 @@ std::optional<imgui_overlay> imgui_overlay::create(sdl_backend& backend)
 imgui_overlay::imgui_overlay(imgui_overlay&& other) noexcept
     : m_owns_context(std::exchange(other.m_owns_context, false)),
       m_owns_sdl_backend(std::exchange(other.m_owns_sdl_backend, false)),
-      m_owns_gpu_backend(std::exchange(other.m_owns_gpu_backend, false))
+      m_owns_gpu_backend(std::exchange(other.m_owns_gpu_backend, false)),
+      m_tools_visible(other.m_tools_visible)
 {}
 
 imgui_overlay& imgui_overlay::operator=(imgui_overlay&& other) noexcept
@@ -65,6 +66,7 @@ imgui_overlay& imgui_overlay::operator=(imgui_overlay&& other) noexcept
         m_owns_context     = std::exchange(other.m_owns_context, false);
         m_owns_sdl_backend = std::exchange(other.m_owns_sdl_backend, false);
         m_owns_gpu_backend = std::exchange(other.m_owns_gpu_backend, false);
+        m_tools_visible    = other.m_tools_visible;
     }
     return *this;
 }
@@ -101,18 +103,62 @@ void imgui_overlay::new_frame()
     ImGui::NewFrame();
 }
 
-void imgui_overlay::draw_fps()
+bool imgui_overlay::wants_text_input() const
 {
-    constexpr ImGuiWindowFlags flags =
-        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
-        ImGuiWindowFlags_NoNav | ImGuiWindowFlags_AlwaysAutoResize;
+    return ImGui::GetIO().WantTextInput;
+}
 
-    ImGui::SetNextWindowPos(ImVec2(10.0f, 10.0f));
-    ImGui::SetNextWindowBgAlpha(0.35f);
-    ImGui::Begin("FPS", nullptr, flags);
-    ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
+bool imgui_overlay::begin_tools()
+{
+    // Ignored while a text field has focus, so it cannot be hidden mid-edit.
+    if (!ImGui::GetIO().WantTextInput &&
+        ImGui::IsKeyPressed(ImGuiKey_F1, false))
+        m_tools_visible = !m_tools_visible;
+    if (!m_tools_visible)
+        return false;
+
+    ImGui::SetNextWindowPos(ImVec2(10.0f, 10.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(360.0f, 480.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowBgAlpha(0.85f);
+
+    // Tighter than ImGui's defaults, popped in end_tools.
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.0f, 3.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, 2.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 6.0f));
+    if (!ImGui::Begin("Tools", &m_tools_visible)) {
+        ImGui::End();
+        ImGui::PopStyleVar(3);
+        return false;
+    }
+
+    ImGui::TextDisabled("%.0f fps   F1: hide", ImGui::GetIO().Framerate);
+    // Wide enough for the longest label on the right.
+    ImGui::PushItemWidth(-130.0f);
+    if (!ImGui::BeginTabBar("##tools")) {
+        ImGui::PopItemWidth();
+        ImGui::End();
+        ImGui::PopStyleVar(3);
+        return false;
+    }
+    return true;
+}
+
+void imgui_overlay::end_tools()
+{
+    ImGui::EndTabBar();
+    ImGui::PopItemWidth();
     ImGui::End();
+    ImGui::PopStyleVar(3);
+}
+
+bool imgui_overlay::begin_tab(const char* name)
+{
+    return ImGui::BeginTabItem(name);
+}
+
+void imgui_overlay::end_tab()
+{
+    ImGui::EndTabItem();
 }
 
 void imgui_overlay::draw_gbuffer_view(uint32_t& view)
@@ -121,46 +167,88 @@ void imgui_overlay::draw_gbuffer_view(uint32_t& view)
     static const char* const VIEW_NAMES[GBUFFER_VIEW_COUNT] = {
         "Final", "Albedo", "Normal", "Emissive", "Material ID", "Depth"};
 
-    constexpr ImGuiWindowFlags flags =
-        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
-        ImGuiWindowFlags_NoNav | ImGuiWindowFlags_AlwaysAutoResize;
-
-    ImGui::SetNextWindowPos(ImVec2(10.0f, 45.0f));
-    ImGui::SetNextWindowBgAlpha(0.35f);
-    ImGui::Begin("G-buffer", nullptr, flags);
-
     int selected = view < GBUFFER_VIEW_COUNT ? static_cast<int>(view) : 0;
-    ImGui::SetNextItemWidth(120.0f);
     if (ImGui::Combo("G-buffer", &selected, VIEW_NAMES,
                      static_cast<int>(GBUFFER_VIEW_COUNT)))
         view = static_cast<uint32_t>(selected);
-
-    ImGui::End();
 }
 
 void imgui_overlay::draw_pixel_art(pixel_art_constants& style)
 {
-    ImGui::SetNextWindowPos(ImVec2(10.0f, 80.0f), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowCollapsed(true, ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("Pixel art", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::SetNextItemWidth(140.0f);
-        ImGui::SliderFloat("Pixel size", &style.pixel_size, 1.0f, 8.0f, "%.0f",
-                           ImGuiSliderFlags_AlwaysClamp);
-        ImGui::SetNextItemWidth(140.0f);
-        ImGui::SliderFloat("Light bands", &style.light_bands, 1.0f, 16.0f,
-                           "%.0f", ImGuiSliderFlags_AlwaysClamp);
-        ImGui::SetNextItemWidth(140.0f);
-        ImGui::SliderFloat("Dither", &style.dither, 0.0f, 1.0f, "%.2f",
-                           ImGuiSliderFlags_AlwaysClamp);
-        ImGui::SetNextItemWidth(140.0f);
-        ImGui::SliderFloat("Texture noise", &style.texture_noise, 0.0f, 0.3f,
-                           "%.2f", ImGuiSliderFlags_AlwaysClamp);
-        ImGui::SetNextItemWidth(140.0f);
-        ImGui::SliderFloat("Edge rims", &style.edge_strength, 0.0f, 0.6f,
-                           "%.2f", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SeparatorText("Pixel art");
+    ImGui::SliderFloat("Pixel size", &style.pixel_size, 1.0f, 8.0f, "%.0f",
+                       ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("Light bands", &style.light_bands, 1.0f, 16.0f, "%.0f",
+                       ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("Dither", &style.dither, 0.0f, 1.0f, "%.2f",
+                       ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("Texture noise", &style.texture_noise, 0.0f, 0.3f,
+                       "%.2f", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("Edge rims", &style.edge_strength, 0.0f, 0.6f, "%.2f",
+                       ImGuiSliderFlags_AlwaysClamp);
+}
+
+void imgui_overlay::draw_camera(camera& cam)
+{
+    ImGui::SeparatorText("Camera");
+    ImGui::Checkbox("Free camera captures input", &cam.fly_captures_input);
+    ImGui::SliderFloat("Fly speed", &cam.fly_move_units_per_sec, 50.0f, 3000.0f,
+                       "%.0f", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("Shift multiplier", &cam.fly_fast_multiplier, 1.0f,
+                       10.0f, "%.1fx", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::TextDisabled("F: toggle free camera");
+    ImGui::TextDisabled("WASD/QE: fly, hold Shift: faster");
+    if (!cam.fly_captures_input)
+        ImGui::TextDisabled("Hold right mouse to look");
+}
+
+void imgui_overlay::draw_tonemap(tonemap_settings& settings,
+                                 const assets&     asset_store)
+{
+    ImGui::SeparatorText("Tonemap");
+    int op = static_cast<int>(settings.op);
+    if (ImGui::Combo("Operator", &op, TONEMAP_OPERATOR_NAMES,
+                     static_cast<int>(TONEMAP_OPERATOR_COUNT)))
+        settings.op = static_cast<tonemap_operator>(op);
+
+    if (settings.op == tonemap_operator::agx) {
+        int look = static_cast<int>(settings.look);
+        if (ImGui::Combo("Look", &look, AGX_LOOK_NAMES,
+                         static_cast<int>(AGX_LOOK_COUNT)))
+            settings.look = static_cast<agx_look>(look);
     }
-    ImGui::End();
+
+    ImGui::SliderFloat("Exposure (EV)", &settings.exposure_ev, -4.0f, 4.0f,
+                       "%.2f");
+
+    ImGui::SeparatorText("Palette");
+    const size_t palette_count = asset_store.palette_count();
+    if (palette_count == 0) {
+        ImGui::TextDisabled("No palettes in art/palettes");
+    } else {
+        ImGui::Checkbox("Snap to palette", &settings.palette_snap);
+        if (!settings.palette.valid() ||
+            settings.palette.index >= palette_count)
+            settings.palette = palette_handle{0};
+
+        if (ImGui::BeginCombo(
+                "Palette",
+                asset_store.palette_name(settings.palette).c_str())) {
+            for (uint32_t i = 0; i < palette_count; ++i) {
+                const palette_handle handle{i};
+                if (ImGui::Selectable(asset_store.palette_name(handle).c_str(),
+                                      handle == settings.palette))
+                    settings.palette = handle;
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SliderFloat("Palette dither", &settings.palette_dither, 0.0f,
+                           0.5f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+    }
+
+    if (!settings.palette_snap)
+        ImGui::SliderFloat("Banding dither", &settings.output_dither, 0.0f,
+                           2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 }
 
 void imgui_overlay::prepare(SDL_GPUCommandBuffer* cmd_buf)

@@ -1,6 +1,7 @@
 #include <doctest.h>
 
 #include "core/math.hpp"
+#include "shared/color_space.h"
 
 using namespace lumi;
 
@@ -39,4 +40,26 @@ TEST_CASE("float4x4 inverse undoes the matrix")
 
     check_identity(view_projection * view_projection.inverse());
     check_identity(view.inverse() * view);
+}
+
+TEST_CASE("sRGB conversion matches the standard and round-trips")
+{
+    CHECK(srgb_to_linear(0.0f) == 0.0f);
+    CHECK(srgb_to_linear(1.0f) == doctest::Approx(1.0f));
+    // Reference values from IEC 61966-2-1.
+    CHECK(srgb_to_linear(0.5f) == doctest::Approx(0.214041f).epsilon(1e-5));
+    CHECK(linear_to_srgb(0.18f) == doctest::Approx(0.461356f).epsilon(1e-5));
+    // Both sides of the linear segment's knee.
+    CHECK(srgb_to_linear(0.04f) == doctest::Approx(0.04f / 12.92f));
+    CHECK(srgb_to_linear(0.05f) > srgb_to_linear(0.04045f));
+
+    for (int i = 0; i <= 255; ++i) {
+        const float c = static_cast<float>(i) / 255.0f;
+        CHECK(linear_to_srgb(srgb_to_linear(c)) ==
+              doctest::Approx(c).epsilon(1e-4));
+    }
+
+    // Alpha is coverage and passes through untouched.
+    const float4 tint = srgb_to_linear(float4{0.5f, 0.5f, 0.5f, 0.25f});
+    CHECK(tint.w == 0.25f);
 }

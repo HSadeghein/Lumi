@@ -1,0 +1,9 @@
+# A solid crate the player can stand on and climb over.
+transform
+    size = 40 40 40
+previous_transform
+box_sprite
+    color = 0.55 0.4 0.25 1
+    material = pixel_art
+collider
+    solid = true

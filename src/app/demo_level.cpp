@@ -126,30 +126,20 @@ constexpr scenery_box PLATFORM_BOXES[] = {
     {{1950.0f, 0.0f, -12.0f}, {160.0f, 72.0f, 48.0f}, PLATFORM_COLOR},
 };
 
-}  // namespace
+// The level's entity types, registered once and spawned by handle.
+struct demo_prefabs {
+    prefab_handle floor;
+    prefab_handle building;
+    prefab_handle ledge;
+    prefab_handle lamp;
+    prefab_handle hero;
+};
 
-void spawn_demo_level(world& w, assets& asset_store)
+// The hero: the engine's player prefab plus the sprite sheet and its
+// animations. Without the sheet it stays a coloured box.
+prefab make_hero_prefab(assets& asset_store)
 {
-    w.bounds = LEVEL_BOUNDS;
-
-    // All of the level's scenery is drawn in the pixel-art style, so it sits
-    // on the same pixel grid as the hero sprite.
-    constexpr surface_material SCENERY = surface_material::pixel_art;
-    spawn_box(w, FLOOR_POSITION, FLOOR_SIZE, FLOOR_COLOR, /*solid=*/true,
-              SCENERY);
-
-    for (const scenery_box& box : BACKDROP_BOXES)
-        spawn_box(w, box.position, box.size, box.color, /*solid=*/false,
-                  SCENERY);
-
-    for (const scenery_box& box : PLATFORM_BOXES)
-        spawn_box(w, box.position, box.size, box.color, /*solid=*/true,
-                  SCENERY);
-
-    spawn_light(w, LAMP_POSITION, LAMP_LIGHT);
-
-    const entt::entity player =
-        spawn_player(w, PLAYER_POSITION, PLAYER_SIZE, PLAYER_COLOR);
+    prefab hero = make_player_prefab(PLAYER_SIZE, PLAYER_COLOR);
 
     // Resolved against the executable's directory rather than the working
     // directory, since CMake stages art/ next to the binary and the game may
@@ -161,18 +151,65 @@ void spawn_demo_level(world& w, assets& asset_store)
     if (!sheet) {
         SDL_Log("Could not load hero sprite '%s'; falling back to a box",
                 hero_path.c_str());
-        return;
+        return hero;
     }
 
-    sprite hero{};
-    hero.texture       = hero_texture;
-    hero.frame_uv_size = {
+    sprite& frame       = prefab_set<sprite>(hero);
+    frame.texture       = hero_texture;
+    frame.frame_uv_size = {
         HERO_FRAME_PIXELS / static_cast<float>(sheet->width()),
         HERO_FRAME_PIXELS / static_cast<float>(sheet->height())};
-    hero.size = {HERO_FRAME_PIXELS * HERO_PIXEL_SCALE,
-                 HERO_FRAME_PIXELS * HERO_PIXEL_SCALE};
-    set_sprite(w, player, hero);
-    set_player_animations(w, player, HERO_ANIMATIONS);
+    frame.size = {HERO_FRAME_PIXELS * HERO_PIXEL_SCALE,
+                  HERO_FRAME_PIXELS * HERO_PIXEL_SCALE};
+    prefab_set<player_animation_set>(hero)  = HERO_ANIMATIONS;
+    prefab_set<sprite_animation>(hero).clip = HERO_ANIMATIONS.idle;
+    return hero;
+}
+
+demo_prefabs register_demo_prefabs(prefab_library& library, assets& asset_store)
+{
+    // All of the level's scenery is drawn in the pixel-art style, so it sits
+    // on the same pixel grid as the hero sprite. Building and ledge sizes and
+    // colours are per instance (see spawn_scenery); these are the defaults.
+    constexpr surface_material SCENERY = surface_material::pixel_art;
+    return {
+        .floor = add_prefab(
+            library, "floor",
+            make_box_prefab(FLOOR_SIZE, FLOOR_COLOR, /*solid=*/true, SCENERY)),
+        .building = add_prefab(library, "building",
+                               make_box_prefab({}, BACKDROP_COLOR_DARK,
+                                               /*solid=*/false, SCENERY)),
+        .ledge    = add_prefab(library, "ledge",
+                               make_box_prefab({}, PLATFORM_COLOR,
+                                               /*solid=*/true, SCENERY)),
+        .lamp     = add_prefab(library, "lamp", make_light_prefab(LAMP_LIGHT)),
+        .hero     = add_prefab(library, "hero", make_hero_prefab(asset_store)),
+    };
+}
+
+// Spawns one piece of scenery from `kind`, sized and coloured per instance.
+void spawn_scenery(world& w, prefab_handle kind, const scenery_box& box)
+{
+    const entt::entity entity = spawn_prefab(w, kind, box.position);
+    w.registry.get<transform>(entity).size   = box.size;
+    w.registry.get<box_sprite>(entity).color = box.color;
+}
+
+}  // namespace
+
+void spawn_demo_level(world& w, assets& asset_store)
+{
+    w.bounds = LEVEL_BOUNDS;
+
+    const demo_prefabs kinds = register_demo_prefabs(w.prefabs, asset_store);
+
+    spawn_prefab(w, kinds.floor, FLOOR_POSITION);
+    for (const scenery_box& box : BACKDROP_BOXES)
+        spawn_scenery(w, kinds.building, box);
+    for (const scenery_box& box : PLATFORM_BOXES)
+        spawn_scenery(w, kinds.ledge, box);
+    spawn_prefab(w, kinds.lamp, LAMP_POSITION);
+    spawn_prefab(w, kinds.hero, PLAYER_POSITION);
 }
 
 }  // namespace lumi

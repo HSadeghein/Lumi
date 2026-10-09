@@ -71,3 +71,32 @@ TEST_CASE("simulate and extract do not allocate after warm-up")
 
     CHECK(g_allocations.load() == 0);
 }
+
+TEST_CASE("spawning a prefab does not allocate once pools have grown")
+{
+    lumi::world w;
+    test::make_level(w, {120.0f, 200.0f, -12.0f});
+    const lumi::prefab_handle crate = lumi::add_prefab(
+        w.prefabs, "crate",
+        lumi::make_box_prefab({20.0f, 20.0f, 20.0f}, {1, 1, 1, 1}));
+
+    // Warm-up: grow every pool the prefab touches, then free the slots for
+    // reuse. A projectile or pickup spawned mid-game follows this pattern.
+    constexpr int BURST = 32;
+    for (int round = 0; round < 2; ++round) {
+        for (int i = 0; i < BURST; ++i)
+            lumi::queue_destroy(
+                w, lumi::spawn_prefab(w, crate, {i * 30.0f, 0.0f, 0.0f}));
+        lumi::flush_destroy_queue(w);
+    }
+
+    g_allocations = 0;
+    g_counting    = true;
+    for (int i = 0; i < BURST; ++i)
+        lumi::queue_destroy(
+            w, lumi::spawn_prefab(w, crate, {i * 30.0f, 0.0f, 0.0f}));
+    lumi::flush_destroy_queue(w);
+    g_counting = false;
+
+    CHECK(g_allocations.load() == 0);
+}

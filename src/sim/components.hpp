@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <iterator>
 #include <type_traits>
 
 #include "core/handles.hpp"
@@ -67,7 +68,7 @@ struct player_movement {
 // core/light_type.hpp for what adding a type involves.
 struct light {
     light_type type = light_type::point;
-    // Linear colour, scaled by intensity.
+    // sRGB colour as picked (see shared/color_space.h), scaled by intensity.
     float3 color{1.0f, 1.0f, 1.0f};
     float  intensity = 1.0f;
     // Distance at which the light has faded to zero, in world units.
@@ -173,5 +174,43 @@ struct player_animation_set {
         "user-written copy/destructor");
 LUMI_COMPONENT_LIST(LUMI_CHECK_COMPONENT)
 #undef LUMI_CHECK_COMPONENT
+
+// Each component's position in LUMI_COMPONENT_LIST: a stable small integer
+// for presence masks (see prefab.hpp) and anything else that needs to name a
+// component type at runtime.
+enum class component_id : uint32_t {
+#define LUMI_COMPONENT_ID(T) T,
+    LUMI_COMPONENT_LIST(LUMI_COMPONENT_ID)
+#undef LUMI_COMPONENT_ID
+};
+
+// Every component_id in list order, and how many there are.
+constexpr component_id ALL_COMPONENT_IDS[] = {
+#define LUMI_COMPONENT_ID_ENTRY(T) component_id::T,
+    LUMI_COMPONENT_LIST(LUMI_COMPONENT_ID_ENTRY)
+#undef LUMI_COMPONENT_ID_ENTRY
+};
+constexpr uint32_t COMPONENT_COUNT = std::size(ALL_COMPONENT_IDS);
+
+// Presence masks are one uint64_t; past 64 components they need widening.
+static_assert(COMPONENT_COUNT <= 64, "component masks are 64 bits wide");
+
+// The component_id of type T, for code that has the type rather than the id.
+// Only defined for listed components: anything else fails to compile.
+template <typename T>
+constexpr component_id COMPONENT_ID_OF = component_id{COMPONENT_COUNT};
+#define LUMI_COMPONENT_ID_OF(T) \
+    template <>                 \
+    inline constexpr component_id COMPONENT_ID_OF<T> = component_id::T;
+LUMI_COMPONENT_LIST(LUMI_COMPONENT_ID_OF)
+#undef LUMI_COMPONENT_ID_OF
+
+// T's bit in a component presence mask.
+template <typename T>
+inline constexpr uint64_t COMPONENT_BIT = [] {
+    static_assert(COMPONENT_ID_OF<T> != component_id{COMPONENT_COUNT},
+                  "not a component: add it to LUMI_COMPONENT_LIST");
+    return uint64_t{1} << static_cast<uint32_t>(COMPONENT_ID_OF<T>);
+}();
 
 }  // namespace lumi

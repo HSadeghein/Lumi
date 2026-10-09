@@ -5,6 +5,9 @@
 #include "app/app_options.hpp"
 #include "assets/assets.hpp"
 #include "editor/light_editor.hpp"
+#include "editor/play_mode.hpp"
+#include "editor/prefab_browser.hpp"
+#include "editor/scene_editor.hpp"
 #include "input/input.hpp"
 #include "render/imgui_overlay.hpp"
 #include "render/render_list.hpp"
@@ -39,6 +42,8 @@ class app {
     // Reads this frame's window events and keyboard state into m_input and
     // handles the app-level keys: quit, shader reload, free camera.
     void pump_events();
+    // The F1 tools window: one tab per group of panels.
+    void draw_tools(lumi::camera& cam);
 
     app_options m_options;
 
@@ -49,6 +54,9 @@ class app {
     lumi::render_resources m_resources;
     lumi::renderer         m_renderer;
     lumi::light_editor     m_light_editor;
+    lumi::prefab_browser   m_prefab_browser;
+    lumi::scene_editor     m_scene_editor;
+    lumi::play_mode        m_play_mode;
 
     // The simulation: the entities in the level plus its horizontal bounds.
     // Stepped by lumi::simulate at a fixed rate; the renderer never sees it.
@@ -61,4 +69,6 @@ class app {
 
     lumi::input_state m_input{};
     bool              m_running = true;
+    // Whether SDL's relative mouse mode is on, to call it only on a change.
+    bool m_mouse_captured = false;
 };

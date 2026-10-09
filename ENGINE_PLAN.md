@@ -71,6 +71,7 @@ deterministic frame for frame. `scripts/check.ps1` runs it all.
 | Renderer decoupled from the simulation | **Done** - `render_list`, `extract_render_list` |
 | ECS | **Done, using EnTT** (replaces the hand-rolled sparse set first planned). Deferred destruction via `queue_destroy` |
 | Renderer | **Done**: deferred G-buffer, indirect mesh draws, instanced sprites, point lights, pixel-art material, shader hot reload |
+| Colour | **Done**: correct sRGB/linear pipeline, HDR scene target, post pass with exposure, AgX (base/golden/punchy), OKLab palette snap with world-anchored dither, banding dither. Next: colour-grading LUT, bloom, more curves (PBR Neutral) |
 | Entities | Player, boxes, sprites with animation, lights. Missing: lanes, hazards, health, lifetime |
 | Collision | AABB against static solids, bounds clamp, grounded. Missing: lane filter, triggers, one-way, swept |
 | Assets | Fixed pools with strong handles. Missing: generations for safe hot reload |
@@ -114,9 +115,17 @@ running. There is never a "big rewrite" branch.
 Deliberately after the components settle; a format designed before knowing
 the components is guaranteed rework.
 
-- [ ] Prefab format: one component blob per entity type, loaded by
-      expanding `LUMI_COMPONENT_LIST` (no hand-kept list of fields).
-- [ ] `spawn_prefab(world&, prefab_handle, float3 position) -> entt::entity`.
+- [x] Prefabs (`sim/prefab.hpp`): a slot per component plus a presence mask,
+      generated from `LUMI_COMPONENT_LIST`; `prefab_library` in `world`;
+      `spawn_prefab(world&, prefab_handle, float3 position)`. The demo level
+      and the `spawn_*` helpers go through it.
+- [x] Prefab files (`sim/prefab_io.hpp`): `assets/prefabs/**/*.prefab`, text,
+      driven by per-component field tables (`sim/component_fields.hpp`);
+      assets by name through `prefab_asset_names`. Editor: Prefabs tab
+      (browse, create, edit, save, spawn, place with a gizmo).
+- [ ] Prefab `base =` inheritance, flattened at load.
+- [ ] Levels as files: a list of `{prefab, position, overrides}`, saved from
+      what was placed in the editor.
 - [ ] Level format. Cheap path: Tiled `.tmj` importer. Expensive path:
       in-engine editor - decide before committing.
 - [ ] Tunables file, hot-reloaded like shaders.

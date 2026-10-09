@@ -5,7 +5,10 @@
 #include <cstdint>
 #include <optional>
 
+#include "assets/assets.hpp"
+#include "render/camera.hpp"
 #include "render/sdl_backend.hpp"
+#include "render/tonemap_settings.hpp"
 #include "shared/pixel_art.h"
 
 namespace lumi {
@@ -37,18 +40,41 @@ class imgui_overlay {
     // Once per frame, before building any UI.
     void new_frame();
 
-    // Small always-on-top, undecorated text window in the corner, showing
-    // ImGui's own smoothed frame rate.
-    void draw_fps();
+    // Whether a text field had keyboard focus last frame, so typed keys are
+    // meant for it and not for the game.
+    [[nodiscard]] bool wants_text_input() const;
 
-    // Small window under the FPS counter with a dropdown that picks what the
-    // composite pass shows: the final image, or one G-buffer target on its
-    // own. `view` holds a GBUFFER_VIEW_* value and is updated in place.
+    // The one "Tools" window that holds every in-game panel as a tab. Hidden
+    // until F1 is pressed; F1 (or its close button) hides it again. Usage:
+    //   if (begin_tools()) {
+    //       if (begin_tab("View")) { ...; end_tab(); }
+    //       end_tools();
+    //   }
+    // begin_tools returns false while hidden, and then nothing may be drawn.
+    [[nodiscard]] bool begin_tools();
+    void               end_tools();
+    [[nodiscard]] bool begin_tab(const char* name);
+    void               end_tab();
+
+    // Whether the tools window is open, so in-scene gizmos can follow it.
+    [[nodiscard]] bool tools_visible() const { return m_tools_visible; }
+
+    // The panels below draw plain widgets: call them between begin_tab and
+    // end_tab. Each one updates its argument in place.
+
+    // Dropdown that picks what the composite pass shows: the final image, or
+    // one G-buffer target on its own. `view` holds a GBUFFER_VIEW_* value.
     void draw_gbuffer_view(uint32_t& view);
 
-    // Collapsible "Pixel art" window with sliders for the pixel-art surface
-    // style; `style` is updated in place.
+    // Sliders for the pixel-art surface style.
     void draw_pixel_art(pixel_art_constants& style);
+
+    // Operator, AgX look, exposure, and the palette snap with its palette
+    // (from `asset_store`) and dither.
+    void draw_tonemap(tonemap_settings& settings, const assets& asset_store);
+
+    // The free camera's input-capture checkbox.
+    void draw_camera(camera& cam);
 
     // Must run OUTSIDE any render/copy pass (uploads ImGui's vertex/index
     // data), after all of this frame's UI has been built.
@@ -67,6 +93,8 @@ class imgui_overlay {
     bool m_owns_context     = false;
     bool m_owns_sdl_backend = false;
     bool m_owns_gpu_backend = false;
+    // Starts hidden; survives moves.
+    bool m_tools_visible = false;
 };
 
 }  // namespace lumi

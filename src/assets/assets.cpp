@@ -301,6 +301,59 @@ void assets::unload_mesh(mesh_handle handle)
     m_mesh_names[handle.index] = std::string();
 }
 
+// ---- Palettes -----------------------------------------------------------------
+
+palette_handle assets::find_palette(const std::string& name) const
+{
+    for (size_t i = 0; i < m_palette_count; ++i)
+        if (m_palette_names[i] == name)
+            return palette_handle{static_cast<uint32_t>(i)};
+    return {};
+}
+
+palette_handle assets::load_palette(const std::string& name,
+                                    const std::string& path)
+{
+    std::ifstream               file(path, std::ios::binary);
+    std::optional<palette_data> palette;
+    if (file.is_open()) {
+        const std::string text((std::istreambuf_iterator<char>(file)),
+                               std::istreambuf_iterator<char>());
+        palette = palette_data::parse_hex(text);
+    }
+    if (!palette) {
+        fprintf(stderr, "assets: failed to load palette '%s' from '%s'\n",
+                name.c_str(), path.c_str());
+        return {};
+    }
+
+    palette_handle handle = find_palette(name);
+    if (!handle.valid()) {
+        if (m_palette_count >= MAX_PALETTES) {
+            fprintf(stderr,
+                    "assets: palette pool full (max %zu), cannot load '%s'\n",
+                    MAX_PALETTES, name.c_str());
+            return {};
+        }
+        handle = palette_handle{static_cast<uint32_t>(m_palette_count++)};
+        m_palette_names[handle.index] = name;
+    }
+    m_palettes[handle.index] = *palette;
+    return handle;
+}
+
+const palette_data* assets::get_palette(palette_handle handle) const
+{
+    return handle.index < m_palette_count ? &m_palettes[handle.index] : nullptr;
+}
+
+const std::string& assets::palette_name(palette_handle handle) const
+{
+    static const std::string NONE;
+    return handle.index < m_palette_count ? m_palette_names[handle.index]
+                                          : NONE;
+}
+
 // ---- Misc -------------------------------------------------------------------
 
 void assets::clear()
@@ -328,6 +381,12 @@ void assets::clear()
         m_mesh_names[i] = std::string();
     }
     m_mesh_count = 0;
+
+    for (size_t i = 0; i < m_palette_count; ++i) {
+        m_palettes[i]      = palette_data();
+        m_palette_names[i] = std::string();
+    }
+    m_palette_count = 0;
 }
 
 }  // namespace lumi

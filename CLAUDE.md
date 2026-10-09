@@ -32,6 +32,8 @@ prebuilt SDL deps: `pwsh scripts/build_deps.ps1` (see `good-to-know.txt`).
 | `--screenshot F.png` | write the last frame (scene only, no ImGui) - needs `--frames` |
 | `--replay F` / `--record F` | drive the sim from / save per-step input |
 | `--bench` | print one JSON line of average ms per frame, pass and system |
+| `--tonemap none\|agx`, `--look base\|golden\|punchy`, `--exposure EV` | tonemap choices |
+| `--palette NAME` | snap to `art/palettes/NAME.hex` |
 
 Scripted input: `python scripts/make_input_recording.py jump.lumiinput
 "right:60 jump right:30"`, then `--replay jump.lumiinput`. Typical visual
@@ -57,10 +59,20 @@ Each directory is a CMake library and may only use the layers listed for it.
 The renderer never sees the world. `sim/extract_render_list.cpp` turns the
 world into a `render_list` (pure data) and that is all `render/` receives.
 
+In-game tools: **F1** toggles one tabbed Tools window (View, Look, Scene,
+Prefabs; hidden by default). New panels are a tab in `app::draw_tools`.
+
 Frame (`app::run`): `pump_events` -> `simulate()` x N fixed 60 Hz steps ->
 `extract_render_list` -> `renderer::begin_frame` -> editor UI ->
 `extract_lighting` -> `renderer::draw`. Step order lives in one table:
 `SIM_SCHEDULE` in `sim/schedule.cpp`.
+
+GPU passes (`renderer::draw`): geometry (`mesh.hlsl`, `sprite.hlsl`) into the
+G-buffer -> composite (`composite.hlsl`, lighting) into the linear HDR scene
+target -> post (`post.hlsl`: exposure, AgX tonemap, palette snap or banding
+dither, sRGB encode) into the swapchain, ImGui on top. The colour pipeline -
+what is sRGB, what is linear, where each conversion happens - is written down
+once, at the top of `src/shared/color_space.h`.
 
 ## Type rules
 
@@ -149,5 +161,7 @@ class gbuffer {
   `renderer::create` fail (exit code 1, error in the log).
 - `src/shared/*.h` is also read by DXC: no C++-only syntax outside
   `#ifdef __cplusplus`.
+- Colours authored in code or picked in the editor are sRGB; never feed them
+  to a shader without the renderer's `srgb_to_linear` (see `color_space.h`).
 - Logs go to stderr; `--bench` JSON goes to stdout.
 - Toolchain and dependency notes: `good-to-know.txt`.

@@ -19,6 +19,11 @@ namespace lumi {
 // it (so hot reload picks up edits without a rebuild), else the staged copy.
 [[nodiscard]] std::string get_shader_dir();
 
+// Where prefab files live: assets/prefabs in the source tree when this build
+// can see it (so prefabs made in the editor are saved into the project),
+// else the staged copy next to the executable.
+[[nodiscard]] std::string get_prefab_dir();
+
 // Where shaders resolve their #includes: src/shared in the source tree, or
 // its staged copy.
 [[nodiscard]] std::string get_shader_include_dir();

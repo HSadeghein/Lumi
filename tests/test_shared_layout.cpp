@@ -11,6 +11,7 @@
 #include "shared/light_constants.h"
 #include "shared/object_constants.h"
 #include "shared/pixel_art.h"
+#include "shared/post_constants.h"
 #include "shared/sprite_constants.h"
 
 namespace {
@@ -24,6 +25,8 @@ static_assert(GPU_LAYOUT_OK<composite_constants>);
 static_assert(GPU_LAYOUT_OK<gpu_light>);
 static_assert(GPU_LAYOUT_OK<object_constants>);
 static_assert(GPU_LAYOUT_OK<pixel_art_constants>);
+static_assert(GPU_LAYOUT_OK<post_constants>);
+static_assert(GPU_LAYOUT_OK<palette_constants>);
 static_assert(GPU_LAYOUT_OK<sprite_instance>);
 static_assert(GPU_LAYOUT_OK<sprite_batch_constants>);
 

@@ -31,7 +31,13 @@ struct camera {
     // ---- Authored: free-fly mode ---------------------------------------------
     float fly_fov_degrees        = 60.0f;
     float fly_move_units_per_sec = 500.0f;
-    float fly_degrees_per_pixel  = 0.15f;
+    // Speed-up while Shift is held (input_state::fly_fast).
+    float fly_fast_multiplier   = 4.0f;
+    float fly_degrees_per_pixel = 0.15f;
+    // Off: flying blocks nothing - the game keeps its input and the mouse stays
+    // free for the UI, looking around only while the right button is held. On:
+    // the mouse is captured for look and the player stops reading A/D/jump.
+    bool fly_captures_input = false;
 
     // ---- Free-fly state, persisted across frames (toggled by F) -------------
     bool   free_mode         = false;
@@ -48,6 +54,12 @@ struct camera {
     float4x4 projection      = float4x4::identity();
     float4x4 view_projection = float4x4::identity();
 };
+
+// Whether the free camera currently owns the mouse and the player's keys.
+[[nodiscard]] inline bool camera_captures_input(const camera& cam)
+{
+    return cam.free_mode && cam.fly_captures_input;
+}
 
 // Either frames `focus` (fixed-angle mode, cam.free_mode == false) or moves the
 // camera from mouse look and the fly_* keys (free-fly mode), then fills in the

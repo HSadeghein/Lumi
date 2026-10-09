@@ -125,9 +125,9 @@ void draw_gizmo(const camera& cam, const transform& t, light& l)
     ImGuizmo::SetDrawlist(ImGui::GetBackgroundDrawList());
     ImGuizmo::SetRect(0.0f, 0.0f, display.x, display.y);
     ImGuizmo::SetOrthographic(!cam.free_mode);
-    // The free camera captures the mouse, so the gizmo cannot be dragged
+    // A capturing free camera owns the mouse, so the gizmo cannot be dragged
     // there; it is still drawn, greyed out, to show which light is selected.
-    ImGuizmo::Enable(!cam.free_mode);
+    ImGuizmo::Enable(!camera_captures_input(cam));
 
     const float3 position = light_world_position(t, l);
 
@@ -173,23 +173,17 @@ bool draw_light_settings(world& w, entt::entity entity, transform& t, light& l)
     return true;
 }
 
-void draw_lights_window(entt::entity& selected, world& w, const camera& cam)
+}  // namespace
+
+void light_editor::draw_panel(world& w, const camera& cam)
 {
-    const ImVec2 display = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowPos(ImVec2(display.x - 310.0f, 10.0f),
-                            ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(300.0f, 0.0f), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Lights")) {
-        ImGui::End();
-        return;
-    }
+    entt::entity& selected = m_selected;
 
-    if (ImGui::CollapsingHeader("Ambient", ImGuiTreeNodeFlags_DefaultOpen)) {
-        ImGui::ColorEdit3("Sky", &w.ambient.sky.x);
-        ImGui::ColorEdit3("Ground", &w.ambient.ground.x);
-    }
+    ImGui::SeparatorText("Ambient");
+    ImGui::ColorEdit3("Sky", &w.ambient.sky.x);
+    ImGui::ColorEdit3("Ground", &w.ambient.ground.x);
 
-    ImGui::SeparatorText("Scene");
+    ImGui::SeparatorText("Lights");
     if (ImGui::Button("Add point light")) {
         const float3 towards_camera = (cam.eye - cam.target).normalized();
         selected                    = spawn_light(
@@ -206,19 +200,16 @@ void draw_lights_window(entt::entity& selected, world& w, const camera& cam)
     }
 
     if (selected != entt::null) {
-        ImGui::SeparatorText("Selected");
+        ImGui::SeparatorText("Selected light");
         auto& t = w.registry.get<transform>(selected);
         auto& l = w.registry.get<light>(selected);
         if (!draw_light_settings(w, selected, t, l))
             selected = entt::null;
     }
-
-    ImGui::End();
 }
 
-}  // namespace
-
-void light_editor::draw(world& w, const camera& cam)
+void light_editor::draw(world& w, const camera& cam, bool allow_pick,
+                        bool active)
 {
     ImGuizmo::BeginFrame();
 
@@ -229,11 +220,17 @@ void light_editor::draw(world& w, const camera& cam)
           w.registry.all_of<transform, light>(m_selected)))
         m_selected = entt::null;
 
-    draw_lights_window(m_selected, w, cam);
+    // Inactive (playing with the tools window closed) leaves the scene clean:
+    // no icons, no gizmo, no picking.
+    if (!active) {
+        m_hovering = false;
+        return;
+    }
 
     const ImGuiIO&     io = ImGui::GetIO();
     const entt::entity hovered =
         draw_light_icons(m_selected, w, cam, io.MousePos);
+    m_hovering = hovered != entt::null && !io.WantCaptureMouse;
 
     if (m_selected != entt::null)
         draw_gizmo(cam, w.registry.get<transform>(m_selected),
@@ -242,8 +239,9 @@ void light_editor::draw(world& w, const camera& cam)
     // A click on the scene itself - not on a window, not on the gizmo -
     // selects the light under it, or clears the selection over empty space.
     // Checked after the gizmo so ImGuizmo already knows what it is hovering.
-    if (!cam.free_mode && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
-        !io.WantCaptureMouse && !ImGuizmo::IsOver() && !ImGuizmo::IsUsing())
+    if ((!cam.free_mode || allow_pick) && !camera_captures_input(cam) &&
+        ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.WantCaptureMouse &&
+        !ImGuizmo::IsOver() && !ImGuizmo::IsUsing())
         m_selected = hovered;
 }
 

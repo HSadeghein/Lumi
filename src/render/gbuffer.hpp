@@ -17,10 +17,12 @@ constexpr Uint32 GBUFFER_MATERIAL_TARGET    = 2;
 constexpr Uint32 GBUFFER_NORMAL_TARGET      = 3;
 constexpr Uint32 GBUFFER_COLOR_TARGET_COUNT = 4;
 
-// Surface colour. 8 bits is plenty for a colour that is multiplied by
-// lighting rather than being light itself. a: unused.
+// Surface colour, linear. 8 bits is plenty for a colour that is multiplied by
+// lighting rather than being light itself - as long as it is stored sRGB
+// encoded: the GPU encodes on write and decodes on read, so shaders see linear
+// values while the dark tones keep their precision. a: unused.
 constexpr SDL_GPUTextureFormat GBUFFER_ALBEDO_FORMAT =
-    SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
 // Emitted radiance. Half floats, since emissive is light and may exceed 1.
 constexpr SDL_GPUTextureFormat GBUFFER_EMISSIVE_FORMAT =
     SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
@@ -33,6 +35,13 @@ constexpr SDL_GPUTextureFormat GBUFFER_MATERIAL_FORMAT =
 // axis is plenty for diffuse lighting. a: unused.
 constexpr SDL_GPUTextureFormat GBUFFER_NORMAL_FORMAT =
     SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM;
+
+// The lit scene the composite pass writes and the post pass tonemaps: linear
+// HDR, so light brighter than 1 survives until the tonemapper. a: unused.
+// Not a G-buffer target in the strict sense, but it is screen-sized and
+// recreated with them, so it lives here.
+constexpr SDL_GPUTextureFormat SCENE_COLOR_FORMAT =
+    SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 
 // The per-pixel surface data the geometry pass writes and later passes read.
 // Every target is created with SAMPLER usage as well as target usage, and all
@@ -58,6 +67,7 @@ class gbuffer {
     SDL_GPUTexture*      emissive() const { return m_emissive.get(); }
     SDL_GPUTexture*      material() const { return m_material.get(); }
     SDL_GPUTexture*      normal() const { return m_normal.get(); }
+    SDL_GPUTexture*      scene() const { return m_scene.get(); }
     SDL_GPUTexture*      depth() const { return m_depth.get(); }
     SDL_GPUTextureFormat depth_format() const { return m_depth_format; }
 
@@ -69,6 +79,7 @@ class gbuffer {
     gpu_texture          m_emissive;
     gpu_texture          m_material;
     gpu_texture          m_normal;
+    gpu_texture          m_scene;
     gpu_texture          m_depth;
     SDL_GPUTextureFormat m_depth_format = SDL_GPU_TEXTUREFORMAT_INVALID;
     Uint32               m_width        = 0;

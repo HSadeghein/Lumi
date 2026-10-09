@@ -28,8 +28,8 @@ namespace lumi {
 // How the window is opened.
 struct window_config {
     std::string title  = "SDL3 Platformer";
-    uint32_t    width  = 1200;
-    uint32_t    height = 800;
+    uint32_t    width  = 2048;
+    uint32_t    height = 1440;
     bool        hidden = false;
 };
 

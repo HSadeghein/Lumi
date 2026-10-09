@@ -20,6 +20,10 @@ void input_handle_event(input_state& input, const SDL_Event& event)
         } else if (event.key.key == SDLK_F) {
             input.free_camera_toggled = true;
         }
+    } else if ((event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+                event.type == SDL_EVENT_MOUSE_BUTTON_UP) &&
+               event.button.button == SDL_BUTTON_RIGHT) {
+        input.mouse_look_held = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
     } else if (event.type == SDL_EVENT_MOUSE_MOTION) {
         input.mouse_delta_x += event.motion.xrel;
         input.mouse_delta_y += event.motion.yrel;
@@ -38,6 +42,7 @@ void input_update_keyboard_state(input_state& input)
         input.fly_backward = false;
         input.fly_up       = false;
         input.fly_down     = false;
+        input.fly_fast     = false;
         return;
     }
 
@@ -50,6 +55,7 @@ void input_update_keyboard_state(input_state& input)
     input.fly_backward = keys[SDL_SCANCODE_S];
     input.fly_up       = keys[SDL_SCANCODE_E];
     input.fly_down     = keys[SDL_SCANCODE_Q];
+    input.fly_fast     = keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT];
 }
 
 }  // namespace lumi

@@ -9,6 +9,7 @@
 #include "core/handles.hpp"
 #include "core/math.hpp"
 #include "sim/components.hpp"
+#include "sim/prefab.hpp"
 
 namespace lumi {
 
@@ -42,6 +43,9 @@ struct world {
     world_bounds   bounds{};
     ambient_light  ambient{};
 
+    // Entity types the level and systems spawn from; see spawn_prefab.
+    prefab_library prefabs{};
+
     // Scratch for collision_system: this step's static solids. Kept here
     // rather than allocated per step; it only grows when the level gains
     // solids.
@@ -63,6 +67,18 @@ bool queue_destroy(world& w, entt::entity entity);
 // Destroys everything queue_destroy collected. simulate() calls this once at
 // the end of every step; nothing else should need to.
 void flush_destroy_queue(world& w);
+
+// Prefabs for the engine's basic entity kinds, to register in a
+// prefab_library or spawn directly. The spawn_* helpers below are these plus
+// spawn_prefab.
+//   box:    a drawn box; `solid` adds a collider that blocks movement.
+//   player: a box with movement, collision and a camera target.
+//   light:  a zero-size transform carrying `light`.
+prefab make_box_prefab(const float3& size, const float4& color,
+                       bool             solid    = true,
+                       surface_material material = surface_material::lit);
+prefab make_player_prefab(const float3& size, const float4& color);
+prefab make_light_prefab(const light& light);
 
 // Spawns a fully-specified box: position/size in world units, its colour,
 // whether it blocks movement, and how its surface is drawn.

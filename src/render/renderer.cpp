@@ -12,10 +12,12 @@
 #include "render/imgui_overlay.hpp"
 #include "render/render_list.hpp"
 #include "render/screenshot.hpp"
+#include "shared/color_space.h"
 #include "shared/composite_constants.h"
 #include "shared/light_constants.h"
 #include "shared/material_ids.h"
 #include "shared/object_constants.h"
+#include "shared/post_constants.h"
 
 namespace {
 
@@ -25,6 +27,7 @@ namespace {
 constexpr const char* MESH_SHADER_FILE      = "mesh.hlsl";
 constexpr const char* SPRITE_SHADER_FILE    = "sprite.hlsl";
 constexpr const char* COMPOSITE_SHADER_FILE = "composite.hlsl";
+constexpr const char* POST_SHADER_FILE      = "post.hlsl";
 
 constexpr const char* VERTEX_ENTRY_POINT   = "vertex_main";
 constexpr const char* FRAGMENT_ENTRY_POINT = "fragment_main";
@@ -32,7 +35,8 @@ constexpr const char* FRAGMENT_ENTRY_POINT = "fragment_main";
 // Vertices per sprite quad: two triangles, expanded in sprite.hlsl.
 constexpr uint32_t SPRITE_QUAD_VERTEX_COUNT = 6;
 
-// The composite pass's full-screen triangle, expanded in composite.hlsl.
+// The composite and post passes' full-screen triangle, expanded in their
+// vertex shaders.
 constexpr uint32_t FULLSCREEN_TRIANGLE_VERTEX_COUNT = 3;
 
 // lumi::light_type is what the CPU side speaks, LIGHT_TYPE_* what the shaders
@@ -44,7 +48,23 @@ static_assert(lumi::LIGHT_TYPE_COUNT == 1,
               "shared/light_constants.h, a static_assert above and an "
               "evaluate function in shared/lighting.h, then bump this count");
 
-// What the composite pass shows wherever the geometry pass drew nothing.
+// lumi::tonemap_operator / agx_look and the TONEMAP_* / AGX_LOOK_* values
+// post.hlsl switches on, the same way light types are checked above.
+static_assert(static_cast<uint32_t>(lumi::tonemap_operator::none) ==
+              TONEMAP_NONE);
+static_assert(static_cast<uint32_t>(lumi::tonemap_operator::agx) ==
+              TONEMAP_AGX);
+static_assert(lumi::TONEMAP_OPERATOR_COUNT == 2,
+              "a tonemap operator was added: give it a TONEMAP_* constant in "
+              "shared/post_constants.h, a static_assert above and a case in "
+              "shared/tonemap.h, then bump this count");
+static_assert(static_cast<uint32_t>(lumi::agx_look::golden) ==
+                  AGX_LOOK_GOLDEN &&
+              static_cast<uint32_t>(lumi::agx_look::punchy) == AGX_LOOK_PUNCHY);
+static_assert(lumi::MAX_PALETTE_COLORS == POST_MAX_PALETTE_COLORS);
+
+// What the composite pass shows wherever the geometry pass drew nothing. sRGB,
+// like every authored colour; linearized where it is packed.
 constexpr lumi::float4 BACKGROUND_COLOR{0.11765f, 0.11765f, 0.11765f, 1.0f};
 
 // Write time of one file in the shader directory, as a raw tick count. A file
@@ -207,15 +227,15 @@ SDL_GPUGraphicsPipeline* create_sprite_pipeline(sdl_backend&   backend,
     return backend.create_graphics_pipeline(pipeline_info);
 }
 
-// Builds the composite pipeline: a full-screen triangle with no vertex input,
-// writing the swapchain with no depth. Every pixel is overwritten, so there is
-// nothing to test or blend against.
-SDL_GPUGraphicsPipeline* create_composite_pipeline(
-    sdl_backend&   backend, const gbuffer& /*targets*/,
+// A full-screen triangle with no vertex input writing one colour target of
+// `format`, with no depth. Every pixel is overwritten, so there is nothing to
+// test or blend against. The composite and post passes are both this shape.
+SDL_GPUGraphicsPipeline* create_fullscreen_pipeline(
+    sdl_backend& backend, SDL_GPUTextureFormat format,
     SDL_GPUShader* vertex_shader, SDL_GPUShader* fragment_shader)
 {
     SDL_GPUColorTargetDescription color_target_desc{};
-    color_target_desc.format = backend.get_swapchain_texture_format();
+    color_target_desc.format = format;
 
     SDL_GPUGraphicsPipelineCreateInfo pipeline_info{};
     pipeline_info.vertex_shader   = vertex_shader;
@@ -226,6 +246,26 @@ SDL_GPUGraphicsPipeline* create_composite_pipeline(
     pipeline_info.target_info.num_color_targets         = 1;
 
     return backend.create_graphics_pipeline(pipeline_info);
+}
+
+// The composite pass lights the G-buffer into the HDR scene target.
+SDL_GPUGraphicsPipeline* create_composite_pipeline(
+    sdl_backend&   backend, const gbuffer& /*targets*/,
+    SDL_GPUShader* vertex_shader, SDL_GPUShader* fragment_shader)
+{
+    return create_fullscreen_pipeline(backend, SCENE_COLOR_FORMAT,
+                                      vertex_shader, fragment_shader);
+}
+
+// The post pass tonemaps the scene target into the swapchain.
+SDL_GPUGraphicsPipeline* create_post_pipeline(sdl_backend& backend,
+                                              const gbuffer& /*targets*/,
+                                              SDL_GPUShader* vertex_shader,
+                                              SDL_GPUShader* fragment_shader)
+{
+    return create_fullscreen_pipeline(backend,
+                                      backend.get_swapchain_texture_format(),
+                                      vertex_shader, fragment_shader);
 }
 
 // Nearest-neighbour and clamped. Pixel art stays crisp at any scale and a
@@ -252,7 +292,7 @@ sprite_instance make_sprite_instance(const sprite_draw& draw)
                         draw.min.z + draw.size.z * 0.5f, 1.0f};
     instance.size    = {draw.quad_size.x, draw.quad_size.y, 0.0f, 0.0f};
     instance.uv_rect = draw.uv_rect;
-    instance.tint    = draw.tint;
+    instance.tint    = srgb_to_linear(draw.tint);
     return instance;
 }
 
@@ -348,8 +388,9 @@ bool push_mesh_draws(draw_list& draws, const gpu_mesh& mesh, const float3& min,
 }
 
 // Pushes one non-emissive draw of the unit cube stretched over min/size, with
-// the given surface. Returns false when the list is full or the cube never
-// made it into the arena.
+// the given surface. `color` is sRGB as authored and is linearized here.
+// Returns false when the list is full or the cube never made it into the
+// arena.
 bool push_box_draw(draw_list& draws, const gpu_mesh& unit_box,
                    const float3& min, const float3& size, const float4& color,
                    surface_material material = surface_material::lit)
@@ -361,7 +402,8 @@ bool push_box_draw(draw_list& draws, const gpu_mesh& unit_box,
         fit_bounds_to_box(unit_box.bounds_min, unit_box.bounds_max, min, size);
     return draw_list_push(
         draws, unit_box, unit_box.primitives[0],
-        make_object_constants(model, min, size, color, {0.0f, 0.0f, 0.0f, 0.0f},
+        make_object_constants(model, min, size, srgb_to_linear(color),
+                              {0.0f, 0.0f, 0.0f, 0.0f},
                               box_material_id(material)));
 }
 
@@ -401,10 +443,11 @@ void update_pixel_art_stretch(pixel_art_constants& style, const camera& cam)
 gpu_light make_gpu_light(const light_draw& light)
 {
     gpu_light packed{};
-    packed.position_range  = float4::from(light.position, light.range);
-    packed.direction       = float4::from(light.direction, 0.0f);
-    packed.color_intensity = float4::from(light.color, light.intensity);
-    packed.type            = static_cast<uint32_t>(light.type);
+    packed.position_range = float4::from(light.position, light.range);
+    packed.direction      = float4::from(light.direction, 0.0f);
+    packed.color_intensity =
+        float4::from(srgb_to_linear(light.color), light.intensity);
+    packed.type = static_cast<uint32_t>(light.type);
     return packed;
 }
 
@@ -471,6 +514,18 @@ constexpr pipeline_recipe COMPOSITE_PIPELINE{
     {COMPOSITE_SHADER_FILE, FRAGMENT_ENTRY_POINT,
      SDL_SHADERCROSS_SHADERSTAGE_FRAGMENT, 2, 1, 5},
     &create_composite_pipeline,
+};
+
+// Vertex stage: nothing bound. Fragment stage: two uniform buffers (the post
+// constants and the snap palette) and four texture/sampler pairs - the scene,
+// plus depth, normal and material for the world-anchored palette dither.
+constexpr pipeline_recipe POST_PIPELINE{
+    "post",
+    {POST_SHADER_FILE, VERTEX_ENTRY_POINT, SDL_SHADERCROSS_SHADERSTAGE_VERTEX,
+     0},
+    {POST_SHADER_FILE, FRAGMENT_ENTRY_POINT,
+     SDL_SHADERCROSS_SHADERSTAGE_FRAGMENT, 2, 0, 4},
+    &create_post_pipeline,
 };
 
 enum class refresh_result { unchanged, rebuilt, failed };
@@ -613,6 +668,16 @@ std::optional<renderer> renderer::create(sdl_backend&        backend,
     if (!frame)
         return std::nullopt;
 
+    // The composite pass encodes to sRGB itself, which is only right on a
+    // plain UNORM swapchain - SDL's default. An _SRGB one would encode again.
+    const SDL_GPUTextureFormat swapchain =
+        backend.get_swapchain_texture_format();
+    if (swapchain == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB ||
+        swapchain == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB)
+        SDL_LogWarn(
+            SDL_LOG_CATEGORY_APPLICATION,
+            "renderer: swapchain is sRGB; output will be encoded twice");
+
     renderer r(std::move(*targets), std::move(*frame));
     r.m_shared_header_stamp = shared_header_write_time();
 
@@ -625,7 +690,9 @@ std::optional<renderer> renderer::create(sdl_backend&        backend,
                          {}) == refresh_result::failed ||
         refresh_pipeline(backend, r.m_gbuffer, COMPOSITE_PIPELINE,
                          r.m_composite_shaders, r.m_composite_pipeline,
-                         {}) == refresh_result::failed)
+                         {}) == refresh_result::failed ||
+        refresh_pipeline(backend, r.m_gbuffer, POST_PIPELINE, r.m_post_shaders,
+                         r.m_post_pipeline, {}) == refresh_result::failed)
         return std::nullopt;
 
     r.m_sprite_sampler  = create_point_sampler(backend);
@@ -669,10 +736,14 @@ bool renderer::reload_shaders(sdl_backend& backend)
     const refresh_result composite =
         refresh_pipeline(backend, m_gbuffer, COMPOSITE_PIPELINE,
                          m_composite_shaders, m_composite_pipeline, options);
+    const refresh_result post =
+        refresh_pipeline(backend, m_gbuffer, POST_PIPELINE, m_post_shaders,
+                         m_post_pipeline, options);
 
     if (mesh == refresh_result::unchanged &&
         sprite == refresh_result::unchanged &&
-        composite == refresh_result::unchanged)
+        composite == refresh_result::unchanged &&
+        post == refresh_result::unchanged)
         SDL_Log("Shader reload: no shader files changed");
     if (mesh == refresh_result::rebuilt)
         SDL_Log("Reloaded mesh pipeline");
@@ -680,10 +751,13 @@ bool renderer::reload_shaders(sdl_backend& backend)
         SDL_Log("Reloaded sprite pipeline");
     if (composite == refresh_result::rebuilt)
         SDL_Log("Reloaded composite pipeline");
+    if (post == refresh_result::rebuilt)
+        SDL_Log("Reloaded post pipeline");
 
     return mesh == refresh_result::rebuilt ||
            sprite == refresh_result::rebuilt ||
-           composite == refresh_result::rebuilt;
+           composite == refresh_result::rebuilt ||
+           post == refresh_result::rebuilt;
 }
 
 void renderer::begin_frame(sdl_backend& backend, imgui_overlay& overlay,
@@ -691,9 +765,6 @@ void renderer::begin_frame(sdl_backend& backend, imgui_overlay& overlay,
                            float delta_seconds)
 {
     overlay.new_frame();
-    overlay.draw_fps();
-    overlay.draw_gbuffer_view(m_gbuffer_view);
-    overlay.draw_pixel_art(m_pixel_art);
 
     // The window's size rather than the swapchain's, which is only known once
     // draw() acquires it; the two match outside the frame a resize lands in.
@@ -702,6 +773,44 @@ void renderer::begin_frame(sdl_backend& backend, imgui_overlay& overlay,
     camera_update(m_camera, focus, input, delta_seconds,
                   static_cast<float>(window_width),
                   static_cast<float>(window_height));
+}
+
+void renderer::draw_post(sdl_backend& backend, SDL_GPURenderPass* pass) const
+{
+    backend.bind_graphics_pipeline(pass, m_post_pipeline.get());
+
+    // Slot order matches the registers declared in post.hlsl.
+    SDL_GPUSampler* const              sampler    = m_gbuffer_sampler.get();
+    const SDL_GPUTextureSamplerBinding bindings[] = {
+        {m_gbuffer.scene(), sampler},
+        {m_gbuffer.depth(), sampler},
+        {m_gbuffer.normal(), sampler},
+        {m_gbuffer.material(), sampler},
+    };
+    backend.bind_fragment_samplers(pass, 0, bindings, SDL_arraysize(bindings));
+    backend.draw_primitives(pass, FULLSCREEN_TRIANGLE_VERTEX_COUNT, 1, 0, 0);
+}
+
+uint32_t renderer::pack_palette(const assets& asset_store)
+{
+    if (!m_tonemap.palette_snap)
+        return 0;
+    const palette_data* palette = asset_store.get_palette(m_tonemap.palette);
+    if (!palette)
+        return 0;
+
+    // Converted only when the selection changes: OKLab needs cube roots, and
+    // the palette is the same every frame.
+    if (m_tonemap.palette != m_packed_palette) {
+        for (uint32_t i = 0; i < palette->count(); ++i) {
+            const float3 srgb           = palette->color(i);
+            m_palette_constants.srgb[i] = float4::from(srgb, 1.0f);
+            m_palette_constants.oklab[i] =
+                float4::from(linear_to_oklab(srgb_to_linear(srgb)), 0.0f);
+        }
+        m_packed_palette = m_tonemap.palette;
+    }
+    return palette->count();
 }
 
 void renderer::draw_composite(sdl_backend&       backend,
@@ -938,37 +1047,64 @@ bool renderer::draw(sdl_backend& backend, imgui_overlay& overlay,
 
     backend.end_render_pass(render_pass);
 
-    // ---- Composite pass: lights the G-buffer into the swapchain, then the
-    // overlay. -------------------------------------------------------------
+    // ---- Composite pass: lights the G-buffer into the HDR scene target. -----
     const light_environment& environment = list.environment;
 
     composite_constants composite{};
     composite.inverse_view_projection = m_camera.view_projection.inverse();
-    composite.background              = BACKGROUND_COLOR;
-    composite.ambient_sky    = float4::from(environment.ambient_sky, 0.0f);
-    composite.ambient_ground = float4::from(environment.ambient_ground, 0.0f);
-    composite.view           = m_gbuffer_view;
-    composite.light_count    = lights.count;
-    // Pushed once for the command buffer; every composite draw below reads it.
+    composite.background              = srgb_to_linear(BACKGROUND_COLOR);
+    composite.ambient_sky =
+        float4::from(srgb_to_linear(environment.ambient_sky), 0.0f);
+    composite.ambient_ground =
+        float4::from(srgb_to_linear(environment.ambient_ground), 0.0f);
+    composite.view        = m_gbuffer_view;
+    composite.light_count = lights.count;
     backend.push_fragment_uniform_data(cmd_buf, 0, &composite,
                                        sizeof(composite));
     backend.push_fragment_uniform_data(cmd_buf, 1, &m_pixel_art,
                                        sizeof(m_pixel_art));
 
+    // The full-screen triangle overwrites every pixel, so no target's old
+    // contents are ever loaded, here or in the post pass.
+    SDL_GPUColorTargetInfo scene_target{};
+    scene_target.texture  = m_gbuffer.scene();
+    scene_target.load_op  = SDL_GPU_LOADOP_DONT_CARE;
+    scene_target.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPURenderPass* composite_pass =
+        backend.begin_render_pass(cmd_buf, &scene_target, 1, nullptr);
+    draw_composite(backend, composite_pass);
+    backend.end_render_pass(composite_pass);
+
+    // ---- Post pass: tonemaps the scene into the swapchain, then the overlay.
+    post_constants post{};
+    post.inverse_view_projection = composite.inverse_view_projection;
+    post.cell_size = {m_pixel_art.pixel_size, m_pixel_art.pixel_size,
+                      m_pixel_art.pixel_size * m_pixel_art.depth_stretch, 0.0f};
+    post.exposure  = std::exp2(m_tonemap.exposure_ev);
+    post.tonemap   = static_cast<uint32_t>(m_tonemap.op);
+    post.agx_look  = static_cast<uint32_t>(m_tonemap.look);
+    post.view      = m_gbuffer_view;
+    post.palette_count  = pack_palette(asset_store);
+    post.palette_dither = m_tonemap.palette_dither;
+    post.output_dither  = m_tonemap.output_dither;
+    // Pushed once for the command buffer: the swapchain draw and the
+    // screenshot's draw below both read it.
+    backend.push_fragment_uniform_data(cmd_buf, 0, &post, sizeof(post));
+    backend.push_fragment_uniform_data(cmd_buf, 1, &m_palette_constants,
+                                       sizeof(m_palette_constants));
+
     if (swapchain_texture) {
-        // The full-screen triangle overwrites every pixel, so the swapchain's
-        // old contents are never loaded.
         SDL_GPUColorTargetInfo swapchain_target{};
         swapchain_target.texture  = swapchain_texture;
         swapchain_target.load_op  = SDL_GPU_LOADOP_DONT_CARE;
         swapchain_target.store_op = SDL_GPU_STOREOP_STORE;
 
-        SDL_GPURenderPass* composite_pass =
+        SDL_GPURenderPass* post_pass =
             backend.begin_render_pass(cmd_buf, &swapchain_target, 1, nullptr);
-        draw_composite(backend, composite_pass);
+        draw_post(backend, post_pass);
         // Drawn last so the overlay always ends up on top of the scene.
-        overlay.render(cmd_buf, composite_pass);
-        backend.end_render_pass(composite_pass);
+        overlay.render(cmd_buf, post_pass);
+        backend.end_render_pass(post_pass);
     }
 
     if (!screenshot_path) {
@@ -976,8 +1112,8 @@ bool renderer::draw(sdl_backend& backend, imgui_overlay& overlay,
         return true;
     }
 
-    // The screenshot gets its own composite pass into an offscreen target of
-    // the swapchain's format (the pipeline is built for it), without the
+    // The screenshot gets its own post pass into an offscreen target of the
+    // swapchain's format (the pipeline is built for it), without the
     // overlay: the FPS counter would make every capture differ.
     const SDL_GPUTextureFormat format = backend.get_swapchain_texture_format();
     SDL_GPUTextureCreateInfo   capture_info{};
@@ -1003,7 +1139,7 @@ bool renderer::draw(sdl_backend& backend, imgui_overlay& overlay,
     capture_target.store_op = SDL_GPU_STOREOP_STORE;
     SDL_GPURenderPass* capture_pass =
         backend.begin_render_pass(cmd_buf, &capture_target, 1, nullptr);
-    draw_composite(backend, capture_pass);
+    draw_post(backend, capture_pass);
     backend.end_render_pass(capture_pass);
 
     const bool saved =

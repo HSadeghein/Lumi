@@ -9,9 +9,10 @@ namespace lumi {
 namespace {
 
 // Prefers the in-tree directory CMake baked in, so editing a shader takes
-// effect on the next reload without a rebuild re-staging it. Falls back to the
-// staged copy next to the executable whenever that path is not there - an
-// installed build, or the tree moved since it was compiled.
+// effect on the next reload without a rebuild re-staging it (and a prefab
+// saved from the editor lands in the project). Falls back to the staged copy
+// next to the executable whenever that path is not there - an installed
+// build, or the tree moved since it was compiled.
 std::string resolve_shader_dir(const char*        source_dir,
                                const std::string& staged_dir)
 {
@@ -43,6 +44,16 @@ std::string get_shader_dir()
                               get_base_path() + "shaders");
 #else
     return get_base_path() + "shaders";
+#endif
+}
+
+std::string get_prefab_dir()
+{
+#ifdef LUMI_PREFAB_SOURCE_DIR
+    return resolve_shader_dir(LUMI_PREFAB_SOURCE_DIR,
+                              get_base_path() + "prefabs");
+#else
+    return get_base_path() + "prefabs";
 #endif
 }
 

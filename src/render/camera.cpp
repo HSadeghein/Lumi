@@ -12,10 +12,13 @@ constexpr float PI = 3.14159265f;
 void camera_update_fly(camera& cam, const input_state& input,
                        float delta_seconds)
 {
-    cam.fly_yaw_degrees += input.mouse_delta_x * cam.fly_degrees_per_pixel;
-    cam.fly_pitch_degrees = std::clamp(
-        cam.fly_pitch_degrees - input.mouse_delta_y * cam.fly_degrees_per_pixel,
-        -89.0f, 89.0f);
+    if (cam.fly_captures_input || input.mouse_look_held) {
+        cam.fly_yaw_degrees += input.mouse_delta_x * cam.fly_degrees_per_pixel;
+        cam.fly_pitch_degrees =
+            std::clamp(cam.fly_pitch_degrees -
+                           input.mouse_delta_y * cam.fly_degrees_per_pixel,
+                       -89.0f, 89.0f);
+    }
 
     const float  yaw_radians   = cam.fly_yaw_degrees * (PI / 180.0f);
     const float  pitch_radians = cam.fly_pitch_degrees * (PI / 180.0f);
@@ -39,9 +42,10 @@ void camera_update_fly(camera& cam, const input_state& input,
         move += cam.up;
     if (input.fly_down)
         move -= cam.up;
+    const float speed = cam.fly_move_units_per_sec *
+                        (input.fly_fast ? cam.fly_fast_multiplier : 1.0f);
     if (move.length_squared() > 0.0f)
-        cam.fly_position +=
-            move.normalized() * cam.fly_move_units_per_sec * delta_seconds;
+        cam.fly_position += move.normalized() * speed * delta_seconds;
 
     cam.eye    = cam.fly_position;
     cam.target = cam.eye + forward;

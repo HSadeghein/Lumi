@@ -14,6 +14,10 @@ constexpr uint32_t RECORDING_VERSION = 1;
 
 static_assert(std::is_trivially_copyable_v<input_state>,
               "recordings store input_state as raw bytes");
+// scripts/make_input_recording.py writes this layout by hand.
+static_assert(sizeof(input_state) == 24,
+              "input_state changed size: update STEP_FORMAT in "
+              "scripts/make_input_recording.py");
 
 struct recording_header {
     char     tag[8];

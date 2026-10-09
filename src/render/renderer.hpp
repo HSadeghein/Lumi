@@ -18,7 +18,9 @@
 #include "render/render_list.hpp"
 #include "render/render_resources.hpp"
 #include "render/sdl_backend.hpp"
+#include "render/tonemap_settings.hpp"
 #include "shared/pixel_art.h"
+#include "shared/post_constants.h"
 
 namespace lumi {
 
@@ -41,8 +43,9 @@ struct sprite_run {
     uint32_t        count   = 0;
 };
 
-// Draws a render_list: geometry into the G-buffer, then a full-screen
-// composite pass that lights it into the swapchain. Owns every GPU object
+// Draws a render_list: geometry into the G-buffer, a full-screen composite
+// pass that lights it into an HDR scene target, and a post pass that
+// tonemaps that into the swapchain. Owns every GPU object
 // that drawing needs except the uploaded assets (render_resources).
 //
 // The renderer never sees the simulation. Everything it draws arrives as pure
@@ -75,14 +78,16 @@ class renderer {
     //
     // Split from draw() so the caller can build UI in between - the light
     // editor's gizmos, which need ImGui running and this frame's camera.
+    //
     void begin_frame(sdl_backend& backend, imgui_overlay& overlay,
                      const camera_focus& focus, const input_state& input,
                      float delta_seconds);
 
     // Renders the frame begin_frame() started, from `list`: uploads the
     // boxes, mesh draws, sprites and lights it carries, draws the geometry
-    // into the G-buffer through the camera placed there, and lights it into
-    // the swapchain with a full-screen composite pass, the overlay on top.
+    // into the G-buffer through the camera placed there, lights it into the
+    // HDR scene target, and tonemaps that into the swapchain with the overlay
+    // on top.
     //
     // With `screenshot_path`, the frame is also written to that PNG without
     // the overlay (see render/screenshot.hpp); this stalls until the GPU
@@ -98,12 +103,29 @@ class renderer {
     [[nodiscard]] camera&       view_camera() { return m_camera; }
     [[nodiscard]] const camera& view_camera() const { return m_camera; }
 
+    // How the post pass tonemaps the scene; see tonemap_settings. Mutable so
+    // the app can apply command-line choices.
+    [[nodiscard]] tonemap_settings& tonemap() { return m_tonemap; }
+
+    // Debug-view and pixel-art settings, edited by the tools window.
+    [[nodiscard]] uint32_t&            gbuffer_view() { return m_gbuffer_view; }
+    [[nodiscard]] pixel_art_constants& pixel_art() { return m_pixel_art; }
+
    private:
     renderer(gbuffer&& targets, frame_state&& frame);
 
     // Records the composite pass's full-screen draw into `pass`, lit with the
     // constants already pushed for this command buffer.
     void draw_composite(sdl_backend& backend, SDL_GPURenderPass* pass) const;
+
+    // Records the post pass's full-screen draw into `pass`, with the post and
+    // palette constants already pushed for this command buffer.
+    void draw_post(sdl_backend& backend, SDL_GPURenderPass* pass) const;
+
+    // Fills m_palette_constants for the selected palette when it changed and
+    // returns how many colours to snap to: 0 when snapping is off or the
+    // palette is missing.
+    uint32_t pack_palette(const assets& asset_store);
 
     // What the geometry pass writes and the composite pass reads: albedo,
     // emissive, material id, normal and depth, recreated to match the window.
@@ -131,10 +153,14 @@ class renderer {
     gpu_graphics_pipeline m_sprite_pipeline;
     pipeline_shaders      m_sprite_shaders;
     // Full-screen pass that reads the G-buffer, lights it with the frame's
-    // lights and writes the swapchain, or shows one target on its own per
-    // m_gbuffer_view.
+    // lights and writes the HDR scene target, or shows one target on its own
+    // per m_gbuffer_view.
     gpu_graphics_pipeline m_composite_pipeline;
     pipeline_shaders      m_composite_shaders;
+    // Full-screen pass that tonemaps the scene target into the swapchain;
+    // see post.hlsl.
+    gpu_graphics_pipeline m_post_pipeline;
+    pipeline_shaders      m_post_shaders;
 
     // Nearest-neighbour, clamped: pixel art stays crisp at any scale and a
     // frame never samples its neighbour on the sheet.
@@ -161,6 +187,11 @@ class renderer {
         .edge_strength = 0.18f,
         .depth_stretch = 1.0f,
     };
+    tonemap_settings m_tonemap{};
+    // The snap palette as the post pass reads it, and which assets palette it
+    // was packed from, so it is only converted again when that changes.
+    palette_constants m_palette_constants{};
+    palette_handle    m_packed_palette{};
     // Newest write time across the shared CPU/GPU headers. Every shader can
     // #include them, so a change there makes all stages stale at once.
     int64_t m_shared_header_stamp = 0;

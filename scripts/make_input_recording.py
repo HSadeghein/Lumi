@@ -17,14 +17,15 @@ in src/input/input_recording.cpp; keep FIELDS in input_state's order.
 import struct
 import sys
 
-# input_state's fields, in declaration order: 12 bools, padding, 2 floats.
+# input_state's fields, in declaration order: 12 bools, 2 floats (mouse
+# delta), 2 bools (mouse_look_held, fly_fast), 2 bytes of tail padding.
 FIELDS = [
     "quit_requested", "move_left", "move_right", "jump_pressed", "jump_held",
     "escape_pressed", "reload_shaders_pressed", "free_camera_toggled",
     "fly_forward", "fly_backward", "fly_up", "fly_down",
 ]
-STEP_FORMAT = "<" + "?" * len(FIELDS) + "ff"  # 12 bools, then two floats
-STEP_SIZE = struct.calcsize(STEP_FORMAT)      # 20, matching sizeof(input_state)
+STEP_FORMAT = "<" + "?" * len(FIELDS) + "ff??2x"
+STEP_SIZE = struct.calcsize(STEP_FORMAT)  # 24, matching sizeof(input_state)
 
 ACTIONS = {
     "left": "move_left",
@@ -63,7 +64,8 @@ def main():
         out.write(b"LUMIINPT")
         out.write(struct.pack("<III", 1, STEP_SIZE, len(steps)))
         for state in steps:
-            out.write(struct.pack(STEP_FORMAT, *(state[f] for f in FIELDS), 0.0, 0.0))
+            out.write(struct.pack(STEP_FORMAT, *(state[f] for f in FIELDS),
+                                  0.0, 0.0, False, False))
     print(f"wrote {len(steps)} steps to {sys.argv[1]}")
     return 0
 

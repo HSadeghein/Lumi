@@ -89,12 +89,15 @@ bool gbuffer::create_targets(sdl_backend& backend, Uint32 width, Uint32 height)
                                         COLOR_TARGET_USAGE, width, height)};
     m_material = {device, create_target(backend, GBUFFER_MATERIAL_FORMAT,
                                         COLOR_TARGET_USAGE, width, height)};
+    m_scene    = {device, create_target(backend, SCENE_COLOR_FORMAT,
+                                        COLOR_TARGET_USAGE, width, height)};
     m_normal   = {device, create_target(backend, GBUFFER_NORMAL_FORMAT,
                                         COLOR_TARGET_USAGE, width, height)};
     m_depth    = {device, create_target(backend, m_depth_format,
                                         DEPTH_TARGET_USAGE, width, height)};
 
-    if (!m_albedo || !m_emissive || !m_material || !m_normal || !m_depth) {
+    if (!m_albedo || !m_emissive || !m_material || !m_normal || !m_depth ||
+        !m_scene) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "gbuffer: failed to create %ux%u targets: %s", width,
                      height, SDL_GetError());
@@ -102,6 +105,7 @@ bool gbuffer::create_targets(sdl_backend& backend, Uint32 width, Uint32 height)
         m_emissive.reset();
         m_material.reset();
         m_normal.reset();
+        m_scene.reset();
         m_depth.reset();
         m_width  = 0;
         m_height = 0;

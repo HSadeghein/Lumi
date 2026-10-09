@@ -4,6 +4,8 @@
 #include <optional>
 #include <string>
 
+#include "core/tonemap_operator.hpp"
+
 // How this run was asked to behave, from the command line. The defaults are a
 // normal interactive session; every flag exists so a script (or an AI agent)
 // can run the game unattended and check what it did. See CLAUDE.md.
@@ -15,6 +17,10 @@ struct app_options {
     bool fixed_frame = false;
     // Create the window hidden.
     bool hidden = false;
+    // Start in Edit mode (frozen world, free camera) even for a --frames or
+    // --replay run, which otherwise start playing. Interactive runs always
+    // start in Edit.
+    bool edit = false;
     // Print average per-system and per-pass timings as JSON on exit.
     bool bench = false;
     // Write the final frame to this PNG (scene only, no debug overlay).
@@ -23,6 +29,15 @@ struct app_options {
     std::string record_path;
     // Feed the simulation from this recording instead of the keyboard.
     std::string replay_path;
+
+    // Tonemap overrides; unset keeps the renderer's defaults. Names are those
+    // in core/tonemap_operator.hpp.
+    std::optional<lumi::tonemap_operator> tonemap;
+    std::optional<lumi::agx_look>         look;
+    std::optional<float>                  exposure_ev;
+    // Snap to the palette loaded under this name (a file in art/palettes
+    // without its .hex extension). Checked once palettes are loaded.
+    std::string palette;
 };
 
 // Parses argv. Prints usage and returns empty on --help or a malformed

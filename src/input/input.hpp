@@ -32,6 +32,13 @@ struct input_state {
     // free camera is active; zero otherwise.
     float mouse_delta_x = 0.0f;
     float mouse_delta_y = 0.0f;
+    // Right mouse button held: mouse look for a free camera that does not
+    // capture the mouse. Level state, so it survives across frames.
+    bool mouse_look_held = false;
+    // Shift, held: the free camera flies faster (camera::fly_fast_multiplier).
+    // Sits in what was padding, so sizeof(input_state) and recordings made
+    // before it existed are unchanged.
+    bool fly_fast = false;
 };
 
 // Clears the flags consumed once per rendered frame (window/app level).
