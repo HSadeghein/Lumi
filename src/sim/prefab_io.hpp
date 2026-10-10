@@ -38,6 +38,7 @@ inline constexpr std::string_view PREFAB_EXTENSION = ".prefab";
 struct prefab_asset_names {
     std::span<const std::string> textures{};
     std::span<const std::string> meshes{};
+    std::span<const std::string> particle_effects{};
 };
 
 // `p` as prefab file text, every field of every present component written

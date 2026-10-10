@@ -1,0 +1,33 @@
+# torch_smoke.particle - lit, sorted smoke rising off the torch: it takes the
+# sun, the lamps and the flame's own particle light.
+
+# Emission
+emission.rate = 10
+
+# Birth
+lifetime = 2.5 4
+speed = 15 30
+shape = sphere
+shape_size = 6 0 0
+direction = 0 1 0
+spread_degrees = 20
+lane_locked = true
+rotation_degrees = 0 360
+
+# Over life
+color = 0.35 0.33 0.32 0.55
+color.gradient = 0: 1 1 1 0, 0.15: 1 1 1 1, 1: 1 1 1 0
+size = 18 28
+size.curve = 0: 0.5, 1: 2
+rotation_speed = -30 30
+drag = 0.3
+noise_strength = 30
+
+# Forces
+gravity = 0 15 0
+noise_frequency = 0.01
+
+# Look
+blend = alpha
+soft_fade = 24
+lit = true

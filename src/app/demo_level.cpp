@@ -4,6 +4,7 @@
 
 #include <SDL3/SDL.h>
 
+#include "assets/particle_effect_io.hpp"
 #include "platform/platform.hpp"
 
 namespace lumi {
@@ -126,6 +127,44 @@ constexpr scenery_box PLATFORM_BOXES[] = {
     {{1950.0f, 0.0f, -12.0f}, {160.0f, 72.0f, 48.0f}, PLATFORM_COLOR},
 };
 
+// GPU particle showcase, one of each kind of effect (assets/particles). An
+// emitter is placed at a point, like a light; its effect file says the rest.
+struct demo_emitter {
+    const char* effect;
+    float3      position;
+};
+constexpr demo_emitter DEMO_EMITTERS[] = {
+    // A torch on the first ledge: flame, embers and lit smoke.
+    {"torch_flame", {355.0f, 56.0f, 12.0f}},
+    {"torch_embers", {355.0f, 60.0f, 12.0f}},
+    {"torch_smoke", {355.0f, 76.0f, 12.0f}},
+    // Sparks off the floor between the ledges, bouncing on it.
+    {"sparks", {740.0f, 0.0f, 12.0f}},
+    // Fireflies over the gap after the third ledge.
+    {"fireflies", {1130.0f, 110.0f, 0.0f}},
+    // Debris thrown up off the fourth ledge, lit and shadowed.
+    {"debris", {1310.0f, 70.0f, 12.0f}},
+    // A ring of wisps held in orbit by the force fields below.
+    {"wisps", {1780.0f, 190.0f, 12.0f}},
+};
+
+// The wisps' fields, on force-field layer 1 (their effect listens to it): a
+// vortex spins them, an attractor keeps them from drifting off.
+constexpr float3               WISP_CENTRE{1780.0f, 190.0f, 12.0f};
+constexpr particle_force_field WISP_VORTEX{
+    .type      = force_field_type::vortex,
+    .strength  = 900.0f,
+    .radius    = 220.0f,
+    .direction = {0.0f, 0.0f, 1.0f},
+    .layer     = 1,
+};
+constexpr particle_force_field WISP_ATTRACTOR{
+    .type     = force_field_type::attractor,
+    .strength = 700.0f,
+    .radius   = 260.0f,
+    .layer    = 1,
+};
+
 // The level's entity types, registered once and spawned by handle.
 struct demo_prefabs {
     prefab_handle floor;
@@ -203,6 +242,12 @@ void spawn_demo_level(world& w, assets& asset_store)
 
     const demo_prefabs kinds = register_demo_prefabs(w.prefabs, asset_store);
 
+    // After the textures (an effect may name one), before the emitters.
+    const size_t effects =
+        load_particle_effects(asset_store, get_particle_dir());
+    SDL_Log("Loaded %zu particle effect(s) from '%s'", effects,
+            get_particle_dir().c_str());
+
     spawn_prefab(w, kinds.floor, FLOOR_POSITION);
     for (const scenery_box& box : BACKDROP_BOXES)
         spawn_scenery(w, kinds.building, box);
@@ -210,6 +255,21 @@ void spawn_demo_level(world& w, assets& asset_store)
         spawn_scenery(w, kinds.ledge, box);
     spawn_prefab(w, kinds.lamp, LAMP_POSITION);
     spawn_prefab(w, kinds.hero, PLAYER_POSITION);
+
+    // Effects that did not load are skipped, not spawned as empty emitters.
+    for (const demo_emitter& emitter : DEMO_EMITTERS) {
+        const particle_effect_handle effect =
+            asset_store.find_particle_effect(emitter.effect);
+        if (effect.valid())
+            spawn_particle_emitter(w, emitter.position, effect);
+        else
+            SDL_Log("No particle effect '%s'", emitter.effect);
+    }
+    for (const particle_force_field& field : {WISP_VORTEX, WISP_ATTRACTOR}) {
+        const entt::entity entity = w.registry.create();
+        w.registry.emplace<transform>(entity, WISP_CENTRE, float3{});
+        w.registry.emplace<particle_force_field>(entity, field);
+    }
 }
 
 }  // namespace lumi

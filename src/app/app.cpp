@@ -15,6 +15,7 @@
 #include "platform/sdl_input.hpp"
 #include "sim/extract_render_list.hpp"
 #include "sim/schedule.hpp"
+#include "sim/systems.hpp"
 
 namespace {
 
@@ -152,6 +153,19 @@ bool apply_tonemap_options(const app_options&      options,
     return true;
 }
 
+// Copies each particle effect's emission - the part the fixed-step
+// simulation runs - into the world, which cannot see the asset store. Cheap
+// enough to redo on every edit.
+void sync_particle_emissions(lumi::world& w, const lumi::assets& asset_store)
+{
+    const size_t count = std::min<size_t>(asset_store.particle_effect_count(),
+                                          lumi::MAX_PARTICLE_EFFECTS);
+    for (size_t i = 0; i < count; ++i)
+        w.particle_emissions[i] =
+            asset_store.get_particle_effect({static_cast<uint32_t>(i)})
+                ->emission;
+}
+
 // An interactive session opens in Edit, like Unity. Unattended runs (a frame
 // limit or a replay) exist to watch the game, so they start playing unless
 // --edit asks otherwise.
@@ -201,6 +215,10 @@ std::optional<app> app::create(const app_options& options)
 
     if (!apply_tonemap_options(options, asset_store, renderer->tonemap()))
         return std::nullopt;
+    if (options.cascades)
+        renderer->shadows().cascade_count = *options.cascades;
+    if (options.view)
+        renderer->gbuffer_view() = *options.view;
 
     SDL_Log("Using GPU driver: %s", backend->get_device_driver());
     return app(options, std::move(*backend), std::move(*overlay),
@@ -219,6 +237,7 @@ app::app(const app_options& options, lumi::sdl_backend&& backend,
       m_resources(std::move(resources)),
       m_renderer(std::move(renderer)),
       m_prefab_browser(lumi::get_prefab_dir()),
+      m_particle_editor(lumi::get_particle_dir()),
       m_play_mode(!starts_in_edit_mode(options)),
       m_world(std::move(world))
 {}
@@ -282,6 +301,9 @@ void app::draw_tools(lumi::camera& cam)
     if (m_overlay.begin_tab("Look")) {
         m_overlay.draw_pixel_art(m_renderer.pixel_art());
         m_overlay.draw_tonemap(m_renderer.tonemap(), m_assets);
+        m_overlay.draw_shadows(m_renderer.shadows(),
+                               m_renderer.last_shadow_stats());
+        m_overlay.draw_particles(m_renderer.particles());
         m_overlay.end_tab();
     }
     if (m_overlay.begin_tab("Scene")) {
@@ -291,7 +313,16 @@ void app::draw_tools(lumi::camera& cam)
     }
     if (m_overlay.begin_tab("Prefabs")) {
         m_prefab_browser.draw_panel(
-            m_world, cam, {m_assets.texture_names(), m_assets.mesh_names()});
+            m_world, cam,
+            {m_assets.texture_names(), m_assets.mesh_names(),
+             m_assets.particle_effect_names()});
+        m_overlay.end_tab();
+    }
+    if (m_overlay.begin_tab("Particles")) {
+        m_particle_editor.draw_panel(m_assets, m_world, cam,
+                                     m_renderer.last_particle_stats());
+        if (m_particle_editor.take_restart_request())
+            m_renderer.clear_particles();
         m_overlay.end_tab();
     }
     m_overlay.end_tools();
@@ -366,6 +397,13 @@ int app::run()
         if (m_play_mode.editing() && replay.empty())
             accumulator = 0.0f;
 
+        // Emitters run what their effects say; an edit in the Particles tab
+        // must reach the simulation before this frame's steps.
+        if (m_assets.particle_effects_version() != m_synced_particle_effects) {
+            sync_particle_emissions(m_world, m_assets);
+            m_synced_particle_effects = m_assets.particle_effects_version();
+        }
+
         int steps = 0;
         while (accumulator >= FIXED_DELTA_SECONDS &&
                steps < MAX_STEPS_PER_FRAME) {
@@ -401,7 +439,7 @@ int app::run()
         const float alpha         = accumulator / FIXED_DELTA_SECONDS;
         const auto  extract_start = bench_clock::now();
         lumi::extract_render_list(m_world.registry, m_world.bounds,
-                                  m_world.ambient, alpha, m_render_list);
+                                  m_world.environment, alpha, m_render_list);
 
         m_renderer.begin_frame(m_backend, m_overlay, m_render_list.focus,
                                m_input, frame_delta_seconds);
@@ -422,8 +460,23 @@ int app::run()
         m_scene_editor.draw(m_world, cam, m_light_editor.hovering());
         m_prefab_browser.draw(m_world, cam, tools_open);
         draw_tools(cam);
-        lumi::extract_lighting(m_world.registry, m_world.ambient, alpha,
+        lumi::extract_lighting(m_world.registry, m_world.environment, alpha,
                                m_render_list);
+
+        // Edit mode freezes the simulation, particles included, unless the
+        // Particles tab keeps the emitters running so effects can be tuned
+        // in place. Positions are snapshotted first, so an emitter dragged
+        // by its gizmo does not draw a trail from where it last stood.
+        if (m_play_mode.editing() && steps == 0 &&
+            m_particle_editor.simulates_in_edit_mode()) {
+            const lumi::step_context step{sim_input, frame_delta_seconds};
+            lumi::snapshot_previous_system(m_world, step);
+            lumi::particle_emitter_system(m_world, step);
+        }
+        // The frame's particle spawns, fields and emitter lights, after the
+        // lights above (which that call rebuilds).
+        lumi::extract_particles(m_world, alpha, m_render_list);
+        lumi::clear_particle_spawns(m_world);
 
         const auto render_start = bench_clock::now();
         bench.extract_seconds += seconds_between(extract_start, render_start);

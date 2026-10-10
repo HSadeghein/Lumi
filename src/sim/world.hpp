@@ -20,15 +20,64 @@ struct world_bounds {
     float max_x = 0.0f;
 };
 
-// Light that reaches everything, from no particular light. Hemisphere
-// ambient: `sky` arrives from straight above and `ground` from straight
-// below, blended by each surface's normal.
 // Most entities one step may queue for destruction; see queue_destroy.
 inline constexpr uint32_t MAX_PENDING_DESTROYS = 256;
 
+// Most particle spawn batches one frame may queue (one per emitter per
+// step); see world::particle_spawns.
+inline constexpr uint32_t MAX_PARTICLE_SPAWN_BATCHES = 512;
+
+// Particles one emitter spawned over one simulation step, queued for the
+// renderer. `from`/`to` are the emitter's position at the step's start and
+// end; `step` counts the frame's steps from 0.
+struct particle_spawn_batch {
+    particle_effect_handle effect{};
+    float3                 from{};
+    float3                 to{};
+    uint32_t               count        = 0;
+    uint32_t               seed         = 0;
+    uint32_t               serial       = 0;
+    uint32_t               step         = 0;
+    float                  step_seconds = 0.0f;
+};
+
+// Light that reaches everything, from no particular light. Hemisphere
+// ambient: `sky` arrives from straight above and `ground` from straight
+// below, blended by each surface's normal. sRGB as picked.
 struct ambient_light {
     float3 sky{0.72f, 0.74f, 0.8f};
     float3 ground{0.26f, 0.24f, 0.22f};
+};
+
+// The sun: one directional light over the whole level, and the only light
+// that casts shadows. Aimed by two angles, the way a person places a sun;
+// extraction turns them into a direction (see sun_direction).
+struct sun_light {
+    // sRGB as picked, scaled by intensity.
+    float3 color{1.0f, 0.86f, 0.68f};
+    float  intensity = 1.6f;
+    // Compass bearing the sun stands at, in degrees around +y: 0 is in front
+    // of the play plane (+z, the camera's side), 90 to its right (+x).
+    float azimuth_degrees = 50.0f;
+    // Height above the horizon in degrees; 90 is straight overhead.
+    float elevation_degrees = 40.0f;
+    bool  cast_shadows      = true;
+};
+
+// The sky, drawn wherever no geometry is: a gradient from the horizon up to
+// the zenith, the ground colour below the horizon, and the sun's disk and
+// glow on top. sRGB as picked.
+struct sky_colors {
+    float3 zenith{0.24f, 0.36f, 0.62f};
+    float3 horizon{0.86f, 0.70f, 0.56f};
+    float3 ground{0.16f, 0.15f, 0.16f};
+};
+
+// Level-wide lighting that belongs to no entity.
+struct world_environment {
+    ambient_light ambient{};
+    sun_light     sun{};
+    sky_colors    sky{};
 };
 
 // The entity store plus the level-wide data every system needs. `registry` is
@@ -39,9 +88,9 @@ struct ambient_light {
 // never sees it, and only extract_render_list() reads it to produce a
 // render_list.
 struct world {
-    entt::registry registry{};
-    world_bounds   bounds{};
-    ambient_light  ambient{};
+    entt::registry    registry{};
+    world_bounds      bounds{};
+    world_environment environment{};
 
     // Entity types the level and systems spawn from; see spawn_prefab.
     prefab_library prefabs{};
@@ -50,6 +99,26 @@ struct world {
     // rather than allocated per step; it only grows when the level gains
     // solids.
     std::vector<transform> solid_scratch{};
+
+    // The part of every particle effect the simulation runs - when and how
+    // many to spawn - indexed by effect handle. Copied in from the asset
+    // store by the app whenever effects load or change; sim cannot see
+    // assets, and does not need the rest of an effect.
+    std::array<particle_emission, MAX_PARTICLE_EFFECTS> particle_emissions{};
+
+    // This frame's particle spawns, appended by particle_emitter_system each
+    // step, read by extract_particles and emptied by clear_particle_spawns
+    // once per frame. Fixed-size, so queuing never allocates; batches past
+    // the end are dropped (and counted).
+    std::array<particle_spawn_batch, MAX_PARTICLE_SPAWN_BATCHES>
+             particle_spawns{};
+    uint32_t particle_spawn_count   = 0;
+    uint32_t particle_spawn_dropped = 0;
+    // Steps and seconds simulated since the last clear, and the particle
+    // clock (wrapped to keep float precision), for the GPU particles.
+    uint32_t particle_steps   = 0;
+    float    particle_seconds = 0.0f;
+    float    particle_time    = 0.0f;
 
     // Entities to destroy at the end of the current step. Filled by
     // queue_destroy, emptied by flush_destroy_queue; fixed-size so queuing
@@ -63,6 +132,10 @@ struct world {
 // any view still iterating. Returns false, queuing nothing, when the queue is
 // full; raise MAX_PENDING_DESTROYS if that ever happens.
 bool queue_destroy(world& w, entt::entity entity);
+
+// Empties this frame's particle spawns once extract_particles has handed
+// them to the render list. The app calls it once per frame.
+void clear_particle_spawns(world& w);
 
 // Destroys everything queue_destroy collected. simulate() calls this once at
 // the end of every step; nothing else should need to.
@@ -79,6 +152,9 @@ prefab make_box_prefab(const float3& size, const float4& color,
                        surface_material material = surface_material::lit);
 prefab make_player_prefab(const float3& size, const float4& color);
 prefab make_light_prefab(const light& light);
+//   particle emitter: a zero-size transform carrying a particle_emitter of
+//   `effect`, with a previous_transform so a moved emitter trails smoothly.
+prefab make_particle_emitter_prefab(particle_effect_handle effect);
 
 // Spawns a fully-specified box: position/size in world units, its colour,
 // whether it blocks movement, and how its surface is drawn.
@@ -94,6 +170,10 @@ entt::entity spawn_player(world& w, const float3& position, const float3& size,
 // Spawns a standalone light at `position`: an entity with a zero-size
 // transform, so the light sits exactly there (plus the light's own offset).
 entt::entity spawn_light(world& w, const float3& position, const light& light);
+
+// Spawns a standalone particle emitter of `effect` at `position`.
+entt::entity spawn_particle_emitter(world& w, const float3& position,
+                                    particle_effect_handle effect);
 
 // Makes an existing entity a light source as well, carried along wherever it
 // moves; see the light component for where on it the light sits.

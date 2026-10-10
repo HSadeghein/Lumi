@@ -4,6 +4,9 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "core/shadow_cascades.hpp"
+#include "shared/composite_constants.h"
+
 namespace {
 
 constexpr const char* USAGE =
@@ -22,7 +25,10 @@ constexpr const char* USAGE =
     "  --look NAME          AgX look: base, golden, punchy\n"
     "  --exposure EV        exposure in stops (0 = unchanged)\n"
     "  --palette NAME       snap to art/palettes/NAME.hex\n"
-    "  --help               show this text\n";
+    "  --cascades N         sun shadow cascades, 0 (off) to 4\n"
+    "  --view N             start in G-buffer view N (0 final, 7 particle\n"
+    "                       light, 8 particle overdraw; see the View tab)\n"
+    "  --help              show this text\n";
 
 // Index of `name` in `names`, or -1 if it is missing or not there.
 int find_name(const char* name, const char* const* names, uint32_t count)
@@ -110,6 +116,28 @@ std::optional<app_options> parse_app_options(int argc, char** argv)
                 return std::nullopt;
             }
             options.exposure_ev = n;
+        } else if (std::strcmp(arg, "--cascades") == 0) {
+            const char* count = value();
+            char*       end   = nullptr;
+            const long  n     = count ? std::strtol(count, &end, 10) : -1;
+            if (!count || *end != '\0' || n < 0 ||
+                n > static_cast<long>(lumi::MAX_SHADOW_CASCADES)) {
+                std::fprintf(stderr, "--cascades needs a number from 0 to %u\n",
+                             lumi::MAX_SHADOW_CASCADES);
+                return std::nullopt;
+            }
+            options.cascades = static_cast<uint32_t>(n);
+        } else if (std::strcmp(arg, "--view") == 0) {
+            const char* index = value();
+            char*       end   = nullptr;
+            const long  n     = index ? std::strtol(index, &end, 10) : -1;
+            if (!index || *end != '\0' || n < 0 ||
+                n >= static_cast<long>(GBUFFER_VIEW_COUNT)) {
+                std::fprintf(stderr, "--view needs a number from 0 to %u\n",
+                             GBUFFER_VIEW_COUNT - 1);
+                return std::nullopt;
+            }
+            options.view = static_cast<uint32_t>(n);
         } else if (std::strcmp(arg, "--palette") == 0) {
             const char* name = value();
             if (!name) {

@@ -33,6 +33,8 @@ enum class field_type : uint32_t {
     texture,
     mesh,
     sprite_clip,
+    particle_effect,
+    force_field_type,
 };
 
 // One authored field of a component: where it is and how to read it.

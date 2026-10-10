@@ -25,7 +25,7 @@ struct snapshot_entry {
 // are authoring data that play never changes.
 struct world_snapshot {
     world_bounds              bounds{};
-    ambient_light             ambient{};
+    world_environment         environment{};
     std::vector<entt::entity> entities{};
     // clang-format off
 // NOLINTNEXTLINE(bugprone-macro-parentheses): T is a type, it cannot be wrapped.

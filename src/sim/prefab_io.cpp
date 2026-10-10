@@ -88,6 +88,18 @@ void write_value(std::string& out, field_type type, const std::byte* field,
                 out, names.meshes,
                 reinterpret_cast<const mesh_handle*>(field)->index);
             break;
+        case field_type::particle_effect:
+            write_asset_name(
+                out, names.particle_effects,
+                reinterpret_cast<const particle_effect_handle*>(field)->index);
+            break;
+        case field_type::force_field_type: {
+            const uint32_t value = *reinterpret_cast<const uint32_t*>(field);
+            out += value < FORCE_FIELD_TYPE_COUNT
+                       ? FORCE_FIELD_TYPE_NAMES[value]
+                       : "?";
+            break;
+        }
         case field_type::sprite_clip: {
             const auto& clip = *reinterpret_cast<const sprite_clip*>(field);
             out += std::to_string(clip.row) + ' ' +
@@ -268,6 +280,18 @@ bool read_value(std::string_view values, field_type type, std::byte* field,
                    parse_asset(tokens[0], names.meshes,
                                reinterpret_cast<mesh_handle*>(field)->index,
                                error);
+        case field_type::particle_effect:
+            return expect(1) &&
+                   parse_asset(
+                       tokens[0], names.particle_effects,
+                       reinterpret_cast<particle_effect_handle*>(field)->index,
+                       error);
+        case field_type::force_field_type:
+            return expect(1) &&
+                   (parse_name(tokens[0], FORCE_FIELD_TYPE_NAMES,
+                               FORCE_FIELD_TYPE_COUNT,
+                               *reinterpret_cast<uint32_t*>(field)) ||
+                    bad("a force field type"));
         case field_type::sprite_clip: {
             if (!expect(5))
                 return false;

@@ -1,5 +1,6 @@
 #include "sim/extract_render_list.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace lumi {
@@ -49,13 +50,13 @@ float3 light_world_position(const transform& t, const light& l)
     return box_centre(t.position, t.size) + l.offset;
 }
 
-void extract_render_list(const entt::registry& registry,
-                         const world_bounds&   bounds,
-                         const ambient_light& ambient, float alpha,
+void extract_render_list(const entt::registry&    registry,
+                         const world_bounds&      bounds,
+                         const world_environment& environment, float alpha,
                          render_list& out)
 {
     out.clear();
-    extract_lighting(registry, ambient, alpha, out);
+    extract_lighting(registry, environment, alpha, out);
     // A view on a const registry has no storage to point at for a component
     // type that was never emplaced, and iterating it is not safe, hence the
     // `if (view)` guards below.
@@ -120,16 +121,118 @@ void extract_render_list(const entt::registry& registry,
     }
 }
 
-void extract_lighting(const entt::registry& registry,
-                      const ambient_light& ambient, float alpha,
+void extract_particles(const world& w, float alpha, render_list& out)
+{
+    out.particle_seconds = w.particle_seconds;
+    out.particle_time    = w.particle_time;
+
+    // A batch spawned in step k of N has lived through the N - 1 - k steps
+    // after it by the end of the frame.
+    for (uint32_t i = 0; i < w.particle_spawn_count; ++i) {
+        const particle_spawn_batch& batch = w.particle_spawns[i];
+        particle_spawn_draw         draw;
+        draw.effect        = batch.effect;
+        draw.position_from = batch.from;
+        draw.position_to   = batch.to;
+        draw.velocity =
+            batch.step_seconds > 0.0f
+                ? (batch.to - batch.from) * (1.0f / batch.step_seconds)
+                : float3{};
+        draw.count        = batch.count;
+        draw.seed         = batch.seed;
+        draw.serial       = batch.serial;
+        draw.step_seconds = batch.step_seconds;
+        draw.seconds_to_frame_end =
+            static_cast<float>(w.particle_steps - 1 - batch.step) *
+            batch.step_seconds;
+        out.particle_spawns.push_back(draw);
+    }
+
+    const entt::registry& registry = w.registry;
+    const auto            fields =
+        registry.view<const transform, const particle_force_field>();
+    if (fields) {
+        for (const auto& [entity, t, field] : fields.each()) {
+            if (!field.enabled)
+                continue;
+            force_field_draw draw;
+            draw.type      = field.type;
+            draw.centre    = box_centre(t.position, t.size);
+            draw.radius    = field.radius;
+            draw.direction = field.direction.normalized();
+            draw.strength  = field.strength;
+            draw.box_min   = t.position;
+            draw.box_max   = t.position + t.size;
+            draw.layer     = field.layer;
+            out.force_fields.push_back(draw);
+        }
+    }
+
+    // An effect's emitter light is an ordinary light at the emitter,
+    // wavering by a few incommensurate sines: smooth, never repeating
+    // visibly, and the same on every run.
+    const auto emitters =
+        registry.view<const transform, const particle_emitter>();
+    if (!emitters)
+        return;
+    for (const auto& [entity, t, emitter] : emitters.each()) {
+        if (!emitter.enabled || !emitter.effect.valid() ||
+            emitter.effect.index >= MAX_PARTICLE_EFFECTS)
+            continue;
+        const particle_emitter_light& l =
+            w.particle_emissions[emitter.effect.index].light;
+        if (!l.enabled)
+            continue;
+
+        const auto*  previous = registry.try_get<previous_transform>(entity);
+        const float3 position =
+            previous ? interpolated_position(t, *previous, alpha) : t.position;
+        const float phase =
+            static_cast<float>(entt::to_integral(entity)) * 1.7f;
+        const float x     = w.particle_time * l.flicker_speed + phase;
+        const float waver = (std::sin(x) * 0.5f + std::sin(x * 2.31f) * 0.3f +
+                             std::sin(x * 4.73f) * 0.2f);
+
+        light_draw draw;
+        draw.type      = light_type::point;
+        draw.position  = box_centre(position, t.size) + emitter.offset;
+        draw.color     = l.color;
+        draw.intensity = l.intensity * std::max(0.0f, 1.0f + l.flicker * waver);
+        draw.range     = l.range;
+        out.lights.push_back(draw);
+    }
+}
+
+float3 sun_direction(const sun_light& sun)
+{
+    constexpr float DEGREES_TO_RADIANS = 3.14159265f / 180.0f;
+    const float     azimuth   = sun.azimuth_degrees * DEGREES_TO_RADIANS;
+    const float     elevation = sun.elevation_degrees * DEGREES_TO_RADIANS;
+    // Towards the sun, then flipped: the light travels the other way.
+    const float3 to_sun{std::cos(elevation) * std::sin(azimuth),
+                        std::sin(elevation),
+                        std::cos(elevation) * std::cos(azimuth)};
+    return -to_sun.normalized();
+}
+
+void extract_lighting(const entt::registry&    registry,
+                      const world_environment& environment, float alpha,
                       render_list& out)
 {
     // Rebuilt from scratch on every call. The app calls this a second time
     // after the light editor has run, to pick up its edits in the same frame;
     // appending instead would draw every light twice.
     out.lights.clear();
-    out.environment.ambient_sky    = ambient.sky;
-    out.environment.ambient_ground = ambient.ground;
+    light_environment& env = out.environment;
+    env.ambient_sky        = environment.ambient.sky;
+    env.ambient_ground     = environment.ambient.ground;
+    env.sun_direction      = sun_direction(environment.sun);
+    env.sun_color          = environment.sun.color;
+    env.sun_intensity      = environment.sun.intensity;
+    env.sun_casts_shadow   = environment.sun.cast_shadows;
+    env.sky_zenith         = environment.sky.zenith;
+    env.sky_horizon        = environment.sky.horizon;
+    env.sky_ground         = environment.sky.ground;
 
     // Any entity with a light is a light source, whatever else it is. Placed
     // at the same interpolated position the entity itself is drawn at, so a

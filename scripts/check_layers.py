@@ -25,7 +25,7 @@ ALLOWED = {
     "sim": {"core", "input"},
     "platform": {"core", "input"},
     "render": {"core", "shared", "input", "assets", "platform"},
-    "editor": {"core", "shared", "input", "sim", "render"},
+    "editor": {"core", "shared", "input", "assets", "sim", "render"},
     "app": {"core", "shared", "input", "assets", "sim", "render", "editor",
             "platform", "app"},
 }

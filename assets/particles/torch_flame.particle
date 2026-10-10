@@ -1,0 +1,40 @@
+# torch_flame.particle - the flame of a torch: short-lived additive puffs that
+# light the scene around them, plus a flickering emitter light.
+
+# Emission
+emission.rate = 70
+emission.light.enabled = true
+emission.light.color = 1 0.62 0.3
+emission.light.intensity = 1.2
+emission.light.range = 240
+emission.light.flicker = 0.35
+emission.light.flicker_speed = 9
+
+# Birth
+lifetime = 0.35 0.6
+speed = 30 60
+shape = sphere
+shape_size = 5 0 0
+direction = 0 1 0
+spread_degrees = 15
+lane_locked = true
+
+# Over life
+color = 1 0.85 0.45 1
+color.gradient = 0: 1 0.95 0.7 1, 0.4: 1 0.55 0.15 0.9, 1: 0.6 0.1 0.02 0
+size = 10 16
+size.curve = 0: 0.6, 0.3: 1, 1: 0.2
+emission_intensity = 3
+light_intensity = 0.25
+light_radius = 90
+noise_strength = 120
+
+# Forces
+gravity = 0 40 0
+noise_frequency = 0.04
+noise_scroll = 40
+
+# Look
+blend = additive
+soft_fade = 8
+pixel_snap = true

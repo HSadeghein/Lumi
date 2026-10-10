@@ -7,6 +7,7 @@
 #include "core/handles.hpp"
 #include "core/light_type.hpp"
 #include "core/math.hpp"
+#include "core/particle_effect.hpp"
 #include "core/surface_material.hpp"
 
 namespace lumi {
@@ -142,6 +143,40 @@ struct player_animation_set {
     float apex_speed = 150.0f;
 };
 
+// Makes the entity emit GPU particles of `effect` from the centre of its
+// transform box plus `offset`, so an emitter can ride on anything: a torch is
+// this on a static entity, a trail this on the player. When and how many is
+// the effect's emission (in world::particle_emissions); particle_emitter_system
+// queues the spawns and the renderer does everything after.
+struct particle_emitter {
+    particle_effect_handle effect{};
+    bool                   enabled = true;
+    // Multiplies the effect's rate and bursts: 0.5 is half as dense.
+    float  rate_scale = 1.0f;
+    float3 offset{};
+    // Mixed with the entity, so two emitters of one effect differ.
+    uint32_t seed = 0;
+    // Runtime state, reset when spawned: where the emitter is in its cycle,
+    // and how many particles it has spawned - each particle's serial, which
+    // is what makes its random numbers repeat exactly on every run.
+    particle_emitter_clock clock{};
+    uint32_t               spawned = 0;
+};
+
+// Pushes the particles of every effect that listens to `layer` (an effect's
+// force_field_mask bit). Attractors and vortices act around the centre of
+// the entity's transform box within `radius`; wind and kill act inside the
+// box itself.
+struct particle_force_field {
+    force_field_type type     = force_field_type::attractor;
+    bool             enabled  = true;
+    float            strength = 200.0f;
+    float            radius   = 150.0f;
+    // Wind direction or vortex axis.
+    float3   direction{0.0f, 1.0f, 0.0f};
+    uint32_t layer = 0;
+};
+
 // Every component type, exactly once. A new component is added here as well
 // as defined above: the checks below run over this list, and tools that need
 // to walk all components (tests, an entity inspector, a prefab loader) expand
@@ -160,7 +195,9 @@ struct player_animation_set {
     X(mesh_sprite)             \
     X(sprite)                  \
     X(sprite_animation)        \
-    X(player_animation_set)
+    X(player_animation_set)    \
+    X(particle_emitter)        \
+    X(particle_force_field)
 // clang-format on
 
 // Components are plain values: copied with memcpy, no owned memory, no

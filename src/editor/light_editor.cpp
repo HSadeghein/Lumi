@@ -179,9 +179,26 @@ void light_editor::draw_panel(world& w, const camera& cam)
 {
     entt::entity& selected = m_selected;
 
+    world_environment& env = w.environment;
+
+    ImGui::SeparatorText("Sun");
+    ImGui::ColorEdit3("Sun colour", &env.sun.color.x);
+    ImGui::DragFloat("Sun intensity", &env.sun.intensity, 0.01f, 0.0f, 20.0f,
+                     "%.2f", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("Azimuth", &env.sun.azimuth_degrees, -180.0f, 180.0f,
+                       "%.0f deg", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("Elevation", &env.sun.elevation_degrees, 1.0f, 90.0f,
+                       "%.0f deg", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::Checkbox("Casts shadows", &env.sun.cast_shadows);
+
+    ImGui::SeparatorText("Sky");
+    ImGui::ColorEdit3("Zenith", &env.sky.zenith.x);
+    ImGui::ColorEdit3("Horizon", &env.sky.horizon.x);
+    ImGui::ColorEdit3("Below horizon", &env.sky.ground.x);
+
     ImGui::SeparatorText("Ambient");
-    ImGui::ColorEdit3("Sky", &w.ambient.sky.x);
-    ImGui::ColorEdit3("Ground", &w.ambient.ground.x);
+    ImGui::ColorEdit3("Sky", &env.ambient.sky.x);
+    ImGui::ColorEdit3("Ground", &env.ambient.ground.x);
 
     ImGui::SeparatorText("Lights");
     if (ImGui::Button("Add point light")) {

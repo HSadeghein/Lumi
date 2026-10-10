@@ -70,7 +70,8 @@ deterministic frame for frame. `scripts/check.ps1` runs it all.
 | Fixed 60 Hz timestep, clamped frame time, interpolation | **Done** - `app::run`, `previous_transform` |
 | Renderer decoupled from the simulation | **Done** - `render_list`, `extract_render_list` |
 | ECS | **Done, using EnTT** (replaces the hand-rolled sparse set first planned). Deferred destruction via `queue_destroy` |
-| Renderer | **Done**: deferred G-buffer, indirect mesh draws, instanced sprites, point lights, pixel-art material, shader hot reload |
+| Renderer | **Done**: deferred G-buffer, indirect mesh draws, instanced sprites, point lights, sun with cascaded shadow maps, procedural sky, pixel-art material, shader hot reload |
+| Particles | **Done**: GPU compute particles (emit, simulate, collision, sub-emitters, force fields, deterministic scan-built lists, bitonic alpha sort), particle light volume, solid/alpha/additive, `.particle` files and the Particles tab - see `docs/particles.md`. Next: bloom, a GPU stats readback |
 | Colour | **Done**: correct sRGB/linear pipeline, HDR scene target, post pass with exposure, AgX (base/golden/punchy), OKLab palette snap with world-anchored dither, banding dither. Next: colour-grading LUT, bloom, more curves (PBR Neutral) |
 | Entities | Player, boxes, sprites with animation, lights. Missing: lanes, hazards, health, lifetime |
 | Collision | AABB against static solids, bounds clamp, grounded. Missing: lane filter, triggers, one-way, swept |
@@ -138,6 +139,47 @@ the components is guaranteed rework.
 - [ ] Frame-time and per-system graphs from the `--bench` timings.
 - [ ] In-game record/replay controls (the file format already exists).
 
+### Phase 6 - Rendering
+
+- [ ] Cached level shadow map. The game camera is orthographic, so cascades
+      buy it little: every view depth wants the same texel density. The whole
+      level (~2400 units wide) fits one ~4096x2048 map at one texel per
+      screen pixel. Render static casters into it once - at load, and again
+      only when the sun or a static caster changes - then each frame draw
+      just the dynamic casters (player, moving objects) into a small map
+      around the camera and take the min of the two lookups. Near-zero
+      per-frame shadow cost and no cascade seams. Keep the current cascades
+      (`core/shadow_cascades.hpp`) for the free camera's perspective view.
+      Needs: a static/dynamic flag on draws in `render_list` (extraction
+      knows which entities have `velocity`), an invalidation rule for the
+      cache, and a test that a static-only edit re-renders it. Measure with
+      `--bench --cascades 0` vs `2` before and after.
+
+### Phase 7 - GPU particles
+
+Design: `docs/particles.md`. Particle state lives only on the GPU (compute
+emit/simulate, indirect draws); the sim only decides spawn counts, so it stays
+deterministic and testable headless. Every property is one track shape
+(range x two curves x per-particle random). Emissive particles light the
+scene through a camera-anchored light volume resolved to L1 SH, so each
+pixel's cost does not depend on particle count.
+
+- [x] Pool, dead/alive lists, emit, simulate, additive indirect draw;
+      `particle_emitter` component + `particle_emitter_system`; indirect
+      dispatch/draw wrappers in `sdl_backend`.
+- [x] Tracks: baked curves, `assets/particles/*.particle`, Particles tab
+      with live rebake.
+- [x] Shapes, forces, curl noise, lane lock, pixel snap.
+- [x] Light volume (fixed-point injection, SH resolve) in composite, plus the
+      Particle light and overdraw G-buffer views.
+- [x] Alpha blend with deterministic sort, lit particles, soft fade.
+- [x] Depth-buffer collision, sub-emitters, solid G-buffer particles, shadow
+      casting.
+- [x] Two `--fixed-frame` screenshots byte-identical; cost measured with
+      `--bench` (see the design doc - SDL_GPU has no per-pass GPU timers).
+- [ ] Bloom (Colour), so HDR emission reads as glow.
+- [ ] Alive-count readback for the Particles tab.
+
 ---
 
 ## Open decisions
@@ -148,3 +190,5 @@ the components is guaranteed rework.
    one machine and build; cross-machine is not guaranteed. *Affects 1-3.*
 3. **Art direction**: cardboard/diorama boxes vs sprite-heavy. Decides how
    much goes into the mesh path vs the sprite path.
+4. **Particles**: light volume Z slices are uniform (48 units) until Phase 2
+   defines lanes; pixel snap is per effect, off by default. *Affects Phase 2.*

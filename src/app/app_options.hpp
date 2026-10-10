@@ -38,6 +38,12 @@ struct app_options {
     // Snap to the palette loaded under this name (a file in art/palettes
     // without its .hex extension). Checked once palettes are loaded.
     std::string palette;
+    // Sun shadow cascades, 0..MAX_SHADOW_CASCADES; 0 turns shadows off.
+    // Unset keeps the renderer's default.
+    std::optional<uint32_t> cascades;
+    // Start in this G-buffer debug view (a GBUFFER_VIEW_* value, 0 = the
+    // final image), so a view can be screenshotted unattended.
+    std::optional<uint32_t> view;
 };
 
 // Parses argv. Prints usage and returns empty on --help or a malformed

@@ -43,8 +43,8 @@ void restore_component(world& w, const world_snapshot& snapshot,
 
 void capture_world(const world& w, world_snapshot& snapshot)
 {
-    snapshot.bounds  = w.bounds;
-    snapshot.ambient = w.ambient;
+    snapshot.bounds      = w.bounds;
+    snapshot.environment = w.environment;
 
     snapshot.entities.clear();
     for (const auto [entity] : w.registry.storage<entt::entity>()->each())
@@ -59,7 +59,7 @@ void restore_world(world& w, const world_snapshot& snapshot)
 {
     w.registry.clear();
     w.bounds                = snapshot.bounds;
-    w.ambient               = snapshot.ambient;
+    w.environment           = snapshot.environment;
     w.pending_destroy_count = 0;
 
     // The id the registry actually hands back may differ from the captured one

@@ -356,6 +356,58 @@ const std::string& assets::palette_name(palette_handle handle) const
 
 // ---- Misc -------------------------------------------------------------------
 
+// ---- Particle effects ---------------------------------------------------------
+
+particle_effect_handle assets::add_particle_effect(
+    const std::string& name, const particle_effect& effect)
+{
+    particle_effect_handle handle = find_particle_effect(name);
+    if (!handle.valid()) {
+        if (m_particle_effects.size() >= MAX_PARTICLE_EFFECTS) {
+            fprintf(stderr,
+                    "assets: particle effect pool full (max %zu), cannot add "
+                    "'%s'\n",
+                    MAX_PARTICLE_EFFECTS, name.c_str());
+            return {};
+        }
+        if (m_particle_effects.capacity() == 0) {
+            m_particle_effects.reserve(MAX_PARTICLE_EFFECTS);
+            m_particle_effect_names.reserve(MAX_PARTICLE_EFFECTS);
+        }
+        handle = particle_effect_handle{
+            static_cast<uint32_t>(m_particle_effects.size())};
+        m_particle_effects.emplace_back();
+        m_particle_effect_names.push_back(name);
+    }
+    m_particle_effects[handle.index] = effect;
+    mark_particle_effects_changed();
+    return handle;
+}
+
+particle_effect* assets::get_particle_effect(particle_effect_handle handle)
+{
+    return handle.index < m_particle_effects.size()
+               ? &m_particle_effects[handle.index]
+               : nullptr;
+}
+
+const particle_effect* assets::get_particle_effect(
+    particle_effect_handle handle) const
+{
+    return handle.index < m_particle_effects.size()
+               ? &m_particle_effects[handle.index]
+               : nullptr;
+}
+
+particle_effect_handle assets::find_particle_effect(
+    const std::string& name) const
+{
+    for (size_t i = 0; i < m_particle_effect_names.size(); ++i)
+        if (m_particle_effect_names[i] == name)
+            return particle_effect_handle{static_cast<uint32_t>(i)};
+    return {};
+}
+
 void assets::clear()
 {
     for (size_t i = 0; i < m_texture_count; ++i) {
@@ -387,6 +439,10 @@ void assets::clear()
         m_palette_names[i] = std::string();
     }
     m_palette_count = 0;
+
+    m_particle_effects.clear();
+    m_particle_effect_names.clear();
+    mark_particle_effects_changed();
 }
 
 }  // namespace lumi

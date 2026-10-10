@@ -6,8 +6,11 @@
 // two-triangle quad has along its diagonal.
 //
 // Fragment stage: reads the G-buffer back, lights it, and writes the linear
-// HDR scene target, which the post pass (post.hlsl) tonemaps to the screen. Every pixel gets hemisphere ambient plus each light in the
-// frame's light buffer; the debug views put a single target on screen instead.
+// HDR scene target, which the post pass (post.hlsl) tonemaps to the screen.
+// Every pixel gets hemisphere ambient, the sun (shadowed through the cascaded
+// shadow atlas) and each light in the frame's light buffer; pixels with no
+// geometry get the sky (sky.h). The debug views put a single target on screen
+// instead.
 //
 // Every target is bound as a texture/sampler pair in slot order, matching
 // renderer.cpp, and read through a point sampler so each pixel gets exactly
@@ -17,7 +20,10 @@
 #include "gbuffer_layout.h"
 #include "lighting.h"
 #include "material_ids.h"
+#include "particle_light.h"
 #include "pixel_art.h"
+#include "shadow_constants.h"
+#include "sky.h"
 
 Texture2D<float4> AlbedoTexture : register(t0, space2);
 SamplerState AlbedoSampler : register(s0, space2);
@@ -29,12 +35,27 @@ Texture2D<float4> NormalTexture : register(t3, space2);
 SamplerState NormalSampler : register(s3, space2);
 Texture2D<float> DepthTexture : register(t4, space2);
 SamplerState DepthSampler : register(s4, space2);
+// The sun's shadow atlas, read through a comparison sampler: each lookup
+// returns the filtered fraction of texels the point is in front of.
+Texture2D<float> ShadowTexture : register(t5, space2);
+SamplerComparisonState ShadowSampler : register(s5, space2);
 
-// Storage buffer slot 0, which SDL_GPU numbers after the five samplers above.
-LUMI_FRAGMENT_STRUCTURED_BUFFER(gpu_light, Lights, 5);
+// The particle light volume (particle_light.h): one L1 spherical harmonic
+// atlas per colour channel, each read through its own linear sampler.
+Texture2D<float4> ParticleLightR : register(t6, space2);
+SamplerState ParticleLightSamplerR : register(s6, space2);
+Texture2D<float4> ParticleLightG : register(t7, space2);
+SamplerState ParticleLightSamplerG : register(s7, space2);
+Texture2D<float4> ParticleLightB : register(t8, space2);
+SamplerState ParticleLightSamplerB : register(s8, space2);
+
+// Storage buffer slot 0, which SDL_GPU numbers after the nine samplers above.
+LUMI_FRAGMENT_STRUCTURED_BUFFER(gpu_light, Lights, 9);
 
 LUMI_FRAGMENT_CONSTANT_BUFFER(composite_constants, Composite, 0);
 LUMI_FRAGMENT_CONSTANT_BUFFER(pixel_art_constants, PixelArt, 1);
+LUMI_FRAGMENT_CONSTANT_BUFFER(shadow_constants, Shadow, 2);
+LUMI_FRAGMENT_CONSTANT_BUFFER(particle_light_constants, ParticleLight, 3);
 
 struct VertexOutput
 {
@@ -81,10 +102,47 @@ float3 ambient_light(surface s)
                 s.normal.y * 0.5f + 0.5f);
 }
 
-// Every light in the frame, arriving at `s`; ambient not included.
+// The sun's shadow at `s`, 1 = lit. Surfaces look up off their normal;
+// sprites, whose normal faces the camera rather than anything drawn on them,
+// look up from a point moved towards the sun, clear of their own caster.
+float sun_shadow_at(surface s, out uint cascade)
+{
+    float3 to_sun = Composite.sun_to_light.xyz;
+    return s.ignore_normal
+               ? sun_shadow(Shadow, ShadowTexture, ShadowSampler, s.position,
+                            to_sun, Shadow.bias.z, cascade)
+               : sun_shadow(Shadow, ShadowTexture, ShadowSampler, s.position,
+                            s.normal, 0.0f, cascade);
+}
+
+// The sun arriving at `s`. Faces turned away from it skip the shadow lookup
+// entirely: they are dark either way.
+float3 sun_light(surface s)
+{
+    float3 to_sun = Composite.sun_to_light.xyz;
+    if (facing(s, to_sun) <= 0.0f || all(Composite.sun_color.rgb <= 0.0f))
+        return float3(0.0f, 0.0f, 0.0f);
+    uint cascade;
+    return evaluate_sun_light(to_sun, Composite.sun_color.rgb,
+                              sun_shadow_at(s, cascade), s);
+}
+
+// Light from the particle light volume arriving at `s`.
+float3 particle_light(surface s)
+{
+    float4 r, g, b;
+    particle_volume_sample(ParticleLight, ParticleLightR, ParticleLightSamplerR,
+                           ParticleLightG, ParticleLightSamplerG,
+                           ParticleLightB, ParticleLightSamplerB, s.position,
+                           r, g, b);
+    return particle_volume_light(r, g, b, s.normal, s.ignore_normal);
+}
+
+// The sun, every light in the frame and the particles' light, arriving at
+// `s`; ambient not included.
 float3 direct_light(surface s)
 {
-    float3 light = float3(0.0f, 0.0f, 0.0f);
+    float3 light = sun_light(s) + particle_light(s);
     for (uint i = 0; i < Composite.light_count; ++i)
         light += evaluate_light(Lights[i], s);
     return light;
@@ -123,18 +181,52 @@ float3 pixel_art_light(surface s)
     return ambient_light(s) + light * (banded / max(brightness, 1e-4f));
 }
 
+// The sky seen through this pixel; see composite_constants::sky_forward.
+float3 sky_at(float2 uv)
+{
+    float2 ndc = float2(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f);
+    float3 direction = normalize(Composite.sky_forward.xyz +
+                                 ndc.x * Composite.sky_right.xyz +
+                                 ndc.y * Composite.sky_up.xyz);
+    return sky_radiance(Composite, direction);
+}
+
+surface surface_at(uint material, float3 normal, float depth, float2 uv)
+{
+    surface s;
+    s.position = world_position(uv, depth);
+    s.normal = normal;
+    s.ignore_normal =
+        material == MATERIAL_ID_SPRITE || material == MATERIAL_ID_PARTICLE;
+    return s;
+}
+
+// GBUFFER_VIEW_SHADOW: white where the sun reaches, dark where it is
+// shadowed, tinted by the cascade that answered; grey where no cascade does.
+float3 shadow_debug_color(uint material, float3 normal, float depth, float2 uv)
+{
+    static const float3 CASCADE_TINTS[SHADOW_MAX_CASCADES] = {
+        float3(1.0f, 0.35f, 0.35f), float3(0.35f, 1.0f, 0.35f),
+        float3(0.4f, 0.5f, 1.0f), float3(1.0f, 0.9f, 0.3f),
+    };
+    if (material == MATERIAL_ID_NONE)
+        return float3(0.0f, 0.0f, 0.0f);
+    uint cascade;
+    float lit = sun_shadow_at(surface_at(material, normal, depth, uv), cascade);
+    float3 tint = cascade < SHADOW_MAX_CASCADES ? CASCADE_TINTS[cascade]
+                                                : float3(0.5f, 0.5f, 0.5f);
+    return tint * (0.2f + 0.8f * lit);
+}
+
 float3 shade(uint material, float3 albedo, float3 emissive, float3 normal,
              float depth, float2 uv)
 {
     if (material == MATERIAL_ID_NONE)
-        return Composite.background.rgb;
+        return sky_at(uv);
     if (material == MATERIAL_ID_UNLIT)
         return albedo + emissive;
 
-    surface s;
-    s.position = world_position(uv, depth);
-    s.normal = normal;
-    s.ignore_normal = material == MATERIAL_ID_SPRITE;
+    surface s = surface_at(material, normal, depth, uv);
 
     float3 light = material == MATERIAL_ID_PIXEL_ART
                        ? pixel_art_light(s)
@@ -169,6 +261,15 @@ float4 fragment_main(VertexOutput input) : SV_Target0
         // this is linear in distance; under the free camera's perspective it
         // bunches up towards the far end.
         color = (1.0f - depth).xxx;
+    else if (Composite.view == GBUFFER_VIEW_SHADOW)
+        color = shadow_debug_color(material, normal, depth, input.UV);
+    else if (Composite.view == GBUFFER_VIEW_PARTICLE_LIGHT)
+        color = material == MATERIAL_ID_NONE
+                    ? float3(0.0f, 0.0f, 0.0f)
+                    : linear_to_srgb(particle_light(surface_at(material, normal, depth, input.UV)));
+    else if (Composite.view == GBUFFER_VIEW_PARTICLE_OVERDRAW)
+        // Black: the particle pass adds each layer on top.
+        color = float3(0.0f, 0.0f, 0.0f);
     else
         color = shade(material, albedo, emissive, normal, depth, input.UV);
 

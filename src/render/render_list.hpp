@@ -5,6 +5,7 @@
 #include "core/handles.hpp"
 #include "core/light_type.hpp"
 #include "core/math.hpp"
+#include "core/particle_effect.hpp"
 #include "core/surface_material.hpp"
 
 namespace lumi {
@@ -83,12 +84,61 @@ struct light_draw {
     float range = 300.0f;
 };
 
+// A run of particles to spawn: `count` of `effect` from one emitter over one
+// simulation step, during which the emitter moved from position_from to
+// position_to. The GPU spreads the particles along that path and through the
+// step's time, so a fast emitter leaves a trail rather than clumps.
+struct particle_spawn_draw {
+    particle_effect_handle effect{};
+    float3                 position_from{};
+    float3                 position_to{};
+    // The emitter's own velocity, for effects that inherit it.
+    float3   velocity{};
+    uint32_t count = 0;
+    // The emitter's seed and the spawn serial of the first particle: with
+    // them every particle's random numbers repeat exactly on every run.
+    uint32_t seed   = 0;
+    uint32_t serial = 0;
+    // Length of the step, and seconds from its end to the end of the frame.
+    float step_seconds         = 0.0f;
+    float seconds_to_frame_end = 0.0f;
+};
+
+// A force field acting on particles this frame (see the particle_force_field
+// component). Attractors and vortices act around `centre` within `radius`;
+// wind and kill fields fill the box.
+struct force_field_draw {
+    force_field_type type = force_field_type::attractor;
+    float3           centre{};
+    float            radius = 100.0f;
+    // Wind direction or vortex axis, normalised.
+    float3 direction{0.0f, 1.0f, 0.0f};
+    float  strength = 100.0f;
+    float3 box_min{};
+    float3 box_max{};
+    // 0..31: effects whose force_field_mask has this bit feel it.
+    uint32_t layer = 0;
+};
+
 // Scene-wide lighting that belongs to no single light.
 struct light_environment {
     // Hemisphere ambient: light from straight above and from straight below,
     // blended by each surface's normal. Keeps faces the lights miss readable.
     float3 ambient_sky{0.72f, 0.74f, 0.8f};
     float3 ambient_ground{0.26f, 0.24f, 0.22f};
+
+    // The sun: a directional light, the only one that casts shadows.
+    // `sun_direction` is normalised and points the way the light travels,
+    // from the sun down into the scene. Intensity 0 turns it off.
+    float3 sun_direction{0.0f, -1.0f, 0.0f};
+    float3 sun_color{1.0f, 1.0f, 1.0f};
+    float  sun_intensity    = 0.0f;
+    bool   sun_casts_shadow = true;
+
+    // The sky drawn behind everything: see sky_colors in sim/world.hpp.
+    float3 sky_zenith{0.24f, 0.36f, 0.62f};
+    float3 sky_horizon{0.86f, 0.70f, 0.56f};
+    float3 sky_ground{0.16f, 0.15f, 0.16f};
 };
 
 // Every colour in a render list is sRGB as authored - what a colour picker
@@ -107,6 +157,16 @@ struct render_list {
     light_environment        environment{};
     camera_focus             focus{};
 
+    // Particles to spawn this frame and the fields that push them. Particles
+    // live on the GPU; this is all the renderer is told about them.
+    std::vector<particle_spawn_draw> particle_spawns;
+    std::vector<force_field_draw>    force_fields;
+    // Simulated seconds this frame - the GPU particles advance by exactly
+    // this, so they pause with the game and replay exactly - and the
+    // simulation clock, for scrolling noise.
+    float particle_seconds = 0.0f;
+    float particle_time    = 0.0f;
+
     void clear()
     {
         boxes.clear();
@@ -115,6 +175,10 @@ struct render_list {
         lights.clear();
         environment = {};
         focus       = {};
+        particle_spawns.clear();
+        force_fields.clear();
+        particle_seconds = 0.0f;
+        particle_time    = 0.0f;
     }
 };
 

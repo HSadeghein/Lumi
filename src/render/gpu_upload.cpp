@@ -46,6 +46,15 @@ void upload_to_gpu_texture_rgba8(SDL_GPUDevice* device, SDL_GPUTexture* texture,
                                  Uint32 width, Uint32 height,
                                  const void* pixels)
 {
+    upload_to_gpu_texture_region_rgba8(device, texture, 0, 0, width, height,
+                                       pixels);
+}
+
+void upload_to_gpu_texture_region_rgba8(SDL_GPUDevice*  device,
+                                        SDL_GPUTexture* texture, Uint32 x,
+                                        Uint32 y, Uint32 width, Uint32 height,
+                                        const void* pixels)
+{
     const Uint32 size = width * height * 4;
 
     SDL_GPUTransferBufferCreateInfo transfer_info{};
@@ -56,7 +65,8 @@ void upload_to_gpu_texture_rgba8(SDL_GPUDevice* device, SDL_GPUTexture* texture,
         SDL_CreateGPUTransferBuffer(device, &transfer_info);
     if (!transfer_buffer) {
         SDL_Log(
-            "upload_to_gpu_texture_rgba8: create_transfer_buffer failed: %s",
+            "upload_to_gpu_texture_region_rgba8: create_transfer_buffer "
+            "failed: %s",
             SDL_GetError());
         return;
     }
@@ -74,6 +84,8 @@ void upload_to_gpu_texture_rgba8(SDL_GPUDevice* device, SDL_GPUTexture* texture,
 
     SDL_GPUTextureRegion destination{};
     destination.texture = texture;
+    destination.x       = x;
+    destination.y       = y;
     destination.w       = width;
     destination.h       = height;
     destination.d       = 1;

@@ -165,7 +165,9 @@ void imgui_overlay::draw_gbuffer_view(uint32_t& view)
 {
     // Indexed by GBUFFER_VIEW_*.
     static const char* const VIEW_NAMES[GBUFFER_VIEW_COUNT] = {
-        "Final", "Albedo", "Normal", "Emissive", "Material ID", "Depth"};
+        "Final",           "Albedo",         "Normal",
+        "Emissive",        "Material ID",    "Depth",
+        "Shadow cascades", "Particle light", "Particle overdraw"};
 
     int selected = view < GBUFFER_VIEW_COUNT ? static_cast<int>(view) : 0;
     if (ImGui::Combo("G-buffer", &selected, VIEW_NAMES,
@@ -186,6 +188,74 @@ void imgui_overlay::draw_pixel_art(pixel_art_constants& style)
                        "%.2f", ImGuiSliderFlags_AlwaysClamp);
     ImGui::SliderFloat("Edge rims", &style.edge_strength, 0.0f, 0.6f, "%.2f",
                        ImGuiSliderFlags_AlwaysClamp);
+}
+
+void imgui_overlay::draw_particles(particle_settings& settings)
+{
+    ImGui::SeparatorText("Particles");
+    ImGui::Checkbox("Enabled", &settings.enabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Collision", &settings.collision);
+    ImGui::SameLine();
+    ImGui::Checkbox("Sort alpha", &settings.sort);
+    ImGui::Checkbox("Particle light", &settings.light_volume);
+    ImGui::SliderFloat("Light scale", &settings.light_scale, 0.0f, 8.0f, "%.2f",
+                       ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("Cell size", &settings.light_cell_size, 8.0f, 128.0f,
+                       "%.0f units", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("Cell depth", &settings.light_cell_depth, 8.0f, 256.0f,
+                       "%.0f units", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("Max light radius", &settings.max_light_radius, 8.0f,
+                       512.0f, "%.0f units", ImGuiSliderFlags_AlwaysClamp);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "How far any particle's light reaches. Sets how many cells the "
+            "resolve gathers: the light volume's main cost.");
+}
+
+void imgui_overlay::draw_shadows(shadow_settings&    settings,
+                                 const shadow_stats& stats)
+{
+    ImGui::SeparatorText("Sun shadows");
+    int cascades = static_cast<int>(settings.cascade_count);
+    if (ImGui::SliderInt(
+            "Cascades", &cascades, 0, static_cast<int>(MAX_SHADOW_CASCADES),
+            cascades == 0 ? "off" : "%d", ImGuiSliderFlags_AlwaysClamp))
+        settings.cascade_count = static_cast<uint32_t>(cascades);
+
+    // Per cascade tile; the atlas is twice this on a side.
+    static const uint32_t    RESOLUTIONS[]      = {512, 1024, 2048, 4096};
+    static const char* const RESOLUTION_NAMES[] = {"512", "1024", "2048",
+                                                   "4096"};
+    int                      resolution         = 0;
+    for (int i = 0; i < 4; ++i)
+        if (RESOLUTIONS[i] == settings.resolution)
+            resolution = i;
+    if (ImGui::Combo("Resolution", &resolution, RESOLUTION_NAMES, 4))
+        settings.resolution = RESOLUTIONS[resolution];
+
+    ImGui::Checkbox("Soft edges (4 taps)", &settings.soft_filter);
+    ImGui::SliderFloat("Split lambda", &settings.split_lambda, 0.0f, 1.0f,
+                       "%.2f", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::DragFloat("Max distance", &settings.max_distance, 10.0f, 100.0f,
+                     20000.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("Normal offset", &settings.normal_offset, 0.0f, 6.0f,
+                       "%.2f texels", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("Depth bias", &settings.depth_bias, 0.0f, 10.0f, "%.2f",
+                       ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("Sprite offset", &settings.sprite_offset, 0.0f, 100.0f,
+                       "%.0f", ImGuiSliderFlags_AlwaysClamp);
+
+    if (stats.cascades.count == 0) {
+        ImGui::TextDisabled("No shadow pass this frame");
+        return;
+    }
+    for (uint32_t i = 0; i < stats.cascades.count; ++i) {
+        const shadow_cascade& cascade = stats.cascades.cascades[i];
+        ImGui::TextDisabled("#%u  depth %.0f-%.0f  %.2f u/texel  %u draws", i,
+                            cascade.split_near, cascade.split_far,
+                            cascade.texel_world_size, stats.draws[i]);
+    }
 }
 
 void imgui_overlay::draw_camera(camera& cam)

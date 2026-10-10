@@ -139,6 +139,14 @@ bool draw_field(const field_info& field, std::byte* slot,
             return asset_combo(field.name,
                                reinterpret_cast<mesh_handle*>(data)->index,
                                names.meshes);
+        case field_type::particle_effect:
+            return asset_combo(
+                field.name,
+                reinterpret_cast<particle_effect_handle*>(data)->index,
+                names.particle_effects);
+        case field_type::force_field_type:
+            return enum_combo(field.name, *u32, FORCE_FIELD_TYPE_NAMES,
+                              FORCE_FIELD_TYPE_COUNT);
         case field_type::sprite_clip: {
             auto& clip    = *reinterpret_cast<sprite_clip*>(data);
             bool  changed = false;

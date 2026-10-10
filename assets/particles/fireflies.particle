@@ -1,0 +1,32 @@
+# fireflies.particle - slow wandering lights that pulse twice in their life
+# and light the ground and walls around them through the light volume.
+
+# Emission
+emission.rate = 6
+
+# Birth
+lifetime = 4 7
+speed = 5 20
+shape = box
+shape_size = 220 140 120
+direction = 0 1 0
+spread_degrees = 180
+
+# Over life
+color = 0.75 1 0.3 1
+color.gradient = 0: 1 1 1 0, 0.1: 1 1 1 1, 0.5: 1 1 1 0.3, 0.6: 1 1 1 1, 1: 1 1 1 0
+size = 3 4
+emission_intensity = 6
+light_intensity = 0.6
+light_radius = 80
+drag = 0.8
+noise_strength = 80
+
+# Forces
+noise_frequency = 0.015
+noise_scroll = 10
+
+# Look
+blend = additive
+sprite_shape = circle
+pixel_snap = true

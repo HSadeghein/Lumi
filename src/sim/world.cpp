@@ -10,6 +10,14 @@ bool queue_destroy(world& w, entt::entity entity)
     return true;
 }
 
+void clear_particle_spawns(world& w)
+{
+    w.particle_spawn_count   = 0;
+    w.particle_spawn_dropped = 0;
+    w.particle_steps         = 0;
+    w.particle_seconds       = 0.0f;
+}
+
 void flush_destroy_queue(world& w)
 {
     for (uint32_t i = 0; i < w.pending_destroy_count; ++i) {
@@ -55,6 +63,21 @@ prefab make_light_prefab(const light& light)
     prefab_set<transform>(p).size = {0.0f, 0.0f, 0.0f};
     prefab_set<lumi::light>(p)    = light;
     return p;
+}
+
+prefab make_particle_emitter_prefab(particle_effect_handle effect)
+{
+    prefab p{};
+    prefab_set<transform>(p).size = {0.0f, 0.0f, 0.0f};
+    prefab_set<previous_transform>(p);
+    prefab_set<particle_emitter>(p).effect = effect;
+    return p;
+}
+
+entt::entity spawn_particle_emitter(world& w, const float3& position,
+                                    particle_effect_handle effect)
+{
+    return spawn_prefab(w, make_particle_emitter_prefab(effect), position);
 }
 
 entt::entity spawn_box(world& w, const float3& position, const float3& size,

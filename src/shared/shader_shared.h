@@ -11,7 +11,7 @@
 //                                                  passed to DXC as -I)
 //
 // Rules for anything declared in a shared header:
-//   * only float2/float3/float4/float4x4/uint/int members - no methods, no
+//   * only float2/float3/float4/float4x4/uint/uint4/int members - no methods, no
 //     constructors, no namespaces, no C++ keywords;
 //   * keep every member 16-byte aligned (pad float3s out to float4) so HLSL's
 //     constant-buffer packing lands on the same offsets the C++ struct does.
@@ -28,6 +28,7 @@ using float2   = lumi::float2;
 using float3   = lumi::float3;
 using float4   = lumi::float4;
 using float4x4 = lumi::float4x4;
+using uint4    = lumi::uint4;
 using uint     = std::uint32_t;
 
 // C++ has no register bindings; the shader side turns these into real ones.
@@ -35,6 +36,9 @@ using uint     = std::uint32_t;
 #define LUMI_FRAGMENT_CONSTANT_BUFFER(type, name, slot)   /* nothing */
 #define LUMI_STRUCTURED_BUFFER(type, name, slot)          /* nothing */
 #define LUMI_FRAGMENT_STRUCTURED_BUFFER(type, name, slot) /* nothing */
+#define LUMI_COMPUTE_CONSTANT_BUFFER(type, name, slot)    /* nothing */
+#define LUMI_COMPUTE_BUFFER(type, name, slot)             /* nothing */
+#define LUMI_COMPUTE_RW_BUFFER(type, name, slot)          /* nothing */
 
 #else  // HLSL
 
@@ -59,6 +63,21 @@ using uint     = std::uint32_t;
 // space1 above.
 #define LUMI_STRUCTURED_BUFFER(type, name, slot) \
     StructuredBuffer<type> name : register(t##slot, space0)
+
+// Compute shaders number their resources per class, each from 0, and SDL_GPU
+// binds them by that number, so a kernel's registers must have no gaps (and
+// DXC drops unused declarations, so every declared resource must be used):
+//   space0 t: sampled textures, then read-only storage buffers - `slot` of a
+//             buffer is the kernel's texture count plus its buffer index;
+//   space1 u: read-write storage textures, then read-write storage buffers -
+//             likewise after the kernel's read-write textures;
+//   space2 b: uniform buffers, the index passed to push_compute_uniform_data.
+#define LUMI_COMPUTE_CONSTANT_BUFFER(type, name, slot) \
+    ConstantBuffer<type> name : register(b##slot, space2)
+#define LUMI_COMPUTE_BUFFER(type, name, slot) \
+    StructuredBuffer<type> name : register(t##slot, space0)
+#define LUMI_COMPUTE_RW_BUFFER(type, name, slot) \
+    RWStructuredBuffer<type> name : register(u##slot, space1)
 
 #endif
 

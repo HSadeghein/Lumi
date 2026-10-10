@@ -26,5 +26,9 @@ static const uint MATERIAL_ID_SPRITE = 3;
 // rims along its box's edges, and lit in blocky, banded, dithered steps. See
 // shared/pixel_art.h.
 static const uint MATERIAL_ID_PIXEL_ART = 4;
+// A solid particle (particle_blend::solid): lit like a sprite, by distance
+// alone. Particle collision ignores these pixels, or particles would land on
+// each other's last-frame positions.
+static const uint MATERIAL_ID_PARTICLE = 5;
 
 #endif  // LUMI_MATERIAL_IDS_H

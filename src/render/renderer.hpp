@@ -9,16 +9,22 @@
 
 #include "assets/assets.hpp"
 #include "core/math.hpp"
+#include "core/shadow_cascades.hpp"
 #include "input/input.hpp"
 #include "render/camera.hpp"
 #include "render/frame_state.hpp"
 #include "render/gbuffer.hpp"
 #include "render/gpu_resource.hpp"
 #include "render/imgui_overlay.hpp"
+#include "render/particle_settings.hpp"
+#include "render/particle_system.hpp"
 #include "render/render_list.hpp"
 #include "render/render_resources.hpp"
 #include "render/sdl_backend.hpp"
+#include "render/shadow_map.hpp"
+#include "render/shadow_settings.hpp"
 #include "render/tonemap_settings.hpp"
+#include "shared/composite_constants.h"
 #include "shared/pixel_art.h"
 #include "shared/post_constants.h"
 
@@ -43,10 +49,20 @@ struct sprite_run {
     uint32_t        count   = 0;
 };
 
-// Draws a render_list: geometry into the G-buffer, a full-screen composite
-// pass that lights it into an HDR scene target, and a post pass that
-// tonemaps that into the swapchain. Owns every GPU object
-// that drawing needs except the uploaded assets (render_resources).
+// One draw the shadow pass may repeat: the frame's indirect command for it,
+// its world-space box, and where that box lands as the sun sees it, which is
+// what decides the cascades it is drawn into.
+struct shadow_caster {
+    SDL_GPUIndexedIndirectDrawCommand command{};
+    bounds3                           bounds{};
+    light_footprint                   footprint{};
+};
+
+// Draws a render_list: the sun's cascaded shadow map, geometry into the
+// G-buffer, a full-screen composite pass that lights it (and draws the sky)
+// into an HDR scene target, and a post pass that tonemaps that into the
+// swapchain. Owns every GPU object that drawing needs except the uploaded
+// assets (render_resources).
 //
 // The renderer never sees the simulation. Everything it draws arrives as pure
 // data, so it can be pointed at any scene that produces a render_list.
@@ -56,7 +72,7 @@ struct sprite_run {
 // stored, so the renderer can be moved freely.
 class renderer {
    public:
-    // Creates the G-buffer, compiles the mesh, sprite and composite shaders,
+    // Creates the G-buffer and shadow atlas, compiles every pipeline's shaders,
     // builds their pipelines, and creates the draw-id and per-frame GPU
     // buffers sized by `config`. Returns empty on failure: a shader that does
     // not compile at startup has no previous pipeline to fall back on.
@@ -84,10 +100,10 @@ class renderer {
                      float delta_seconds);
 
     // Renders the frame begin_frame() started, from `list`: uploads the
-    // boxes, mesh draws, sprites and lights it carries, draws the geometry
-    // into the G-buffer through the camera placed there, lights it into the
-    // HDR scene target, and tonemaps that into the swapchain with the overlay
-    // on top.
+    // boxes, mesh draws, sprites and lights it carries, draws every caster
+    // into the sun's shadow cascades, draws the geometry into the G-buffer
+    // through the camera placed there, lights it into the HDR scene target,
+    // and tonemaps that into the swapchain with the overlay on top.
     //
     // With `screenshot_path`, the frame is also written to that PNG without
     // the overlay (see render/screenshot.hpp); this stalls until the GPU
@@ -107,16 +123,79 @@ class renderer {
     // the app can apply command-line choices.
     [[nodiscard]] tonemap_settings& tonemap() { return m_tonemap; }
 
+    // Sun shadow quality and cost; see shadow_settings. Mutable so the app
+    // can apply --cascades and the tools window can tune it.
+    [[nodiscard]] shadow_settings& shadows() { return m_shadow_settings; }
+    // What the last frame's shadow pass did, for the tools window.
+    [[nodiscard]] const shadow_stats& last_shadow_stats() const
+    {
+        return m_shadow_stats;
+    }
+
+    // How the GPU particles run and light the scene; see particle_settings.
+    [[nodiscard]] particle_settings& particles() { return m_particle_settings; }
+    // What the last frame's particle passes did, for the tools window.
+    [[nodiscard]] const particle_stats& last_particle_stats() const
+    {
+        return m_particles.stats();
+    }
+    // Kills every particle alive, as when a level restarts.
+    void clear_particles() { m_particles.clear(); }
+
     // Debug-view and pixel-art settings, edited by the tools window.
     [[nodiscard]] uint32_t&            gbuffer_view() { return m_gbuffer_view; }
     [[nodiscard]] pixel_art_constants& pixel_art() { return m_pixel_art; }
 
    private:
-    renderer(gbuffer&& targets, frame_state&& frame);
+    renderer(gbuffer&& targets, shadow_map&& shadows, frame_state&& frame,
+             particle_system&& particles);
+
+    // Calls f(recipe, shaders, pipeline) for every pipeline, in the order
+    // they are built. Defined in renderer.cpp, the only place it is used.
+    template <typename F>
+    void for_each_pipeline(F&& f);
+
+    // Fits this frame's cascades around `scene` for the sun in `environment`
+    // and fills `shadow_draws` with each cascade's casters from
+    // m_shadow_casters. Leaves m_shadow_stats.cascades.count at 0 - no shadow
+    // pass, everything lit - when the sun casts no shadow this frame.
+    void build_shadow_draws(const light_environment& environment,
+                            const bounds3& scene, bool scene_empty,
+                            shadow_draw_list& shadow_draws);
+
+    // Records the shadow pass: one render pass over the atlas, each cascade
+    // drawn into its own tile, meshes and boxes first, then sprites.
+    void draw_shadows(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf,
+                      const render_resources&  resources,
+                      const shadow_draw_list&  shadow_draws,
+                      const light_environment& environment) const;
 
     // Records the composite pass's full-screen draw into `pass`, lit with the
     // constants already pushed for this command buffer.
     void draw_composite(sdl_backend& backend, SDL_GPURenderPass* pass) const;
+
+    // The particle draw constants for the list starting at `list_offset` in
+    // the particle draw lists (`sorted`: the alpha sort keys instead).
+    [[nodiscard]] particle_draw_constants particle_constants(
+        const composite_constants& composite, uint32_t light_count, bool sorted,
+        uint32_t list_offset) const;
+
+    // Binds what the particle and particle G-buffer pipelines' vertex stage
+    // reads: the render data, effects, lists, lights and light volume.
+    void bind_particle_vertex_inputs(sdl_backend&       backend,
+                                     SDL_GPURenderPass* pass) const;
+
+    // Records the solid particles into the open geometry pass.
+    void draw_solid_particles(sdl_backend&                   backend,
+                              SDL_GPUCommandBuffer*          cmd_buf,
+                              SDL_GPURenderPass*             pass,
+                              const particle_draw_constants& constants) const;
+
+    // Records the additive and alpha particles into the HDR scene target,
+    // after composite: alpha back to front first, then additive on top.
+    void draw_particles(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf,
+                        const composite_constants& composite,
+                        uint32_t                   light_count) const;
 
     // Records the post pass's full-screen draw into `pass`, with the post and
     // palette constants already pushed for this command buffer.
@@ -130,10 +209,15 @@ class renderer {
     // What the geometry pass writes and the composite pass reads: albedo,
     // emissive, material id, normal and depth, recreated to match the window.
     gbuffer m_gbuffer;
+    // The sun's cascaded shadow atlas the shadow pass writes and the
+    // composite pass reads; recreated when the resolution setting changes.
+    shadow_map m_shadow_map;
     // Buffers rebuilt every frame and the upload arena that stages them; see
     // render/frame_state.hpp.
     frame_state m_frame;
-    camera      m_camera{};
+    // Every GPU particle buffer and kernel; see render/particle_system.hpp.
+    particle_system m_particles;
+    camera          m_camera{};
 
     // Sequential draw ids (0..max_draws-1), bound as an instance-rate vertex
     // buffer so the vertex shader can index the object buffer with DrawID.
@@ -161,6 +245,22 @@ class renderer {
     // see post.hlsl.
     gpu_graphics_pipeline m_post_pipeline;
     pipeline_shaders      m_post_shaders;
+    // Depth-only passes into the shadow atlas: the frame's own indirect
+    // mesh/box draws through a cascade's light matrix (shadow.hlsl), and the
+    // sprites as alpha-tested cut-outs facing the sun (shadow_sprite.hlsl).
+    gpu_graphics_pipeline m_shadow_pipeline;
+    pipeline_shaders      m_shadow_shaders;
+    gpu_graphics_pipeline m_shadow_sprite_pipeline;
+    pipeline_shaders      m_shadow_sprite_shaders;
+    // Particles (particle.hlsl): additive and premultiplied alpha into the
+    // HDR scene target, and solid ones into the G-buffer; and particles as
+    // cut-outs in the shadow atlas (particle_shadow.hlsl).
+    gpu_graphics_pipeline m_particle_pipeline;
+    pipeline_shaders      m_particle_shaders;
+    gpu_graphics_pipeline m_particle_gbuffer_pipeline;
+    pipeline_shaders      m_particle_gbuffer_shaders;
+    gpu_graphics_pipeline m_particle_shadow_pipeline;
+    pipeline_shaders      m_particle_shadow_shaders;
 
     // Nearest-neighbour, clamped: pixel art stays crisp at any scale and a
     // frame never samples its neighbour on the sheet.
@@ -173,6 +273,9 @@ class renderer {
     // create(), which is also the most runs a frame can produce, so it never
     // reallocates while drawing.
     std::vector<sprite_run> m_sprite_runs;
+    // This frame's mesh and box draws as shadow casters. Reserved to
+    // max_draws at create(), one entry per draw, so it never reallocates.
+    std::vector<shadow_caster> m_shadow_casters;
 
     // One of the GBUFFER_VIEW_* values in shared/composite_constants.h,
     // picked from the debug overlay.
@@ -187,7 +290,17 @@ class renderer {
         .edge_strength = 0.18f,
         .depth_stretch = 1.0f,
     };
-    tonemap_settings m_tonemap{};
+    tonemap_settings  m_tonemap{};
+    shadow_settings   m_shadow_settings{};
+    shadow_stats      m_shadow_stats{};
+    particle_settings m_particle_settings{};
+
+    // Last frame's camera and G-buffer size: particle collision reads last
+    // frame's G-buffer through what last frame's camera saw.
+    float4x4 m_previous_view_projection = float4x4::identity();
+    float4   m_previous_view_depth{};
+    Uint32   m_previous_width  = 0;
+    Uint32   m_previous_height = 0;
     // The snap palette as the post pass reads it, and which assets palette it
     // was packed from, so it is only converted again when that changes.
     palette_constants m_palette_constants{};

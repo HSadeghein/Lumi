@@ -10,8 +10,10 @@
 #include "shared/composite_constants.h"
 #include "shared/light_constants.h"
 #include "shared/object_constants.h"
+#include "shared/particle_constants.h"
 #include "shared/pixel_art.h"
 #include "shared/post_constants.h"
+#include "shared/shadow_constants.h"
 #include "shared/sprite_constants.h"
 
 namespace {
@@ -29,6 +31,19 @@ static_assert(GPU_LAYOUT_OK<post_constants>);
 static_assert(GPU_LAYOUT_OK<palette_constants>);
 static_assert(GPU_LAYOUT_OK<sprite_instance>);
 static_assert(GPU_LAYOUT_OK<sprite_batch_constants>);
+static_assert(GPU_LAYOUT_OK<shadow_pass_constants>);
+static_assert(GPU_LAYOUT_OK<shadow_constants>);
+static_assert(GPU_LAYOUT_OK<gpu_particle>);
+static_assert(GPU_LAYOUT_OK<gpu_particle_render>);
+static_assert(GPU_LAYOUT_OK<gpu_effect_params>);
+static_assert(GPU_LAYOUT_OK<gpu_spawn_batch>);
+static_assert(GPU_LAYOUT_OK<gpu_particle_event>);
+static_assert(GPU_LAYOUT_OK<gpu_force_field>);
+static_assert(GPU_LAYOUT_OK<particle_frame_constants>);
+static_assert(GPU_LAYOUT_OK<particle_resolve_constants>);
+static_assert(GPU_LAYOUT_OK<particle_sort_constants>);
+static_assert(GPU_LAYOUT_OK<particle_light_constants>);
+static_assert(GPU_LAYOUT_OK<particle_draw_constants>);
 
 }  // namespace
 

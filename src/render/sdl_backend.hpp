@@ -128,6 +128,14 @@ class sdl_backend {
         const SDL_GPUColorTargetInfo* color_targets, Uint32 num_color_targets,
         const SDL_GPUDepthStencilTargetInfo* depth_target);
     void end_render_pass(SDL_GPURenderPass* pass);
+    // Restricts the pass' following draws to the pixel rectangle at (x, y),
+    // width x height: the viewport maps clip space onto it and the scissor
+    // drops anything outside it. Draws into one region of a larger target -
+    // a tile of the shadow atlas - set both.
+    void set_viewport(SDL_GPURenderPass* pass, float x, float y, float width,
+                      float height);
+    void set_scissor(SDL_GPURenderPass* pass, int x, int y, int width,
+                     int height);
     void bind_graphics_pipeline(SDL_GPURenderPass*       pass,
                                 SDL_GPUGraphicsPipeline* pipeline);
     void bind_vertex_buffers(SDL_GPURenderPass* pass, Uint32 first_slot,
@@ -167,6 +175,18 @@ class sdl_backend {
     void draw_primitives(SDL_GPURenderPass* pass, Uint32 num_vertices,
                          Uint32 num_instances, Uint32 first_vertex,
                          Uint32 first_instance);
+    // Issues `draw_count` non-indexed draws read from SDL_GPUIndirectDrawCommand
+    // entries in `buffer` starting at `offset` bytes. The counts can come
+    // from a compute pass, so the CPU never needs to know them.
+    void draw_primitives_indirect(SDL_GPURenderPass* pass,
+                                  SDL_GPUBuffer* buffer, Uint32 offset,
+                                  Uint32 draw_count);
+    // Texture/sampler pairs readable from the vertex stage, bound starting at
+    // `first_slot` (HLSL register t/s N in space0, before the stage's storage
+    // buffers).
+    void bind_vertex_samplers(SDL_GPURenderPass* pass, Uint32 first_slot,
+                              const SDL_GPUTextureSamplerBinding* bindings,
+                              Uint32                              num_bindings);
     void push_vertex_uniform_data(SDL_GPUCommandBuffer* cmd_buf, Uint32 slot,
                                   const void* data, Uint32 size);
     // Fragment-stage counterpart of push_vertex_uniform_data; HLSL register
@@ -193,6 +213,20 @@ class sdl_backend {
                                       Uint32                num_buffers);
     void dispatch_compute(SDL_GPUComputePass* pass, Uint32 groupcount_x,
                           Uint32 groupcount_y, Uint32 groupcount_z);
+    // Dispatches with the group counts read from three uints in `buffer` at
+    // `offset` bytes, written by an earlier pass.
+    void dispatch_compute_indirect(SDL_GPUComputePass* pass,
+                                   SDL_GPUBuffer* buffer, Uint32 offset);
+    // Texture/sampler pairs a compute kernel samples, bound starting at
+    // `first_slot` (HLSL register t/s N in space0, before its storage
+    // buffers).
+    void bind_compute_samplers(SDL_GPUComputePass* pass, Uint32 first_slot,
+                               const SDL_GPUTextureSamplerBinding* bindings,
+                               Uint32 num_bindings);
+    // Compute counterpart of push_vertex_uniform_data; HLSL register b`slot`
+    // in space2.
+    void push_compute_uniform_data(SDL_GPUCommandBuffer* cmd_buf, Uint32 slot,
+                                   const void* data, Uint32 size);
 
    private:
     sdl_backend() = default;

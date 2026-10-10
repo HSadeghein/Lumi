@@ -1,0 +1,39 @@
+# debris.particle - chunks thrown up every 2.5 seconds: solid particles in
+# the G-buffer, lit and shadowed like the scenery, bouncing to rest.
+
+# Emission
+emission.rate = 0
+emission.duration = 2.5
+emission.looping = true
+burst = 0 24 1 0
+
+# Birth
+lifetime = 2 2.5
+speed = 150 280
+shape = sphere
+shape_size = 6 0 0
+direction = 0 1 0
+spread_degrees = 40
+lane_locked = true
+rotation_degrees = 0 360
+
+# Over life
+color = 0.55 0.45 0.35 1  0.7 0.6 0.45 1
+size = 5 9
+rotation_speed = -400 400
+emission_intensity = 0
+
+# Forces
+gravity = 0 -700 0
+
+# Collision
+collision = bounce
+restitution = 0.35
+friction = 0.4
+collision_thickness = 30
+
+# Look
+blend = solid
+sprite_shape = square
+pixel_snap = true
+casts_shadow = true

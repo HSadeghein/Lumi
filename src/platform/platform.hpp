@@ -28,4 +28,17 @@ namespace lumi {
 // its staged copy.
 [[nodiscard]] std::string get_shader_include_dir();
 
+// Where particle effect files live: assets/particles in the source tree when
+// this build can see it (so effects saved from the editor land in the
+// project), else the staged copy next to the executable.
+[[nodiscard]] std::string get_particle_dir();
+
+// Write time of `file` in get_shader_dir(), as a raw tick count; 0 when it
+// cannot be read, so a deleted-then-restored shader counts as changed.
+[[nodiscard]] int64_t get_shader_write_time(const char* file);
+
+// Newest write time across the shared CPU/GPU headers. Every shader may
+// #include them, so a change there makes every shader stale at once.
+[[nodiscard]] int64_t get_shared_header_write_time();
+
 }  // namespace lumi

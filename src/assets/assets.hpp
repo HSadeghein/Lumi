@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <span>
 #include <string>
+#include <vector>
 
 #include "assets/buffer_data.hpp"
 #include "assets/mesh_data.hpp"
@@ -11,6 +12,7 @@
 #include "assets/shader_data.hpp"
 #include "assets/texture_data.hpp"
 #include "core/handles.hpp"
+#include "core/particle_effect.hpp"
 
 namespace lumi {
 
@@ -20,11 +22,12 @@ namespace lumi {
 // access is get_*(handle) — a direct pool[handle] read, no name lookup.
 class assets {
    public:
-    static constexpr size_t MAX_TEXTURES = 64;
-    static constexpr size_t MAX_SHADERS  = 64;
-    static constexpr size_t MAX_BUFFERS  = 64;
-    static constexpr size_t MAX_MESHES   = 64;
-    static constexpr size_t MAX_PALETTES = 16;
+    static constexpr size_t MAX_TEXTURES         = 64;
+    static constexpr size_t MAX_SHADERS          = 64;
+    static constexpr size_t MAX_BUFFERS          = 64;
+    static constexpr size_t MAX_MESHES           = 64;
+    static constexpr size_t MAX_PALETTES         = 16;
+    static constexpr size_t MAX_PARTICLE_EFFECTS = lumi::MAX_PARTICLE_EFFECTS;
 
     assets()  = default;
     ~assets() = default;
@@ -69,6 +72,32 @@ class assets {
     size_t              palette_count() const { return m_palette_count; }
     // The handle of the palette loaded as `name`, or an invalid one.
     palette_handle find_palette(const std::string& name) const;
+
+    // Particle effects - authored data (core/particle_effect.hpp), loaded
+    // from .particle files by load_particle_effects
+    // (assets/particle_effect_io.hpp) and edited live in the Particles tab.
+    // add_particle_effect stores `effect` under `name`, replacing an effect
+    // of that name, and returns its handle (invalid when the pool is full).
+    particle_effect_handle add_particle_effect(const std::string&     name,
+                                               const particle_effect& effect);
+    particle_effect*       get_particle_effect(particle_effect_handle handle);
+    const particle_effect* get_particle_effect(
+        particle_effect_handle handle) const;
+    // The handle of the effect called `name`, or an invalid one.
+    particle_effect_handle find_particle_effect(const std::string& name) const;
+    std::span<const std::string> particle_effect_names() const
+    {
+        return m_particle_effect_names;
+    }
+    size_t particle_effect_count() const { return m_particle_effects.size(); }
+    // Changes whenever an effect is added or edited (editors call
+    // mark_particle_effects_changed after writing through
+    // get_particle_effect), so the renderer re-bakes only then.
+    uint32_t particle_effects_version() const
+    {
+        return m_particle_effects_version;
+    }
+    void mark_particle_effects_changed() { ++m_particle_effects_version; }
 
     // Names of the loaded textures and meshes, indexed by handle. Lets code
     // that cannot see this class (prefab files, the editor) name an asset.
@@ -116,6 +145,13 @@ class assets {
     std::array<std::string, MAX_PALETTES>  m_palette_names{};
     std::array<palette_data, MAX_PALETTES> m_palettes{};
     size_t                                 m_palette_count = 0;
+
+    // Vectors rather than arrays: an effect is a few kilobytes, too much to
+    // keep inline in a class that is built on the stack. Reserved to
+    // MAX_PARTICLE_EFFECTS on first use, so handles stay stable.
+    std::vector<particle_effect> m_particle_effects;
+    std::vector<std::string>     m_particle_effect_names;
+    uint32_t                     m_particle_effects_version = 0;
 };
 
 }  // namespace lumi

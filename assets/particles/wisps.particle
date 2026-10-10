@@ -1,0 +1,33 @@
+# wisps.particle - a ring of streaks caught in a vortex and an attractor on
+# force-field layer 1, so they orbit instead of flying off.
+
+# Emission
+emission.rate = 120
+
+# Birth
+lifetime = 2 3
+speed = 10 30
+shape = circle
+shape_size = 90 0 0
+shape_thickness = 0.2
+direction = 0 0 1
+spread_degrees = 10
+lane_locked = true
+
+# Over life
+color = 0.5 0.6 1 1  0.8 0.4 1 1
+color.gradient = 0: 1 1 1 0, 0.2: 1 1 1 1, 1: 1 1 1 0
+size = 3 5
+emission_intensity = 5
+light_intensity = 0.04
+light_radius = 96
+drag = 1
+
+# Forces
+force_field_mask = 2
+
+# Look
+blend = additive
+orient = velocity_stretch
+stretch = 0.05
+sprite_shape = spark

@@ -1,0 +1,39 @@
+# sparks.particle - a fountain of streaks that falls, bounces off whatever
+# the camera sees, and throws a few smaller sparks at every hard bounce.
+
+# Emission
+emission.rate = 90
+
+# Birth
+lifetime = 1.2 2
+speed = 260 380
+direction = 0 1 0
+spread_degrees = 22
+
+# Over life
+color = 1 0.8 0.4 1
+color.gradient = 0: 1 1 0.8 1, 0.5: 1 0.6 0.2 1, 1: 0.8 0.2 0.05 0
+size = 2 3
+emission_intensity = 4
+light_intensity = 0.06
+light_radius = 60
+drag = 0.2
+
+# Forces
+gravity = 0 -600 0
+
+# Collision
+collision = bounce
+restitution = 0.45
+friction = 0.25
+collision_thickness = 30
+
+# Sub-emitters
+on_collision.effect = spark_burst
+on_collision.count = 3
+
+# Look
+blend = additive
+orient = velocity_stretch
+stretch = 0.03
+sprite_shape = spark

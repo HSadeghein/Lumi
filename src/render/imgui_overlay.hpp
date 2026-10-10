@@ -7,7 +7,9 @@
 
 #include "assets/assets.hpp"
 #include "render/camera.hpp"
+#include "render/particle_settings.hpp"
 #include "render/sdl_backend.hpp"
+#include "render/shadow_settings.hpp"
 #include "render/tonemap_settings.hpp"
 #include "shared/pixel_art.h"
 
@@ -72,6 +74,14 @@ class imgui_overlay {
     // Operator, AgX look, exposure, and the palette snap with its palette
     // (from `asset_store`) and dither.
     void draw_tonemap(tonemap_settings& settings, const assets& asset_store);
+
+    // Cascade count, resolution, filtering and bias for the sun's shadows,
+    // plus what the last frame's shadow pass did (`stats`).
+    void draw_shadows(shadow_settings& settings, const shadow_stats& stats);
+
+    // GPU particle quality and cost: collision, the light volume and its
+    // resolution and reach, and the alpha sort.
+    void draw_particles(particle_settings& settings);
 
     // The free camera's input-capture checkbox.
     void draw_camera(camera& cam);

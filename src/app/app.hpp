@@ -5,6 +5,7 @@
 #include "app/app_options.hpp"
 #include "assets/assets.hpp"
 #include "editor/light_editor.hpp"
+#include "editor/particle_editor.hpp"
 #include "editor/play_mode.hpp"
 #include "editor/prefab_browser.hpp"
 #include "editor/scene_editor.hpp"
@@ -56,6 +57,7 @@ class app {
     lumi::light_editor     m_light_editor;
     lumi::prefab_browser   m_prefab_browser;
     lumi::scene_editor     m_scene_editor;
+    lumi::particle_editor  m_particle_editor;
     lumi::play_mode        m_play_mode;
 
     // The simulation: the entities in the level plus its horizontal bounds.
@@ -66,6 +68,10 @@ class app {
     // lumi::extract_render_list after the step loop and before the draw. The
     // only thing the renderer reads, which keeps the two halves independent.
     lumi::render_list m_render_list;
+
+    // The asset store's particle effects version last copied into
+    // m_world.particle_emissions; see sync_particle_emissions.
+    uint32_t m_synced_particle_effects = UINT32_MAX;
 
     lumi::input_state m_input{};
     bool              m_running = true;

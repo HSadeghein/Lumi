@@ -49,6 +49,15 @@ float3 evaluate_point_light(gpu_light light, surface s)
            range_falloff(distance, range) * facing(s, direction);
 }
 
+// The sun: parallel light from `to_sun` (normalised, towards the sun) with no
+// falloff, scaled by `shadow` (1 = fully lit). Not a light-buffer type: there
+// is exactly one, it lives in the composite constants, and it is the only light
+// that casts shadows.
+float3 evaluate_sun_light(float3 to_sun, float3 color, float shadow, surface s)
+{
+    return color * facing(s, to_sun) * shadow;
+}
+
 // Light arriving at `s` from `light`, whatever its type.
 float3 evaluate_light(gpu_light light, surface s)
 {

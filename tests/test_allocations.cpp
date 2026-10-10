@@ -45,6 +45,12 @@ TEST_CASE("simulate and extract do not allocate after warm-up")
     lumi::world w;
     test::make_level(w, {120.0f, 200.0f, -12.0f});
     lumi::spawn_light(w, {0, 0, 0}, lumi::light{});
+    // A particle emitter with a light of its own: spawns every step, so the
+    // spawn queue, extraction and the emitter light are all exercised.
+    w.particle_emissions[0].rate          = 300.0f;
+    w.particle_emissions[0].light.enabled = true;
+    lumi::spawn_particle_emitter(w, {200.0f, 50.0f, 0.0f},
+                                 lumi::particle_effect_handle{0});
     for (int i = 0; i < 6; ++i)
         lumi::spawn_box(w, {300.0f + i * 200.0f, 0.0f, -12.0f},
                         {100.0f, 50.0f, 48.0f}, {1, 1, 1, 1});
@@ -57,7 +63,10 @@ TEST_CASE("simulate and extract do not allocate after warm-up")
     // and EnTT's view caches.
     for (int i = 0; i < 10; ++i) {
         lumi::simulate(w, input, test::STEP);
-        lumi::extract_render_list(w.registry, w.bounds, w.ambient, 0.5f, list);
+        lumi::extract_render_list(w.registry, w.bounds, w.environment, 0.5f,
+                                  list);
+        lumi::extract_particles(w, 0.5f, list);
+        lumi::clear_particle_spawns(w);
     }
 
     g_allocations = 0;
@@ -65,7 +74,10 @@ TEST_CASE("simulate and extract do not allocate after warm-up")
     for (int i = 0; i < 600; ++i) {
         input.jump_pressed = (i % 90) == 0;
         lumi::simulate(w, input, test::STEP);
-        lumi::extract_render_list(w.registry, w.bounds, w.ambient, 0.5f, list);
+        lumi::extract_render_list(w.registry, w.bounds, w.environment, 0.5f,
+                                  list);
+        lumi::extract_particles(w, 0.5f, list);
+        lumi::clear_particle_spawns(w);
     }
     g_counting = false;
 

@@ -1,0 +1,33 @@
+# torch_embers.particle - sparks drifting up out of a torch on the curl
+# noise, each a pixel-snapped square that glows on what it passes.
+
+# Emission
+emission.rate = 14
+
+# Birth
+lifetime = 1.5 3
+speed = 20 50
+shape = sphere
+shape_size = 6 0 0
+direction = 0 1 0
+spread_degrees = 30
+lane_locked = true
+
+# Over life
+color = 1 0.6 0.2 1
+color.gradient = 0: 1 0.8 0.4 1, 0.7: 1 0.4 0.1 1, 1: 0.6 0.1 0 0
+size = 2
+emission_intensity = 4
+light_intensity = 0.08
+light_radius = 48
+drag = 0.5
+noise_strength = 200
+
+# Forces
+gravity = 0 30 0
+noise_frequency = 0.02
+
+# Look
+blend = additive
+sprite_shape = square
+pixel_snap = true

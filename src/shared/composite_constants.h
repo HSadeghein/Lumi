@@ -11,18 +11,41 @@ static const uint GBUFFER_VIEW_NORMAL   = 2;
 static const uint GBUFFER_VIEW_EMISSIVE = 3;
 static const uint GBUFFER_VIEW_MATERIAL = 4;
 static const uint GBUFFER_VIEW_DEPTH    = 5;
-static const uint GBUFFER_VIEW_COUNT    = 6;
+// The sun's shadow, tinted by which cascade it came from: red, green, blue,
+// yellow from the nearest out.
+static const uint GBUFFER_VIEW_SHADOW = 6;
+// Only the light the particle light volume throws on each surface.
+static const uint GBUFFER_VIEW_PARTICLE_LIGHT = 7;
+// Particles alone, each adding a constant: the brighter, the more particle
+// layers cover the pixel - the fill-rate cost.
+static const uint GBUFFER_VIEW_PARTICLE_OVERDRAW = 8;
+static const uint GBUFFER_VIEW_COUNT             = 9;
 
 // Pushed to fragment uniform slot 0 before the composite pass's one draw.
+// Every colour here is linear (the renderer converts the authored sRGB).
 struct composite_constants {
     // Turns a pixel's uv and depth back into its world-space position.
     float4x4 inverse_view_projection;
-    // Colour for pixels whose material id is MATERIAL_ID_NONE.
-    float4 background;
     // Hemisphere ambient: rgb light arriving from straight above and from
     // straight below, blended by the surface normal's y. w: unused.
     float4 ambient_sky;
     float4 ambient_ground;
+    // xyz = unit vector from the scene towards the sun. w: unused.
+    float4 sun_to_light;
+    // rgb = sun colour times intensity; black when the sun is off. w: unused.
+    float4 sun_color;
+    // The sky gradient's colours (see sky.h). w: unused.
+    float4 sky_zenith;
+    float4 sky_horizon;
+    float4 sky_ground;
+    // The direction the sky is seen in at each pixel: the pixel at clip-space
+    // (x, y) looks along normalize(forward + x * right + y * up). Exact rays
+    // for the perspective free camera; for the orthographic game camera, whose
+    // rays are all parallel, a level virtual lens, so the sky still has a
+    // horizon and a zenith. w: unused.
+    float4 sky_forward;
+    float4 sky_right;
+    float4 sky_up;
     // One of the GBUFFER_VIEW_* values above.
     uint view;
     // Entries of the light buffer in use this frame.

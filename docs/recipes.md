@@ -128,13 +128,14 @@ listed in the tools window's Look tab, and selectable with
 
 1. `assets/shaders/name.hlsl` with `vertex_main` / `fragment_main`.
 2. `src/render/renderer.cpp`:
-   - a `create_name_pipeline(sdl_backend&, const gbuffer&, SDL_GPUShader*,
-     SDL_GPUShader*)` building the pipeline state (`target_gbuffer` for a
-     geometry pass);
+   - a `create_name_pipeline(sdl_backend&, const target_formats&,
+     SDL_GPUShader*, SDL_GPUShader*)` building the pipeline state
+     (`target_gbuffer` for a geometry pass, `target_shadow_map` for a
+     shadow caster);
    - a `constexpr pipeline_recipe NAME_PIPELINE{...}` with each stage's
      uniform/storage/sampler counts;
-   - `refresh_pipeline(...)` calls for it in `renderer::create` and
-     `renderer::reload_shaders`;
+   - one line for it in `renderer::for_each_pipeline`, which builds and
+     hot-reloads every pipeline;
    - its binds and draw in `renderer::draw`.
 3. `src/render/renderer.hpp` - `gpu_graphics_pipeline m_name_pipeline;` and
    `pipeline_shaders m_name_shaders;`.
@@ -174,6 +175,49 @@ add a member to `app` in dependency order and build it in `app::create`.
 2. `CMakeLists.txt` - add the `.cpp` to `lumi_editor`.
 3. `src/app/app.hpp` - a member; `src/app/app.cpp` - call `draw` next to
    `m_light_editor.draw` (between `begin_frame` and `draw`).
+
+## Add a particle effect
+
+In game: the **Particles** tab of the tools window (F1). Pick an effect,
+type a name, **New from selected**, edit (every field has a tooltip; tracks
+open into curve and gradient editors), **Place emitter** to try it where the
+camera looks, then **Save**, which writes `assets/particles/<name>.particle`.
+By hand: write the file (the format is at the top of
+`src/assets/particle_effect_io.hpp`). Put it in the level with
+`spawn_particle_emitter(w, position, asset_store.find_particle_effect(name))`
+(see `DEMO_EMITTERS` in `src/app/demo_level.cpp`), or add a
+`particle_emitter` component to a prefab. `tests/test_particles.cpp` loads
+every shipped effect. How it all works: `docs/particles.md`.
+
+## Add a particle shape, blend, orientation, sprite shape, collision mode or force field type
+
+The checklist lives with the enums, in `src/core/particle_effect.hpp`:
+
+1. The value, its name in the `*_NAMES` table, the count.
+2. The matching constant in `src/shared/particle_constants.h`, and the
+   `static_assert` at the top of `src/render/particle_system.cpp`.
+3. Its case in the shader that switches on it (listed in the header comment).
+4. The file format and the editor pick the name up from the table.
+
+## Add a particle effect field
+
+1. `src/core/particle_effect.hpp` - the field in `particle_effect`, with a
+   default and a comment.
+2. `src/assets/particle_effect_io.cpp` - a line in `FIELDS` (group and help
+   text): the file format and the editor both read that table.
+3. If the GPU needs it: a place in `gpu_effect_params`
+   (`src/shared/particle_constants.h`), filled in `bake_effect`
+   (`src/render/particle_system.cpp`), read in the kernel or draw shader.
+
+## Add a particle compute kernel
+
+1. `assets/shaders/particle_name.hlsl` with a `main` entry: one file per
+   kernel, resources numbered per class with no gaps and every declared one
+   used (see the compute notes in `src/shared/shader_shared.h`).
+2. `src/render/particle_system.cpp` - a `kernel_id` value and its file in
+   `KERNEL_FILES` (bump `KERNEL_ID_COUNT` and `KERNEL_COUNT`), and its
+   compute pass in `simulate`: a new pass whenever it reads what an earlier
+   dispatch wrote. Press **Y** in game to reload.
 
 ## Add a command-line flag
 

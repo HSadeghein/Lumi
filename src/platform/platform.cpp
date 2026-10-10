@@ -1,5 +1,6 @@
 #include "platform/platform.hpp"
 
+#include <algorithm>
 #include <filesystem>
 
 #include <SDL3/SDL.h>
@@ -55,6 +56,47 @@ std::string get_prefab_dir()
 #else
     return get_base_path() + "prefabs";
 #endif
+}
+
+std::string get_particle_dir()
+{
+#ifdef LUMI_PARTICLE_SOURCE_DIR
+    return resolve_shader_dir(LUMI_PARTICLE_SOURCE_DIR,
+                              get_base_path() + "particles");
+#else
+    return get_base_path() + "particles";
+#endif
+}
+
+int64_t get_shader_write_time(const char* file)
+{
+    std::error_code error;
+    const auto      stamp = std::filesystem::last_write_time(
+        std::filesystem::path(get_shader_dir()) / file, error);
+    return error ? 0 : static_cast<int64_t>(stamp.time_since_epoch().count());
+}
+
+int64_t get_shared_header_write_time()
+{
+    // The whole directory is folded together rather than parsing #include
+    // lines: those headers are shared with the C++ side, so editing one
+    // changes what the shaders compile to without any .hlsl being touched.
+    std::error_code error;
+    int64_t         newest = 0;
+
+    std::filesystem::directory_iterator include_dir(get_shader_include_dir(),
+                                                    error);
+    if (error)
+        return 0;
+
+    for (const auto& entry : include_dir) {
+        const auto stamp =
+            std::filesystem::last_write_time(entry.path(), error);
+        if (!error)
+            newest = std::max(
+                newest, static_cast<int64_t>(stamp.time_since_epoch().count()));
+    }
+    return newest;
 }
 
 std::string get_shader_include_dir()

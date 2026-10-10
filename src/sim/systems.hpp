@@ -39,4 +39,11 @@ void player_animation_system(world& w, const step_context& step);
 // entity's sprite.
 void sprite_animation_system(world& w, const step_context& step);
 
+// Advances every enabled particle_emitter through its effect's emission
+// (world::particle_emissions) and queues the step's spawns into
+// world::particle_spawns, from the emitter's position at the step's start
+// (previous_transform) to its end. Also advances the particle clock. Runs
+// after collision, once positions are final for the step.
+void particle_emitter_system(world& w, const step_context& step);
+
 }  // namespace lumi

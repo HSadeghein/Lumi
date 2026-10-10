@@ -224,4 +224,46 @@ void sprite_animation_system(world& w, const step_context& step)
     }
 }
 
+void particle_emitter_system(world& w, const step_context& step)
+{
+    const float    dt         = step.delta_seconds;
+    const uint32_t step_index = w.particle_steps++;
+    w.particle_seconds += dt;
+    // Wrapped at an hour: the noise it scrolls cannot tell, and float
+    // seconds stay precise to well under a millisecond.
+    w.particle_time = std::fmod(w.particle_time + dt, 3600.0f);
+
+    auto view = w.registry.view<const transform, particle_emitter>();
+    for (auto [entity, t, emitter] : view.each()) {
+        if (!emitter.enabled || !emitter.effect.valid() ||
+            emitter.effect.index >= MAX_PARTICLE_EFFECTS)
+            continue;
+
+        const uint32_t count = advance_particle_emission(
+            w.particle_emissions[emitter.effect.index], emitter.rate_scale, dt,
+            emitter.clock);
+        if (count == 0)
+            continue;
+        if (w.particle_spawn_count >= MAX_PARTICLE_SPAWN_BATCHES) {
+            ++w.particle_spawn_dropped;
+            continue;
+        }
+
+        const float3 centre_offset = t.size * 0.5f + emitter.offset;
+        const auto*  previous = w.registry.try_get<previous_transform>(entity);
+        const float3 to       = t.position + centre_offset;
+        const float3 from = previous ? previous->position + centre_offset : to;
+
+        // The entity's id keeps two emitters of one effect apart; both are
+        // the same on every run, as entity ids are.
+        const uint32_t seed =
+            emitter.seed ^
+            (static_cast<uint32_t>(entt::to_integral(entity)) * 0x9E3779B9u);
+        w.particle_spawns[w.particle_spawn_count++] = {
+            emitter.effect,  from,       to, count, seed,
+            emitter.spawned, step_index, dt};
+        emitter.spawned += count;
+    }
+}
+
 }  // namespace lumi

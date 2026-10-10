@@ -34,6 +34,8 @@ prebuilt SDL deps: `pwsh scripts/build_deps.ps1` (see `good-to-know.txt`).
 | `--bench` | print one JSON line of average ms per frame, pass and system |
 | `--tonemap none\|agx`, `--look base\|golden\|punchy`, `--exposure EV` | tonemap choices |
 | `--palette NAME` | snap to `art/palettes/NAME.hex` |
+| `--cascades N` | sun shadow cascades, 0 (off) to 4 |
+| `--view N` | start in G-buffer debug view N (7 particle light, 8 particle overdraw) |
 
 Scripted input: `python scripts/make_input_recording.py jump.lumiinput
 "right:60 jump right:30"`, then `--replay jump.lumiinput`. Typical visual
@@ -52,7 +54,7 @@ Each directory is a CMake library and may only use the layers listed for it.
 | `assets/` | lumi_assets | core | CPU-side asset pools (textures, meshes, ...) |
 | `sim/` | lumi_sim | core, EnTT, `render/render_list.hpp` | components, systems, schedule, render-list extraction. **No SDL.** |
 | `render/` `platform/` | lumi_render | core, assets, SDL | GPU owners, renderer, ImGui overlay, SDL input/paths |
-| `editor/` | lumi_editor | sim, render, ImGui | in-game tools |
+| `editor/` | lumi_editor | sim, render, assets, ImGui | in-game tools |
 | `app/` | TestSDL | everything | `app` class (frame loop), `demo_level.cpp` (content), options |
 | `tests/` | lumi_tests | core, assets, sim | doctest; headless, < 1 s |
 
@@ -60,16 +62,22 @@ The renderer never sees the world. `sim/extract_render_list.cpp` turns the
 world into a `render_list` (pure data) and that is all `render/` receives.
 
 In-game tools: **F1** toggles one tabbed Tools window (View, Look, Scene,
-Prefabs; hidden by default). New panels are a tab in `app::draw_tools`.
+Prefabs, Particles; hidden by default). New panels are a tab in
+`app::draw_tools`.
 
 Frame (`app::run`): `pump_events` -> `simulate()` x N fixed 60 Hz steps ->
 `extract_render_list` -> `renderer::begin_frame` -> editor UI ->
-`extract_lighting` -> `renderer::draw`. Step order lives in one table:
-`SIM_SCHEDULE` in `sim/schedule.cpp`.
+`extract_lighting` -> `extract_particles` -> `renderer::draw`. Step order
+lives in one table: `SIM_SCHEDULE` in `sim/schedule.cpp`.
 
-GPU passes (`renderer::draw`): geometry (`mesh.hlsl`, `sprite.hlsl`) into the
-G-buffer -> composite (`composite.hlsl`, lighting) into the linear HDR scene
-target -> post (`post.hlsl`: exposure, AgX tonemap, palette snap or banding
+GPU passes (`renderer::draw`): particle compute (`particle_*.hlsl`, owned by
+`render/particle_system`: emit, simulate, light volume, the scan that builds
+every particle list, alpha sort; design in `docs/particles.md`) -> shadow (`shadow.hlsl`, `shadow_sprite.hlsl`:
+every caster into the sun's cascaded shadow atlas, culled per cascade) ->
+geometry (`mesh.hlsl`, `sprite.hlsl`, solid particles) into the G-buffer ->
+composite (`composite.hlsl`: ambient, sun + shadow, lights, particle light
+volume, procedural sky in `sky.h`) into the linear HDR scene target ->
+particles (`particle.hlsl`: alpha sorted, then additive) -> post (`post.hlsl`: exposure, AgX tonemap, palette snap or banding
 dither, sRGB encode) into the swapchain, ImGui on top. The colour pipeline -
 what is sRGB, what is linear, where each conversion happens - is written down
 once, at the top of `src/shared/color_space.h`.
@@ -163,5 +171,16 @@ class gbuffer {
   `#ifdef __cplusplus`.
 - Colours authored in code or picked in the editor are sRGB; never feed them
   to a shader without the renderer's `srgb_to_linear` (see `color_space.h`).
+- The sun (direction, colour, shadows on/off) and the sky colours are scene
+  data in `world::environment`, edited in the Scene tab; shadow quality is
+  `shadow_settings` in the renderer, edited in the Look tab. Cascade fitting
+  is pure math in `core/shadow_cascades.hpp` and unit-tested; the **Shadow
+  cascades** G-buffer view shows which cascade shades each pixel.
+- GPU particles live only on the GPU and advance by simulated time; the
+  simulation only queues spawns (`particle_emitter_system`). Effects are
+  `assets/particles/*.particle`, edited in the Particles tab.
+- Shader pitfalls on the D3D12 path: every fragment stage must read every
+  vertex output, never bit-cast a small integer into a float (denormals are
+  flushed to zero), and sample depth textures rather than `Load()` them.
 - Logs go to stderr; `--bench` JSON goes to stdout.
 - Toolchain and dependency notes: `good-to-know.txt`.

@@ -18,6 +18,7 @@ constexpr system_entry SIM_SCHEDULE[] = {
     {"collision", collision_system},
     {"player_animation", player_animation_system},
     {"sprite_animation", sprite_animation_system},
+    {"particle_emitter", particle_emitter_system},
 };
 
 static_assert(std::size(SIM_SCHEDULE) <= MAX_SIM_SYSTEMS,

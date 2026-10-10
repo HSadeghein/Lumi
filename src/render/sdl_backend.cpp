@@ -408,6 +408,20 @@ void sdl_backend::end_render_pass(SDL_GPURenderPass* pass)
     SDL_EndGPURenderPass(pass);
 }
 
+void sdl_backend::set_viewport(SDL_GPURenderPass* pass, float x, float y,
+                               float width, float height)
+{
+    const SDL_GPUViewport viewport{x, y, width, height, 0.0f, 1.0f};
+    SDL_SetGPUViewport(pass, &viewport);
+}
+
+void sdl_backend::set_scissor(SDL_GPURenderPass* pass, int x, int y, int width,
+                              int height)
+{
+    const SDL_Rect rect{x, y, width, height};
+    SDL_SetGPUScissor(pass, &rect);
+}
+
 void sdl_backend::bind_graphics_pipeline(SDL_GPURenderPass*       pass,
                                          SDL_GPUGraphicsPipeline* pipeline)
 {
@@ -476,6 +490,20 @@ void sdl_backend::draw_primitives(SDL_GPURenderPass* pass, Uint32 num_vertices,
                           first_instance);
 }
 
+void sdl_backend::draw_primitives_indirect(SDL_GPURenderPass* pass,
+                                           SDL_GPUBuffer* buffer, Uint32 offset,
+                                           Uint32 draw_count)
+{
+    SDL_DrawGPUPrimitivesIndirect(pass, buffer, offset, draw_count);
+}
+
+void sdl_backend::bind_vertex_samplers(
+    SDL_GPURenderPass* pass, Uint32 first_slot,
+    const SDL_GPUTextureSamplerBinding* bindings, Uint32 num_bindings)
+{
+    SDL_BindGPUVertexSamplers(pass, first_slot, bindings, num_bindings);
+}
+
 void sdl_backend::push_vertex_uniform_data(SDL_GPUCommandBuffer* cmd_buf,
                                            Uint32 slot, const void* data,
                                            Uint32 size)
@@ -526,6 +554,27 @@ void sdl_backend::dispatch_compute(SDL_GPUComputePass* pass,
                                    Uint32 groupcount_z)
 {
     SDL_DispatchGPUCompute(pass, groupcount_x, groupcount_y, groupcount_z);
+}
+
+void sdl_backend::dispatch_compute_indirect(SDL_GPUComputePass* pass,
+                                            SDL_GPUBuffer*      buffer,
+                                            Uint32              offset)
+{
+    SDL_DispatchGPUComputeIndirect(pass, buffer, offset);
+}
+
+void sdl_backend::bind_compute_samplers(
+    SDL_GPUComputePass* pass, Uint32 first_slot,
+    const SDL_GPUTextureSamplerBinding* bindings, Uint32 num_bindings)
+{
+    SDL_BindGPUComputeSamplers(pass, first_slot, bindings, num_bindings);
+}
+
+void sdl_backend::push_compute_uniform_data(SDL_GPUCommandBuffer* cmd_buf,
+                                            Uint32 slot, const void* data,
+                                            Uint32 size)
+{
+    SDL_PushGPUComputeUniformData(cmd_buf, slot, data, size);
 }
 
 }  // namespace lumi

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cmath>
+#include <cstdint>
 
 namespace lumi {
 
@@ -202,6 +203,19 @@ struct float4 {
 {
     return v * scalar;
 }
+
+// ---------------------------------------------------------------------------
+// uint4
+// ---------------------------------------------------------------------------
+
+// Four unsigned integers in one 16-byte slot: the C++ side of HLSL's uint4,
+// for the shared GPU structs. No arithmetic; it only carries values.
+struct uint4 {
+    uint32_t x = 0;
+    uint32_t y = 0;
+    uint32_t z = 0;
+    uint32_t w = 0;
+};
 
 // ---------------------------------------------------------------------------
 // float4x4

@@ -23,4 +23,11 @@ void upload_to_gpu_texture_rgba8(SDL_GPUDevice* device, SDL_GPUTexture* texture,
                                  Uint32 width, Uint32 height,
                                  const void* pixels);
 
+// Same, into the width x height rectangle at (x, y) of a larger texture: one
+// image of an atlas.
+void upload_to_gpu_texture_region_rgba8(SDL_GPUDevice*  device,
+                                        SDL_GPUTexture* texture, Uint32 x,
+                                        Uint32 y, Uint32 width, Uint32 height,
+                                        const void* pixels);
+
 }  // namespace lumi

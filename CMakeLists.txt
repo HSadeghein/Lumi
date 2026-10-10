@@ -133,6 +133,8 @@ target_link_libraries(ImGui PUBLIC SDL3::SDL3-static)
 add_library(lumi_core STATIC
     src/input/input.cpp
     src/input/input_recording.cpp
+    src/core/shadow_cascades.cpp
+    src/core/particle_effect.cpp
 )
 target_include_directories(lumi_core PUBLIC src)
 
@@ -145,6 +147,7 @@ add_library(lumi_assets STATIC
     src/assets/mesh_data.cpp
     src/assets/gltf.cpp
     src/assets/palette_data.cpp
+    src/assets/particle_effect_io.cpp
     ${tinygltf_SOURCE_DIR}/tiny_gltf_v3.c
 )
 # tinygltf v3 is C11; only the .c file is affected by these.
@@ -181,6 +184,8 @@ add_library(lumi_render STATIC
     src/render/sdl_backend.cpp
     src/render/imgui_overlay.cpp
     src/render/screenshot.cpp
+    src/render/shadow_map.cpp
+    src/render/particle_system.cpp
 )
 # Shader hot reload (press Y) recompiles from the source tree, so an edit takes
 # effect without a rebuild re-staging the files. The platform layer falls back
@@ -189,7 +194,8 @@ add_library(lumi_render STATIC
 target_compile_definitions(lumi_render PRIVATE
     LUMI_SHADER_SOURCE_DIR="${CMAKE_SOURCE_DIR}/assets/shaders"
     LUMI_SHADER_INCLUDE_SOURCE_DIR="${CMAKE_SOURCE_DIR}/src/shared"
-    LUMI_PREFAB_SOURCE_DIR="${CMAKE_SOURCE_DIR}/assets/prefabs")
+    LUMI_PREFAB_SOURCE_DIR="${CMAKE_SOURCE_DIR}/assets/prefabs"
+    LUMI_PARTICLE_SOURCE_DIR="${CMAKE_SOURCE_DIR}/assets/particles")
 target_link_libraries(lumi_render PUBLIC lumi_core lumi_assets SDL3::SDL3-static
                                          SDL3_shadercross::SDL3_shadercross ImGui)
 
@@ -198,6 +204,7 @@ add_library(lumi_editor STATIC
     src/editor/prefab_browser.cpp
     src/editor/scene_editor.cpp
     src/editor/play_mode.cpp
+    src/editor/particle_editor.cpp
 )
 target_link_libraries(lumi_editor PUBLIC lumi_sim lumi_render ImGui)
 
@@ -244,13 +251,17 @@ add_executable(lumi_tests
     tests/test_prefab.cpp
     tests/test_prefab_io.cpp
     tests/test_world_snapshot.cpp
+    tests/test_shadow_cascades.cpp
+    tests/test_particles.cpp
 )
 target_include_directories(lumi_tests PRIVATE ${doctest_SOURCE_DIR}/doctest tests)
 # Include the real <tuple>/<string> instead of doctest forward-declaring std
 # types, which newer MSVC rejects (warning C5285).
 target_compile_definitions(lumi_tests PRIVATE DOCTEST_CONFIG_USE_STD_HEADERS
-    # The shipped prefab files, which a test loads so they cannot go stale.
-    LUMI_PREFAB_SOURCE_DIR="${CMAKE_SOURCE_DIR}/assets/prefabs")
+    # The shipped prefab and particle effect files, which tests load so they
+    # cannot go stale.
+    LUMI_PREFAB_SOURCE_DIR="${CMAKE_SOURCE_DIR}/assets/prefabs"
+    LUMI_PARTICLE_SOURCE_DIR="${CMAKE_SOURCE_DIR}/assets/particles")
 target_link_libraries(lumi_tests PRIVATE lumi_sim lumi_assets)
 add_test(NAME lumi_tests COMMAND lumi_tests)
 
@@ -287,6 +298,15 @@ add_custom_command(TARGET TestSDL POST_BUILD
         "${CMAKE_SOURCE_DIR}/assets/prefabs"
         "$<TARGET_FILE_DIR:TestSDL>/prefabs"
     COMMENT "Staging assets/prefabs next to TestSDL.exe"
+    VERBATIM
+)
+
+# Particle effect files, likewise; see get_particle_dir.
+add_custom_command(TARGET TestSDL POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_SOURCE_DIR}/assets/particles"
+        "$<TARGET_FILE_DIR:TestSDL>/particles"
+    COMMENT "Staging assets/particles next to TestSDL.exe"
     VERBATIM
 )
 

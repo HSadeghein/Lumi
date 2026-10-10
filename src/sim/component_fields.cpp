@@ -34,6 +34,10 @@ constexpr field_type FIELD_TYPE_OF = [] {
         return field_type::mesh;
     else if constexpr (std::is_same_v<T, sprite_clip>)
         return field_type::sprite_clip;
+    else if constexpr (std::is_same_v<T, particle_effect_handle>)
+        return field_type::particle_effect;
+    else if constexpr (std::is_same_v<T, force_field_type>)
+        return field_type::force_field_type;
     else
         static_assert(sizeof(T) == 0, "add this type to field_type");
 }();
@@ -146,6 +150,31 @@ constexpr field_info PLAYER_ANIMATION_SET_FIELDS[] = {
 constexpr no_fields fields_of(const player_animation_set*)
 {
     return PLAYER_ANIMATION_SET_FIELDS;
+}
+
+// No clock or spawn count: spawning starts the emitter from zero.
+constexpr field_info PARTICLE_EMITTER_FIELDS[] = {
+    LUMI_FIELD(particle_emitter, effect),
+    LUMI_FIELD(particle_emitter, enabled),
+    LUMI_FIELD(particle_emitter, rate_scale),
+    LUMI_FIELD(particle_emitter, offset),
+    LUMI_FIELD(particle_emitter, seed),
+};
+constexpr no_fields fields_of(const particle_emitter*)
+{
+    return PARTICLE_EMITTER_FIELDS;
+}
+constexpr field_info PARTICLE_FORCE_FIELD_FIELDS[] = {
+    LUMI_FIELD(particle_force_field, type),
+    LUMI_FIELD(particle_force_field, enabled),
+    LUMI_FIELD(particle_force_field, strength),
+    LUMI_FIELD(particle_force_field, radius),
+    LUMI_FIELD(particle_force_field, direction),
+    LUMI_FIELD(particle_force_field, layer),
+};
+constexpr no_fields fields_of(const particle_force_field*)
+{
+    return PARTICLE_FORCE_FIELD_FIELDS;
 }
 
 #undef LUMI_FIELD

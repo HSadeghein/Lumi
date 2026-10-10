@@ -7,10 +7,10 @@
 
 namespace lumi {
 
-// In-game light editing: a panel (a tab of the tools window) listing every
-// entity with a light, with its settings and the scene's ambient light; an
-// icon over each light that selects it when clicked; and a translate gizmo on
-// the selected one.
+// In-game light editing: a panel (a tab of the tools window) with the scene's
+// sun, sky and ambient light and a list of every entity with a light, with
+// its settings; an icon over each light that selects it when clicked; and a
+// translate gizmo on the selected one.
 // Edits the world directly, so the changes are ordinary simulation state.
 //
 // Like imgui_overlay, this file is allowed to call ImGui (and ImGuizmo)
@@ -27,8 +27,8 @@ class light_editor {
     // nothing is drawn or picked.
     void draw(world& w, const camera& cam, bool allow_pick, bool active);
 
-    // The panel's widgets, for the caller's tab: ambient light, the light
-    // list and the selected light's settings.
+    // The panel's widgets, for the caller's tab: sun, sky, ambient light,
+    // the light list and the selected light's settings.
     void draw_panel(world& w, const camera& cam);
 
     // Whether a light icon was under the mouse in the last draw.

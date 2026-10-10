@@ -24,11 +24,12 @@ struct handle {
     friend constexpr bool operator==(handle, handle) = default;
 };
 
-using texture_handle = handle<struct texture_tag>;
-using shader_handle  = handle<struct shader_tag>;
-using buffer_handle  = handle<struct buffer_tag>;
-using mesh_handle    = handle<struct mesh_tag>;
-using palette_handle = handle<struct palette_tag>;
-using prefab_handle  = handle<struct prefab_tag>;
+using texture_handle         = handle<struct texture_tag>;
+using shader_handle          = handle<struct shader_tag>;
+using buffer_handle          = handle<struct buffer_tag>;
+using mesh_handle            = handle<struct mesh_tag>;
+using palette_handle         = handle<struct palette_tag>;
+using prefab_handle          = handle<struct prefab_tag>;
+using particle_effect_handle = handle<struct particle_effect_tag>;
 
 }  // namespace lumi

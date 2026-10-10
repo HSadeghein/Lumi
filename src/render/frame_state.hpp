@@ -6,6 +6,7 @@
 
 #include <SDL3/SDL.h>
 
+#include "core/shadow_cascades.hpp"
 #include "render/gpu_resource.hpp"
 #include "render/render_resources.hpp"
 #include "render/sdl_backend.hpp"
@@ -30,6 +31,24 @@ struct frame_config {
     // lighting pass reads; every light is evaluated for every pixel, so this
     // is also a cost ceiling.
     uint32_t max_lights = 64;
+
+    // ---- GPU particles (render/particle_system.hpp) ----
+    // Particles alive at once, all effects together: the pool every GPU
+    // particle buffer is sized by. Rounded up to whole scan blocks (1024);
+    // at most 1M.
+    uint32_t max_particles = 262144;
+    // Spawn batches per frame: one per emitter per simulation step.
+    uint32_t max_particle_spawns = 1024;
+    // Force fields per frame.
+    uint32_t max_force_fields = 32;
+    // Alpha particles sorted and drawn per frame. A power of two of at
+    // least 1024; alpha particles past it are not drawn.
+    uint32_t particle_sort_capacity = 16384;
+    // Cells of the particle light volume along x, y and z. The volume
+    // follows the camera; its cell size is a live setting.
+    uint32_t particle_light_cells_x = 64;
+    uint32_t particle_light_cells_y = 48;
+    uint32_t particle_light_cells_z = 8;
 };
 
 // This frame's indirect draws, written straight into the mapped upload arena.
@@ -47,6 +66,18 @@ struct draw_list {
 struct sprite_list {
     upload_span<sprite_instance> instances;
     uint32_t                     count = 0;
+};
+
+// This frame's shadow-pass draws: for each cascade, a run of copies of the
+// frame's draw commands, keeping only the casters that can reach that
+// cascade. A copy keeps its first_instance, so it still reads its draw's
+// object constants - the shadow pass needs no constants of its own.
+struct shadow_draw_list {
+    upload_span<SDL_GPUIndexedIndirectDrawCommand> commands;
+    uint32_t                                       count = 0;
+    // Cascade c draws commands[first[c]] .. commands[first[c] + size[c] - 1].
+    uint32_t first[MAX_SHADOW_CASCADES]{};
+    uint32_t size[MAX_SHADOW_CASCADES]{};
 };
 
 // This frame's lights, written straight into the mapped upload arena.
@@ -68,17 +99,18 @@ class frame_state {
         sdl_backend& backend, const frame_config& config);
 
     // Maps the upload arena and hands out an empty draw list sized to
-    // max_draws, an empty sprite list sized to max_sprites and an empty light
-    // list sized to max_lights. Pair with upload(), then flush() in the copy
+    // max_draws, an empty sprite list sized to max_sprites, an empty light
+    // list sized to max_lights and an empty shadow draw list sized to
+    // max_draws per cascade. Pair with upload(), then flush() in the copy
     // pass.
     draw_list begin(sdl_backend& backend, sprite_list& sprites,
-                    light_list& lights);
+                    light_list& lights, shadow_draw_list& shadow_draws);
 
     // Records the copies that move `draws` into the object and indirect
-    // buffers, `sprites` into the sprite buffer and `lights` into the light
-    // buffer.
+    // buffers, `sprites` into the sprite buffer, `lights` into the light
+    // buffer and `shadow_draws` into the shadow indirect buffer.
     void upload(const draw_list& draws, const sprite_list& sprites,
-                const light_list& lights);
+                const light_list& lights, const shadow_draw_list& shadow_draws);
 
     // Replays the recorded copies into `pass`; see upload_arena::flush.
     void flush(sdl_backend& backend, SDL_GPUCopyPass* pass)
@@ -90,9 +122,13 @@ class frame_state {
     SDL_GPUBuffer* indirect_buffer() const { return m_indirect_buffer.get(); }
     SDL_GPUBuffer* sprite_buffer() const { return m_sprite_buffer.get(); }
     SDL_GPUBuffer* light_buffer() const { return m_light_buffer.get(); }
-    uint32_t       max_draws() const { return m_max_draws; }
-    uint32_t       max_sprites() const { return m_max_sprites; }
-    uint32_t       max_lights() const { return m_max_lights; }
+    SDL_GPUBuffer* shadow_indirect_buffer() const
+    {
+        return m_shadow_indirect_buffer.get();
+    }
+    uint32_t max_draws() const { return m_max_draws; }
+    uint32_t max_sprites() const { return m_max_sprites; }
+    uint32_t max_lights() const { return m_max_lights; }
 
    private:
     explicit frame_state(upload_arena&& uploads) : m_uploads(std::move(uploads))
@@ -103,9 +139,11 @@ class frame_state {
     gpu_buffer   m_indirect_buffer;  // indirect commands[max_draws]
     gpu_buffer   m_sprite_buffer;    // sprite_instance[max_sprites]
     gpu_buffer   m_light_buffer;     // gpu_light[max_lights]
-    uint32_t     m_max_draws   = 0;
-    uint32_t     m_max_sprites = 0;
-    uint32_t     m_max_lights  = 0;
+    // indirect commands[max_draws * MAX_SHADOW_CASCADES]
+    gpu_buffer m_shadow_indirect_buffer;
+    uint32_t   m_max_draws   = 0;
+    uint32_t   m_max_sprites = 0;
+    uint32_t   m_max_lights  = 0;
 };
 
 // Draws still free in `draws`.
@@ -113,6 +151,10 @@ inline uint32_t draw_list_remaining(const draw_list& draws)
 {
     return draws.commands.capacity - draws.count;
 }
+
+// The indirect command that draws `primitive` of `mesh` as draw `draw_id`.
+SDL_GPUIndexedIndirectDrawCommand make_draw_command(
+    const gpu_mesh& mesh, const mesh_primitive& primitive, uint32_t draw_id);
 
 // Appends one draw of `primitive` from `mesh` with `constants`. Returns false,
 // appending nothing, when the list is full.
@@ -125,5 +167,11 @@ bool sprite_list_push(sprite_list& sprites, const sprite_instance& instance);
 
 // Appends one light. Returns false, appending nothing, when the list is full.
 bool light_list_push(light_list& lights, const gpu_light& light);
+
+// Appends a copy of `command` to the shadow draws. Returns false, appending
+// nothing, when the list is full. Cascades are filled one after another; the
+// caller records each one's first/size around its pushes.
+bool shadow_draw_list_push(shadow_draw_list&                        draws,
+                           const SDL_GPUIndexedIndirectDrawCommand& command);
 
 }  // namespace lumi

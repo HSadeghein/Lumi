@@ -87,6 +87,8 @@ entt::entity spawn_prefab(world& w, const prefab& source,
     p.previous_transform_value.position = position;
     p.kinematic_value                   = kinematic{};
     p.sprite_animation_value.time       = 0.0f;
+    p.particle_emitter_value.clock      = {};
+    p.particle_emitter_value.spawned    = 0;
 
     const entt::entity entity = w.registry.create();
 #define LUMI_EMPLACE_FROM_PREFAB(T) \
