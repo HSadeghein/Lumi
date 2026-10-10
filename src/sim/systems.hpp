@@ -39,6 +39,11 @@ void player_animation_system(world& w, const step_context& step);
 // entity's sprite.
 void sprite_animation_system(world& w, const step_context& step);
 
+// Ages the open shot tunnels through the volumetric smoke
+// (world::smoke_carves) and closes the ones whose lifetime is up, keeping
+// the rest in the order they opened.
+void smoke_carve_system(world& w, const step_context& step);
+
 // Advances every enabled particle_emitter through its effect's emission
 // (world::particle_emissions) and queues the step's spawns into
 // world::particle_spawns, from the emitter's position at the step's start

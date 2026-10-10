@@ -10,6 +10,7 @@
 #include "render/particle_settings.hpp"
 #include "render/sdl_backend.hpp"
 #include "render/shadow_settings.hpp"
+#include "render/smoke_settings.hpp"
 #include "render/tonemap_settings.hpp"
 #include "shared/pixel_art.h"
 
@@ -82,6 +83,9 @@ class imgui_overlay {
     // GPU particle quality and cost: collision, the light volume and its
     // resolution and reach, and the alpha sort.
     void draw_particles(particle_settings& settings);
+    // The volumetric smoke's simulation, medium, lighting and look, and
+    // what it did last frame.
+    void draw_smoke(smoke_settings& settings, const smoke_stats& stats);
 
     // The free camera's input-capture checkbox.
     void draw_camera(camera& cam);

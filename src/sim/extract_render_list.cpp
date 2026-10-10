@@ -257,4 +257,70 @@ void extract_lighting(const entt::registry&    registry,
     }
 }
 
+void extract_smoke(const world& w, float alpha, render_list& out)
+{
+    const entt::registry& registry = w.registry;
+    // Both are bounded by the world's queues: sized once on the first call,
+    // so a burst of shots later never grows them mid-game.
+    out.smoke_impulses.reserve(MAX_SMOKE_IMPULSES);
+    out.smoke_carves.reserve(MAX_SMOKE_CARVES);
+
+    // Every box the smoke knows about: solid colliders block it unless told
+    // otherwise, and anything with smoke_interaction takes part as it says.
+    const auto boxes = registry.view<const transform>();
+    for (const auto& [entity, t] : boxes.each()) {
+        const auto* interaction = registry.try_get<smoke_interaction>(entity);
+        const auto* blocker     = registry.try_get<collider>(entity);
+        if (!interaction && !(blocker && blocker->solid))
+            continue;
+        const smoke_interaction rules =
+            interaction ? *interaction : smoke_interaction{};
+        if (!rules.blocks && rules.carve_padding <= 0.0f)
+            continue;
+        // A zero-size box (a light, an emitter) has nothing to block.
+        if (t.size.x <= 0.0f || t.size.y <= 0.0f || t.size.z <= 0.0f)
+            continue;
+
+        const auto*  previous = registry.try_get<previous_transform>(entity);
+        const auto*  moving   = registry.try_get<velocity>(entity);
+        const float3 position =
+            previous ? interpolated_position(t, *previous, alpha) : t.position;
+
+        smoke_obstacle_draw draw;
+        draw.min           = position;
+        draw.max           = position + t.size;
+        draw.velocity      = moving ? moving->linear * rules.push : float3{};
+        draw.blocks        = rules.blocks;
+        draw.carve_padding = std::max(rules.carve_padding, 0.0f);
+        draw.reveal        = rules.reveal;
+        out.smoke_obstacles.push_back(draw);
+    }
+
+    for (uint32_t i = 0; i < w.smoke_impulse_count; ++i) {
+        const smoke_impulse& impulse = w.smoke_impulses[i];
+        smoke_impulse_draw   draw;
+        draw.type     = impulse.type;
+        draw.from     = impulse.from;
+        draw.to       = impulse.type == smoke_impulse_type::shot ? impulse.to
+                                                                 : impulse.from;
+        draw.radius   = impulse.radius;
+        draw.strength = impulse.strength;
+        draw.clear    = std::clamp(impulse.clear, 0.0f, 1.0f);
+        out.smoke_impulses.push_back(draw);
+    }
+
+    // A tunnel narrows as it closes, fastest at the end.
+    for (uint32_t i = 0; i < w.smoke_carve_count; ++i) {
+        const smoke_carve& carve = w.smoke_carves[i];
+        const float        open =
+            carve.lifetime > 0.0f
+                ? std::clamp(1.0f - carve.age / carve.lifetime, 0.0f, 1.0f)
+                : 0.0f;
+        if (open <= 0.0f)
+            continue;
+        out.smoke_carves.push_back(
+            {carve.from, carve.to, carve.radius * std::sqrt(open)});
+    }
+}
+
 }  // namespace lumi

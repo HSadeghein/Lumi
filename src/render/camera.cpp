@@ -61,6 +61,23 @@ void camera_update_fly(camera& cam, const input_state& input,
 
 }  // namespace
 
+float3 game_camera_target(const camera& cam, const camera_focus& focus,
+                          float viewport_width)
+{
+    const float floor_left      = focus.pan_min_x;
+    const float floor_right     = focus.pan_max_x;
+    const float half_view_width = viewport_width * 0.5f;
+
+    float target_x = focus.target.x;
+    if (floor_right - floor_left > viewport_width) {
+        target_x = std::clamp(target_x, floor_left + half_view_width,
+                              floor_right - half_view_width);
+    } else {
+        target_x = (floor_left + floor_right) * 0.5f;
+    }
+    return {target_x, cam.focus_height, 0.0f};
+}
+
 void camera_update(camera& cam, const camera_focus& focus,
                    const input_state& input, float delta_seconds,
                    float viewport_width, float viewport_height)
@@ -77,20 +94,8 @@ void camera_update(camera& cam, const camera_focus& focus,
         return;
     }
 
-    const float floor_left      = focus.pan_min_x;
-    const float floor_right     = focus.pan_max_x;
-    const float player_center_x = focus.target.x;
-
-    float       target_x        = player_center_x;
     const float half_view_width = viewport_width * 0.5f;
-    if (floor_right - floor_left > viewport_width) {
-        target_x = std::clamp(target_x, floor_left + half_view_width,
-                              floor_right - half_view_width);
-    } else {
-        target_x = (floor_left + floor_right) * 0.5f;
-    }
-
-    cam.target = {target_x, cam.focus_height, 0.0f};
+    cam.target = game_camera_target(cam, focus, viewport_width);
 
     const float pitch_radians = cam.pitch_degrees * (3.14159265f / 180.0f);
     cam.eye = {cam.target.x,

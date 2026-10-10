@@ -74,6 +74,15 @@ void camera_update(camera& cam, const camera_focus& focus,
                    const input_state& input, float delta_seconds,
                    float viewport_width, float viewport_height);
 
+// Where the fixed-angle game camera aims for `focus` in a viewport
+// `viewport_width` wide - what camera_update gives cam.target outside
+// free-fly mode. The same whether or not the free camera is flying, so
+// anything anchored to the game view (the smoke domain) stays put while the
+// free camera looks around.
+[[nodiscard]] float3 game_camera_target(const camera&       cam,
+                                        const camera_focus& focus,
+                                        float               viewport_width);
+
 // Packs the camera's derived state into the shared constant buffer the shaders
 // declare (see src/shared/camera_constants.h). Call after camera_update.
 [[nodiscard]] camera_constants camera_gpu_constants(const camera& cam);

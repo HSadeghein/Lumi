@@ -23,6 +23,8 @@
 #include "render/sdl_backend.hpp"
 #include "render/shadow_map.hpp"
 #include "render/shadow_settings.hpp"
+#include "render/smoke_settings.hpp"
+#include "render/smoke_system.hpp"
 #include "render/tonemap_settings.hpp"
 #include "shared/composite_constants.h"
 #include "shared/pixel_art.h"
@@ -139,8 +141,22 @@ class renderer {
     {
         return m_particles.stats();
     }
-    // Kills every particle alive, as when a level restarts.
-    void clear_particles() { m_particles.clear(); }
+    // Kills every particle alive and drops the smoke, as when a level
+    // restarts.
+    void clear_particles()
+    {
+        m_particles.clear();
+        m_smoke.clear();
+    }
+
+    // How the volumetric smoke simulates, lights and looks; see
+    // smoke_settings. Mutable so the tools window can tune it.
+    [[nodiscard]] smoke_settings& smoke() { return m_smoke_settings; }
+    // What the last frame's smoke passes did, for the tools window.
+    [[nodiscard]] const smoke_stats& last_smoke_stats() const
+    {
+        return m_smoke.stats();
+    }
 
     // Debug-view and pixel-art settings, edited by the tools window.
     [[nodiscard]] uint32_t&            gbuffer_view() { return m_gbuffer_view; }
@@ -148,7 +164,7 @@ class renderer {
 
    private:
     renderer(gbuffer&& targets, shadow_map&& shadows, frame_state&& frame,
-             particle_system&& particles);
+             particle_system&& particles, smoke_system&& smoke);
 
     // Calls f(recipe, shaders, pipeline) for every pipeline, in the order
     // they are built. Defined in renderer.cpp, the only place it is used.
@@ -197,6 +213,10 @@ class renderer {
                         const composite_constants& composite,
                         uint32_t                   light_count) const;
 
+    // Lays the smoke's march target over the HDR scene target, after
+    // composite and before the particles.
+    void draw_smoke(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf) const;
+
     // Records the post pass's full-screen draw into `pass`, with the post and
     // palette constants already pushed for this command buffer.
     void draw_post(sdl_backend& backend, SDL_GPURenderPass* pass) const;
@@ -217,7 +237,9 @@ class renderer {
     frame_state m_frame;
     // Every GPU particle buffer and kernel; see render/particle_system.hpp.
     particle_system m_particles;
-    camera          m_camera{};
+    // The volumetric smoke's fields and kernels; see render/smoke_system.hpp.
+    smoke_system m_smoke;
+    camera       m_camera{};
 
     // Sequential draw ids (0..max_draws-1), bound as an instance-rate vertex
     // buffer so the vertex shader can index the object buffer with DrawID.
@@ -261,6 +283,10 @@ class renderer {
     pipeline_shaders      m_particle_gbuffer_shaders;
     gpu_graphics_pipeline m_particle_shadow_pipeline;
     pipeline_shaders      m_particle_shadow_shaders;
+    // The smoke's march target over the HDR scene target (smoke_resolve.hlsl):
+    // scene x transmittance + scattered light, in one blend.
+    gpu_graphics_pipeline m_smoke_resolve_pipeline;
+    pipeline_shaders      m_smoke_resolve_shaders;
 
     // Nearest-neighbour, clamped: pixel art stays crisp at any scale and a
     // frame never samples its neighbour on the sheet.
@@ -294,6 +320,7 @@ class renderer {
     shadow_settings   m_shadow_settings{};
     shadow_stats      m_shadow_stats{};
     particle_settings m_particle_settings{};
+    smoke_settings    m_smoke_settings{};
 
     // Last frame's camera and G-buffer size: particle collision reads last
     // frame's G-buffer through what last frame's camera saw.

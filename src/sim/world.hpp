@@ -8,6 +8,7 @@
 
 #include "core/handles.hpp"
 #include "core/math.hpp"
+#include "core/smoke_impulse.hpp"
 #include "sim/components.hpp"
 #include "sim/prefab.hpp"
 
@@ -39,6 +40,38 @@ struct particle_spawn_batch {
     uint32_t               serial       = 0;
     uint32_t               step         = 0;
     float                  step_seconds = 0.0f;
+};
+
+// Most volumetric-smoke impulses one frame may queue, and most shot tunnels
+// open at once; see queue_smoke_impulse.
+inline constexpr uint32_t MAX_SMOKE_IMPULSES = 32;
+inline constexpr uint32_t MAX_SMOKE_CARVES   = 64;
+
+// A one-off disturbance of the volumetric smoke (docs/volumetric_smoke.md,
+// section 9), queued by gameplay with queue_smoke_impulse.
+struct smoke_impulse {
+    smoke_impulse_type type = smoke_impulse_type::blast;
+    // The blast's centre, or the shot's start and end.
+    float3 from{};
+    float3 to{};
+    // Blast: how far it reaches. Shot: the tunnel's radius.
+    float radius = 60.0f;
+    // Push, units per second at the centre or along the line.
+    float strength = 600.0f;
+    // Blast: share of the density cleared at the centre, 0..1.
+    float clear = 1.0f;
+    // Shot: seconds the tunnel takes to close.
+    float lifetime = 1.0f;
+};
+
+// An open shot tunnel through the smoke, aged by smoke_carve_system and
+// drawn shrinking until `age` reaches `lifetime`.
+struct smoke_carve {
+    float3 from{};
+    float3 to{};
+    float  radius   = 8.0f;
+    float  age      = 0.0f;
+    float  lifetime = 1.0f;
 };
 
 // Light that reaches everything, from no particular light. Hemisphere
@@ -120,6 +153,15 @@ struct world {
     float    particle_seconds = 0.0f;
     float    particle_time    = 0.0f;
 
+    // This frame's volumetric smoke impulses, queued by queue_smoke_impulse,
+    // read by extract_smoke and emptied by clear_smoke_impulses once per
+    // frame; and the shot tunnels still open, aged every step. Fixed-size:
+    // queuing never allocates, and impulses past the end are dropped.
+    std::array<smoke_impulse, MAX_SMOKE_IMPULSES> smoke_impulses{};
+    uint32_t                                      smoke_impulse_count = 0;
+    std::array<smoke_carve, MAX_SMOKE_CARVES>     smoke_carves{};
+    uint32_t                                      smoke_carve_count = 0;
+
     // Entities to destroy at the end of the current step. Filled by
     // queue_destroy, emptied by flush_destroy_queue; fixed-size so queuing
     // never allocates.
@@ -136,6 +178,16 @@ bool queue_destroy(world& w, entt::entity entity);
 // Empties this frame's particle spawns once extract_particles has handed
 // them to the render list. The app calls it once per frame.
 void clear_particle_spawns(world& w);
+
+// Queues a disturbance of the volumetric smoke for this frame; a shot also
+// opens a tunnel that closes over its lifetime (the oldest open one makes
+// way when MAX_SMOKE_CARVES are open). Returns false, queuing nothing, when
+// MAX_SMOKE_IMPULSES are already queued this frame.
+bool queue_smoke_impulse(world& w, const smoke_impulse& impulse);
+
+// Empties this frame's smoke impulses once extract_smoke has handed them to
+// the render list. The app calls it once per frame.
+void clear_smoke_impulses(world& w);
 
 // Destroys everything queue_destroy collected. simulate() calls this once at
 // the end of every step; nothing else should need to.

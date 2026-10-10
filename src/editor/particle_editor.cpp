@@ -436,6 +436,37 @@ void particle_editor::draw_preview_controls(assets& asset_store, world& w,
         flush_destroy_queue(w);
         m_placed.clear();
     }
+
+    // Disturbances of the volumetric smoke, from where the player stands
+    // (or where the camera looks, without one), the way gameplay would
+    // queue them.
+    float3 origin = cam.target;
+    for (const auto& [entity, t] :
+         w.registry.view<const player_tag, const transform>().each())
+        origin = t.position + t.size * 0.5f;
+    if (ImGui::Button("Smoke blast")) {
+        smoke_impulse blast;
+        blast.type     = smoke_impulse_type::blast;
+        blast.from     = origin;
+        blast.radius   = 120.0f;
+        blast.strength = 900.0f;
+        queue_smoke_impulse(w, blast);
+    }
+    help_tooltip("Blow the volumetric smoke open around the player.");
+    ImGui::SameLine();
+    if (ImGui::Button("Smoke shot")) {
+        smoke_impulse shot;
+        shot.type     = smoke_impulse_type::shot;
+        shot.from     = origin;
+        shot.to       = origin + float3{900.0f, 0.0f, 0.0f};
+        shot.radius   = 10.0f;
+        shot.strength = 400.0f;
+        shot.lifetime = 1.5f;
+        queue_smoke_impulse(w, shot);
+    }
+    help_tooltip(
+        "Shoot a tunnel through the volumetric smoke, rightwards from "
+        "the player; it closes over a second and a half.");
 }
 
 void particle_editor::draw_effect_list(assets& asset_store)

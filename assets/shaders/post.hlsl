@@ -95,8 +95,12 @@ float4 fragment_main(VertexOutput input) : SV_Target0
 {
     float3 scene = SceneTexture.Sample(SceneSampler, input.UV).rgb;
 
-    // The G-buffer debug views are already display values.
-    if (Post.view != GBUFFER_VIEW_FINAL)
+    // The G-buffer debug views are already display values - except the
+    // smoke slices, which are drawn over the lit scene and tonemapped with
+    // it.
+    if (Post.view != GBUFFER_VIEW_FINAL &&
+        Post.view != GBUFFER_VIEW_SMOKE_OBSTACLES &&
+        Post.view != GBUFFER_VIEW_SMOKE_VELOCITY)
         return float4(scene, 1.0f);
 
     float3 display = linear_to_srgb(

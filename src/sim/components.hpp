@@ -177,6 +177,25 @@ struct particle_force_field {
     uint32_t layer = 0;
 };
 
+// How the entity's box takes part in the volumetric smoke
+// (docs/volumetric_smoke.md, section 9). Optional: without it a solid
+// collider blocks smoke and anything else is invisible to it. Read by
+// extract_smoke, which hands the renderer one smoke_obstacle_draw per entity.
+struct smoke_interaction {
+    // Smoke cannot enter the box. Off: the entity only carves, if anything.
+    bool blocks = true;
+    // Multiplies the entity's velocity, imposed on the fluid in its cells:
+    // 0 blocks without pushing.
+    float push = 1.0f;
+    // > 0: the box, grown by this many world units, is also cut out of the
+    // smoke as drawn - a crisp silhouette the coarse grid cannot hold.
+    float carve_padding = 0.0f;
+    // The carve also cuts the smoke between the entity and the camera, so it
+    // stays visible inside smoke. Off: thick smoke hides it, as it should
+    // hide anyone in a smoke screen.
+    bool reveal = false;
+};
+
 // Every component type, exactly once. A new component is added here as well
 // as defined above: the checks below run over this list, and tools that need
 // to walk all components (tests, an entity inspector, a prefab loader) expand
@@ -197,7 +216,8 @@ struct particle_force_field {
     X(sprite_animation)        \
     X(player_animation_set)    \
     X(particle_emitter)        \
-    X(particle_force_field)
+    X(particle_force_field)    \
+    X(smoke_interaction)
 // clang-format on
 
 // Components are plain values: copied with memcpy, no owned memory, no

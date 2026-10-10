@@ -34,6 +34,7 @@ constexpr const char* SHADOW_SHADER_FILE          = "shadow.hlsl";
 constexpr const char* SHADOW_SPRITE_SHADER_FILE   = "shadow_sprite.hlsl";
 constexpr const char* PARTICLE_SHADER_FILE        = "particle.hlsl";
 constexpr const char* PARTICLE_SHADOW_SHADER_FILE = "particle_shadow.hlsl";
+constexpr const char* SMOKE_RESOLVE_SHADER_FILE   = "smoke_resolve.hlsl";
 
 constexpr const char* VERTEX_ENTRY_POINT   = "vertex_main";
 constexpr const char* FRAGMENT_ENTRY_POINT = "fragment_main";
@@ -354,6 +355,35 @@ SDL_GPUGraphicsPipeline* create_particle_pipeline(
     blend.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
     blend.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
     blend.alpha_blend_op        = SDL_GPU_BLENDOP_ADD;
+
+    SDL_GPUGraphicsPipelineCreateInfo pipeline_info{};
+    pipeline_info.vertex_shader   = vertex_shader;
+    pipeline_info.fragment_shader = fragment_shader;
+    pipeline_info.primitive_type  = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    pipeline_info.rasterizer_state.cull_mode            = SDL_GPU_CULLMODE_NONE;
+    pipeline_info.target_info.color_target_descriptions = &color_target_desc;
+    pipeline_info.target_info.num_color_targets         = 1;
+
+    return backend.create_graphics_pipeline(pipeline_info);
+}
+
+// The smoke's march target over the HDR scene target: the fragment writes
+// (scattered light, transmittance), and the blend makes that
+// light + scene x transmittance. Full screen, no vertex input, no depth.
+SDL_GPUGraphicsPipeline* create_smoke_resolve_pipeline(
+    sdl_backend&   backend, const target_formats& /*targets*/,
+    SDL_GPUShader* vertex_shader, SDL_GPUShader* fragment_shader)
+{
+    SDL_GPUColorTargetDescription color_target_desc{};
+    color_target_desc.format            = SCENE_COLOR_FORMAT;
+    SDL_GPUColorTargetBlendState& blend = color_target_desc.blend_state;
+    blend.enable_blend                  = true;
+    blend.src_color_blendfactor         = SDL_GPU_BLENDFACTOR_ONE;
+    blend.dst_color_blendfactor         = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+    blend.color_blend_op                = SDL_GPU_BLENDOP_ADD;
+    blend.src_alpha_blendfactor         = SDL_GPU_BLENDFACTOR_ZERO;
+    blend.dst_alpha_blendfactor         = SDL_GPU_BLENDFACTOR_ONE;
+    blend.alpha_blend_op                = SDL_GPU_BLENDOP_ADD;
 
     SDL_GPUGraphicsPipelineCreateInfo pipeline_info{};
     pipeline_info.vertex_shader   = vertex_shader;
@@ -761,15 +791,15 @@ constexpr pipeline_recipe SPRITE_PIPELINE{
 // Vertex stage: nothing bound. Fragment stage: four uniform buffers (the
 // composite constants, the pixel-art style, the shadow constants and the
 // particle light volume), one texture/sampler pair per G-buffer target -
-// albedo, emissive, material id, normal and depth - plus the shadow atlas
-// and the three particle light atlases, and one storage buffer, the frame's
-// lights.
+// albedo, emissive, material id, normal and depth - plus the shadow atlas,
+// the three particle light atlases and the smoke's light environment, and
+// one storage buffer, the frame's lights.
 constexpr pipeline_recipe COMPOSITE_PIPELINE{
     "composite",
     {COMPOSITE_SHADER_FILE, VERTEX_ENTRY_POINT,
      SDL_SHADERCROSS_SHADERSTAGE_VERTEX, 0},
     {COMPOSITE_SHADER_FILE, FRAGMENT_ENTRY_POINT,
-     SDL_SHADERCROSS_SHADERSTAGE_FRAGMENT, 4, 1, 9},
+     SDL_SHADERCROSS_SHADERSTAGE_FRAGMENT, 4, 1, 10},
     &create_composite_pipeline,
 };
 
@@ -810,14 +840,15 @@ constexpr pipeline_recipe SHADOW_SPRITE_PIPELINE{
 
 // Vertex stage (shared with the G-buffer pipeline below): three uniform
 // buffers (the camera, the particle draw constants, the light volume), the
-// three light-volume atlases, and five storage buffers (render data,
-// effects, draw lists, sort keys, lights). Fragment stage: one uniform buffer
-// (the draw constants) and three texture/sampler pairs: the particle atlas
-// filtered and nearest, and the G-buffer depth.
+// three light-volume atlases and the smoke's medium and light environment,
+// and five storage buffers (render data, effects, draw lists, sort keys,
+// lights). Fragment stage: one uniform buffer (the draw constants) and three
+// texture/sampler pairs: the particle atlas filtered and nearest, and the
+// G-buffer depth.
 constexpr pipeline_recipe PARTICLE_PIPELINE{
     "particle",
     {PARTICLE_SHADER_FILE, VERTEX_ENTRY_POINT,
-     SDL_SHADERCROSS_SHADERSTAGE_VERTEX, 3, 5, 3},
+     SDL_SHADERCROSS_SHADERSTAGE_VERTEX, 3, 5, 5},
     {PARTICLE_SHADER_FILE, FRAGMENT_ENTRY_POINT,
      SDL_SHADERCROSS_SHADERSTAGE_FRAGMENT, 1, 0, 3},
     &create_particle_pipeline,
@@ -827,7 +858,7 @@ constexpr pipeline_recipe PARTICLE_PIPELINE{
 constexpr pipeline_recipe PARTICLE_GBUFFER_PIPELINE{
     "particle gbuffer",
     {PARTICLE_SHADER_FILE, VERTEX_ENTRY_POINT,
-     SDL_SHADERCROSS_SHADERSTAGE_VERTEX, 3, 5, 3},
+     SDL_SHADERCROSS_SHADERSTAGE_VERTEX, 3, 5, 5},
     {PARTICLE_SHADER_FILE, GBUFFER_FRAGMENT_ENTRY_POINT,
      SDL_SHADERCROSS_SHADERSTAGE_FRAGMENT, 0, 0, 2},
     &create_particle_gbuffer_pipeline,
@@ -843,6 +874,18 @@ constexpr pipeline_recipe PARTICLE_SHADOW_PIPELINE{
     {PARTICLE_SHADOW_SHADER_FILE, FRAGMENT_ENTRY_POINT,
      SDL_SHADERCROSS_SHADERSTAGE_FRAGMENT, 0, 0, 1},
     &create_particle_shadow_pipeline,
+};
+
+// Vertex stage: nothing bound. Fragment stage: one uniform buffer (the
+// resolve constants) and three texture/sampler pairs: the march target, the
+// depth it marched to, and the scene depth.
+constexpr pipeline_recipe SMOKE_RESOLVE_PIPELINE{
+    "smoke resolve",
+    {SMOKE_RESOLVE_SHADER_FILE, VERTEX_ENTRY_POINT,
+     SDL_SHADERCROSS_SHADERSTAGE_VERTEX, 0},
+    {SMOKE_RESOLVE_SHADER_FILE, FRAGMENT_ENTRY_POINT,
+     SDL_SHADERCROSS_SHADERSTAGE_FRAGMENT, 1, 0, 3},
+    &create_smoke_resolve_pipeline,
 };
 
 enum class refresh_result { unchanged, rebuilt, failed };
@@ -964,11 +1007,12 @@ gpu_buffer create_draw_id_buffer(sdl_backend& backend, uint32_t count)
 }  // namespace
 
 renderer::renderer(gbuffer&& targets, shadow_map&& shadows, frame_state&& frame,
-                   particle_system&& particles)
+                   particle_system&& particles, smoke_system&& smoke)
     : m_gbuffer(std::move(targets)),
       m_shadow_map(std::move(shadows)),
       m_frame(std::move(frame)),
-      m_particles(std::move(particles))
+      m_particles(std::move(particles)),
+      m_smoke(std::move(smoke))
 {}
 
 template <typename F>
@@ -986,6 +1030,8 @@ void renderer::for_each_pipeline(F&& f)
       m_particle_gbuffer_pipeline);
     f(PARTICLE_SHADOW_PIPELINE, m_particle_shadow_shaders,
       m_particle_shadow_pipeline);
+    f(SMOKE_RESOLVE_PIPELINE, m_smoke_resolve_shaders,
+      m_smoke_resolve_pipeline);
 }
 
 std::optional<renderer> renderer::create(sdl_backend&        backend,
@@ -1020,6 +1066,10 @@ std::optional<renderer> renderer::create(sdl_backend&        backend,
     if (!particles)
         return std::nullopt;
 
+    std::optional<smoke_system> smoke = smoke_system::create(backend, config);
+    if (!smoke)
+        return std::nullopt;
+
     // The composite pass encodes to sRGB itself, which is only right on a
     // plain UNORM swapchain - SDL's default. An _SRGB one would encode again.
     const SDL_GPUTextureFormat swapchain =
@@ -1031,7 +1081,7 @@ std::optional<renderer> renderer::create(sdl_backend&        backend,
             "renderer: swapchain is sRGB; output will be encoded twice");
 
     renderer r(std::move(*targets), std::move(*shadows), std::move(*frame),
-               std::move(*particles));
+               std::move(*particles), std::move(*smoke));
     r.m_shared_header_stamp = get_shared_header_write_time();
 
     // Everything in the scene draws through these, boxes included, so unlike a
@@ -1101,6 +1151,11 @@ bool renderer::reload_shaders(sdl_backend& backend)
 
     if (m_particles.reload_shaders(backend, headers_changed)) {
         SDL_Log("Reloaded particle kernels");
+        any_rebuilt   = true;
+        all_unchanged = false;
+    }
+    if (m_smoke.reload_shaders(backend, headers_changed)) {
+        SDL_Log("Reloaded smoke kernels");
         any_rebuilt   = true;
         all_unchanged = false;
     }
@@ -1182,6 +1237,7 @@ void renderer::draw_composite(sdl_backend&       backend,
         {m_particles.light_texture(0), m_particles.linear_sampler()},
         {m_particles.light_texture(1), m_particles.linear_sampler()},
         {m_particles.light_texture(2), m_particles.linear_sampler()},
+        {m_smoke.light_env_texture(), m_smoke.linear_sampler()},
     };
     backend.bind_fragment_samplers(pass, 0, gbuffer_bindings,
                                    SDL_arraysize(gbuffer_bindings));
@@ -1211,6 +1267,14 @@ particle_draw_constants renderer::particle_constants(
     constants.list         = {
         sorted ? 1u : 0u, light_count, list_offset,
         m_gbuffer_view == GBUFFER_VIEW_PARTICLE_OVERDRAW ? 1u : 0u};
+    constants.smoke_origin       = m_smoke.volume_origin();
+    constants.smoke_inv_extent   = m_smoke.volume_inv_extent();
+    constants.smoke_inv_extent.w = m_smoke.extinction();
+    // Towards the camera: one direction for the orthographic game camera,
+    // the eye for the perspective free camera.
+    constants.smoke_view =
+        float4::from((m_camera.eye - m_camera.target).normalized(),
+                     m_camera.free_mode ? 1.0f : 0.0f);
     return constants;
 }
 
@@ -1222,6 +1286,8 @@ void renderer::bind_particle_vertex_inputs(sdl_backend&       backend,
         {m_particles.light_texture(0), linear},
         {m_particles.light_texture(1), linear},
         {m_particles.light_texture(2), linear},
+        {m_smoke.medium_texture(), m_smoke.linear_sampler()},
+        {m_smoke.light_env_texture(), m_smoke.linear_sampler()},
     };
     backend.bind_vertex_samplers(pass, 0, volume, SDL_arraysize(volume));
 
@@ -1299,6 +1365,48 @@ void renderer::draw_particles(sdl_backend&               backend,
     draw_list(true, PARTICLE_ARGS_DRAW_ALPHA);
     draw_list(false, PARTICLE_ARGS_DRAW_ADDITIVE);
 
+    backend.end_render_pass(pass);
+}
+
+void renderer::draw_smoke(sdl_backend&          backend,
+                          SDL_GPUCommandBuffer* cmd_buf) const
+{
+    // Over the final image and in the smoke's own views; the other views
+    // show one target as it is.
+    const bool smoke_view = m_gbuffer_view >= GBUFFER_VIEW_SMOKE_DENSITY &&
+                            m_gbuffer_view <= GBUFFER_VIEW_SMOKE_VELOCITY;
+    if (!m_smoke.active() || m_smoke.march_width() == 0 ||
+        (m_gbuffer_view != GBUFFER_VIEW_FINAL && !smoke_view))
+        return;
+
+    const float march_w = static_cast<float>(m_smoke.march_width());
+    const float march_h = static_cast<float>(m_smoke.march_height());
+    const float full_w  = std::max(m_camera.viewport_width, 1.0f);
+    const float full_h  = std::max(m_camera.viewport_height, 1.0f);
+    const bool  pixel   = m_smoke_settings.pixel_look;
+    const smoke_resolve_constants constants{
+        {march_w, march_h, 1.0f / march_w, 1.0f / march_h},
+        {full_w, full_h, 1.0f / full_w, 1.0f / full_h},
+        {static_cast<float>(m_gbuffer_view), pixel ? 1.0f : 0.0f,
+         pixel ? m_pixel_art.light_bands : 0.0f, m_pixel_art.dither}};
+    backend.push_fragment_uniform_data(cmd_buf, 0, &constants,
+                                       sizeof(constants));
+
+    SDL_GPUColorTargetInfo scene_target{};
+    scene_target.texture  = m_gbuffer.scene();
+    scene_target.load_op  = SDL_GPU_LOADOP_LOAD;
+    scene_target.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPURenderPass* pass =
+        backend.begin_render_pass(cmd_buf, &scene_target, 1, nullptr);
+    backend.bind_graphics_pipeline(pass, m_smoke_resolve_pipeline.get());
+    SDL_GPUSampler* const              point      = m_smoke.point_sampler();
+    const SDL_GPUTextureSamplerBinding bindings[] = {
+        {m_smoke.march_texture(), point},
+        {m_smoke.march_depth_texture(), point},
+        {m_gbuffer.depth(), m_gbuffer_sampler.get()},
+    };
+    backend.bind_fragment_samplers(pass, 0, bindings, SDL_arraysize(bindings));
+    backend.draw_primitives(pass, FULLSCREEN_TRIANGLE_VERTEX_COUNT, 1, 0, 0);
     backend.end_render_pass(pass);
 }
 
@@ -1624,12 +1732,34 @@ bool renderer::draw(sdl_backend& backend, imgui_overlay& overlay,
     particles.width         = window_width;
     particles.height        = window_height;
     particles.focus         = m_camera.target;
+
+    // The smoke's domain follows the game camera - even while the free
+    // camera flies - and is placed first, since the particles splat into it.
+    const light_environment& env = list.environment;
+    smoke_view               smoke;
+    smoke.focus     = game_camera_target(m_camera, list.focus,
+                                         static_cast<float>(window_width));
+    particles.smoke = m_smoke.place(m_smoke_settings, smoke.focus);
     m_particles.prepare(backend, asset_store, list, m_particle_settings,
                         particles);
+
+    smoke.inverse_view_projection = m_camera.view_projection.inverse();
+    smoke.width                   = window_width;
+    smoke.height                  = window_height;
+    smoke.pixel_size              = m_pixel_art.pixel_size;
+    smoke.view                    = m_gbuffer_view;
+    smoke.sun_to_light            = -env.sun_direction.normalized();
+    smoke.sun_color =
+        srgb_to_linear(env.sun_color) * std::max(env.sun_intensity, 0.0f);
+    smoke.ambient_sky    = srgb_to_linear(env.ambient_sky);
+    smoke.ambient_ground = srgb_to_linear(env.ambient_ground);
+    m_smoke.prepare(backend, list, m_smoke_settings,
+                    m_particles.smoke_seconds_left(), smoke);
 
     SDL_GPUCopyPass* copy_pass = backend.begin_copy_pass(cmd_buf);
     m_frame.flush(backend, copy_pass);
     m_particles.upload(backend, copy_pass);
+    m_smoke.upload(backend, copy_pass);
     backend.end_copy_pass(copy_pass);
 
     // Uploads ImGui's vertex/index data; must run outside any render/copy
@@ -1640,7 +1770,12 @@ bool renderer::draw(sdl_backend& backend, imgui_overlay& overlay,
     // Before the shadow and geometry passes, which draw particle shadows and
     // solid particles; collision reads last frame's G-buffer, which the
     // geometry pass is about to overwrite.
+    // The smoke's fields are cleared first when it starts, so this frame's
+    // volume particles splat into a clean accumulator; its step runs on what
+    // they splatted.
+    m_smoke.begin(backend, cmd_buf);
     m_particles.simulate(backend, cmd_buf);
+    m_smoke.simulate(backend, cmd_buf);
 
     update_pixel_art_stretch(m_pixel_art, m_camera);
 
@@ -1648,6 +1783,22 @@ bool renderer::draw(sdl_backend& backend, imgui_overlay& overlay,
     // First, since it pushes its own vertex uniforms into slot 0, which the
     // camera then takes over for the passes below.
     draw_shadows(backend, cmd_buf, resources, shadow_draws, list.environment);
+
+    // ---- Smoke light: after the shadow pass, whose atlas shades it. --------
+    const shadow_constants shadow = pack_shadow_constants(
+        m_shadow_stats.cascades, m_shadow_settings, m_shadow_map, m_camera);
+    smoke_light_inputs smoke_light;
+    smoke_light.shadow_atlas     = m_shadow_map.atlas();
+    smoke_light.shadow_sampler   = m_shadow_map.sampler();
+    smoke_light.shadow           = &shadow;
+    smoke_light.lights           = m_frame.light_buffer();
+    smoke_light.light_count      = lights.count;
+    smoke_light.particle_light   = {m_particles.light_texture(0),
+                                    m_particles.light_texture(1),
+                                    m_particles.light_texture(2)};
+    smoke_light.particle_sampler = m_particles.linear_sampler();
+    smoke_light.particle_volume  = &m_particles.light_constants();
+    m_smoke.light(backend, cmd_buf, smoke_light);
 
     const camera_constants camera_gpu = camera_gpu_constants(m_camera);
     backend.push_vertex_uniform_data(cmd_buf, 0, &camera_gpu,
@@ -1737,10 +1888,12 @@ bool renderer::draw(sdl_backend& backend, imgui_overlay& overlay,
     composite.ambient_ground =
         float4::from(srgb_to_linear(environment.ambient_ground), 0.0f);
     pack_sun_and_sky(composite, environment, m_camera);
-    composite.view                = m_gbuffer_view;
-    composite.light_count         = lights.count;
-    const shadow_constants shadow = pack_shadow_constants(
-        m_shadow_stats.cascades, m_shadow_settings, m_shadow_map, m_camera);
+    composite.view             = m_gbuffer_view;
+    composite.light_count      = lights.count;
+    composite.smoke_origin     = m_smoke.volume_origin();
+    composite.smoke_inv_extent = m_smoke.volume_inv_extent();
+    composite.smoke_inv_extent.w =
+        std::clamp(m_smoke_settings.scene_occlusion, 0.0f, 1.0f);
     backend.push_fragment_uniform_data(cmd_buf, 0, &composite,
                                        sizeof(composite));
     backend.push_fragment_uniform_data(cmd_buf, 1, &m_pixel_art,
@@ -1761,6 +1914,10 @@ bool renderer::draw(sdl_backend& backend, imgui_overlay& overlay,
         backend.begin_render_pass(cmd_buf, &scene_target, 1, nullptr);
     draw_composite(backend, composite_pass);
     backend.end_render_pass(composite_pass);
+
+    // ---- Smoke: marched, then laid over the lit scene. ---------------------
+    m_smoke.march(backend, cmd_buf, m_gbuffer.depth(), m_gbuffer_sampler.get());
+    draw_smoke(backend, cmd_buf);
 
     // ---- Particles: additive and alpha over the lit scene. ---------------
     draw_particles(backend, cmd_buf, composite, lights.count);

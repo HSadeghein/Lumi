@@ -1,0 +1,32 @@
+# torch_smoke_volume.particle - the torch's smoke as volumetric smoke: hot,
+# a little sooty brushes that rise on their own heat and curl as the fluid
+# carries them, lit from inside by the flame's particle light and shadowed by
+# themselves. The sprite version is torch_smoke.particle.
+
+# Emission
+emission.rate = 6
+
+# Birth
+lifetime = 2 3
+speed = 15 30
+shape = sphere
+shape_size = 4 0 0
+direction = 0 1 0
+spread_degrees = 20
+
+# Over life
+size = 16 24
+drag = 0.5
+
+# Look
+blend = volume
+
+# Volume
+volume.density = 0.6
+volume.density.curve = 0: 1, 1: 0.3
+volume.heat = 1.5
+volume.expansion = 0.5
+volume.soot = 0.35
+volume.half_life = 2.5
+volume.transfer = 0.5
+volume.follow = 0.8

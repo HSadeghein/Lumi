@@ -266,4 +266,16 @@ void particle_emitter_system(world& w, const step_context& step)
     }
 }
 
+void smoke_carve_system(world& w, const step_context& step)
+{
+    uint32_t kept = 0;
+    for (uint32_t i = 0; i < w.smoke_carve_count; ++i) {
+        smoke_carve carve = w.smoke_carves[i];
+        carve.age += step.delta_seconds;
+        if (carve.age < carve.lifetime)
+            w.smoke_carves[kept++] = carve;
+    }
+    w.smoke_carve_count = kept;
+}
+
 }  // namespace lumi

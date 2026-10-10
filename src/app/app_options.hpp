@@ -41,6 +41,8 @@ struct app_options {
     // Sun shadow cascades, 0..MAX_SHADOW_CASCADES; 0 turns shadows off.
     // Unset keeps the renderer's default.
     std::optional<uint32_t> cascades;
+    // Turns the volumetric smoke off, for comparing --bench with and without.
+    bool no_smoke = false;
     // Start in this G-buffer debug view (a GBUFFER_VIEW_* value, 0 = the
     // final image), so a view can be screenshotted unattended.
     std::optional<uint32_t> view;

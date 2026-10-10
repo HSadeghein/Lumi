@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "core/smoke_domain.hpp"
+
 namespace lumi {
 
 namespace {
@@ -149,6 +151,16 @@ uint32_t advance_particle_emission(const particle_emission& emission,
 float particle_effect_max_lifetime(const particle_effect& effect)
 {
     return std::max({effect.lifetime.x, effect.lifetime.y, 0.0f});
+}
+
+float particle_effect_smoke_tail(const particle_effect& effect)
+{
+    if (effect.blend != particle_blend::volume)
+        return 0.0f;
+    // Section 5 of docs/volumetric_smoke.md: smoke is gone for good once
+    // it has fallen to 1/1000 of what was injected.
+    constexpr float GONE = 1.0f / 1000.0f;
+    return smoke_fade_seconds(std::max(effect.volume.half_life, 0.01f), GONE);
 }
 
 }  // namespace lumi

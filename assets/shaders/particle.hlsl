@@ -4,8 +4,11 @@
 // this pass' list (an index list, or the sorted keys for alpha), its look read
 // from the render data simulate wrote and its effect's params; the quad is
 // expanded from SV_VertexID (particle_quad.h). Lit alpha particles are lit
-// here, once per vertex at the particle's centre: ambient, sun, the frame's
-// lights and the particle light volume. Shared by both pipelines below.
+// here, once per vertex at the particle's centre: ambient, sun (in the
+// volumetric smoke's shadow), the frame's lights and the particle light
+// volume. Alpha and additive particles fade by the smoke between them and
+// the camera, since the smoke was composited before them. Shared by both
+// pipelines below.
 //
 // fragment_main (particle pipeline): additive and premultiplied-alpha
 // particles into the HDR scene target after composite. Soft particles fade
@@ -21,23 +24,29 @@
 #include "particle_constants.h"
 #include "particle_light.h"
 #include "particle_quad.h"
+#include "smoke_volume.h"
 
 LUMI_CONSTANT_BUFFER(camera_constants, Camera, 0);
 LUMI_CONSTANT_BUFFER(particle_draw_constants, DrawConstants, 1);
 LUMI_CONSTANT_BUFFER(particle_light_constants, Volume, 2);
 
-// Vertex samplers: the particle light volume, for lit particles.
+// Vertex samplers: the particle light volume, for lit particles; the
+// volumetric smoke's medium and light environment.
 Texture2D<float4> VolumeR : register(t0, space0);
 SamplerState VolumeSamplerR : register(s0, space0);
 Texture2D<float4> VolumeG : register(t1, space0);
 SamplerState VolumeSamplerG : register(s1, space0);
 Texture2D<float4> VolumeB : register(t2, space0);
 SamplerState VolumeSamplerB : register(s2, space0);
-LUMI_STRUCTURED_BUFFER(gpu_particle_render, Render, 3);
-LUMI_STRUCTURED_BUFFER(gpu_effect_params, Effects, 4);
-LUMI_STRUCTURED_BUFFER(uint, DrawList, 5);
-LUMI_STRUCTURED_BUFFER(uint2, SortKeys, 6);
-LUMI_STRUCTURED_BUFFER(gpu_light, Lights, 7);
+Texture3D<float4> SmokeMedium : register(t3, space0);
+SamplerState SmokeMediumSampler : register(s3, space0);
+Texture3D<float4> SmokeEnv : register(t4, space0);
+SamplerState SmokeEnvSampler : register(s4, space0);
+LUMI_STRUCTURED_BUFFER(gpu_particle_render, Render, 5);
+LUMI_STRUCTURED_BUFFER(gpu_effect_params, Effects, 6);
+LUMI_STRUCTURED_BUFFER(uint, DrawList, 7);
+LUMI_STRUCTURED_BUFFER(uint2, SortKeys, 8);
+LUMI_STRUCTURED_BUFFER(gpu_light, Lights, 9);
 
 // The particle atlas twice, filtered and nearest-neighbour (for
 // pixel-snapped effects), then the G-buffer depth for soft particles.
@@ -80,8 +89,10 @@ float3 particle_lighting(float3 p)
     s.normal        = float3(0.0f, 0.0f, 1.0f);
     s.ignore_normal = true;
 
-    float3 light = lerp(DrawConstants.ambient_ground.rgb, DrawConstants.ambient_sky.rgb, 0.75f) +
-                   DrawConstants.sun_color.rgb;
+    float4 smoke = smoke_volume_environment(DrawConstants.smoke_origin, DrawConstants.smoke_inv_extent,
+                                            SmokeEnv, SmokeEnvSampler, p);
+    float3 light = lerp(DrawConstants.ambient_ground.rgb * smoke.z, DrawConstants.ambient_sky.rgb * smoke.y, 0.75f) +
+                   DrawConstants.sun_color.rgb * smoke.x;
     for (uint i = 0u; i < DrawConstants.list.y; ++i)
         light += evaluate_light(Lights[i], s);
 
@@ -121,6 +132,17 @@ VertexOutput vertex_main(uint vertex_id : SV_VertexID,
     output.Flags     = uint2(e.kind.w, e.kind.y);
     if ((e.kind.w & PARTICLE_EFFECT_LIT) != 0u && e.kind.y == PARTICLE_BLEND_ALPHA)
         output.Light.rgb = particle_lighting(position);
+
+    // Seen through the smoke in front of it: the smoke is already in the
+    // scene target, so fading the particle by it is what puts it inside.
+    if (e.kind.y != PARTICLE_BLEND_SOLID && DrawConstants.smoke_origin.w > 0.0f) {
+        float3 to_camera = DrawConstants.smoke_view.w > 0.5f
+                               ? normalize(Camera.eye_position.xyz - position)
+                               : DrawConstants.smoke_view.xyz;
+        output.Color.a *= smoke_volume_view_transmittance(
+            DrawConstants.smoke_origin, DrawConstants.smoke_inv_extent,
+            DrawConstants.smoke_inv_extent.w, SmokeMedium, SmokeMediumSampler, position, to_camera);
+    }
     return output;
 }
 

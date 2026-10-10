@@ -27,7 +27,8 @@ constexpr const char* USAGE =
     "  --palette NAME       snap to art/palettes/NAME.hex\n"
     "  --cascades N         sun shadow cascades, 0 (off) to 4\n"
     "  --view N             start in G-buffer view N (0 final, 7 particle\n"
-    "                       light, 8 particle overdraw; see the View tab)\n"
+    "                       light, 8 particle overdraw, 9-12 smoke; see the\n"
+    "                       View tab)\n"
     "  --help              show this text\n";
 
 // Index of `name` in `names`, or -1 if it is missing or not there.
@@ -116,6 +117,8 @@ std::optional<app_options> parse_app_options(int argc, char** argv)
                 return std::nullopt;
             }
             options.exposure_ev = n;
+        } else if (std::strcmp(arg, "--no-smoke") == 0) {
+            options.no_smoke = true;
         } else if (std::strcmp(arg, "--cascades") == 0) {
             const char* count = value();
             char*       end   = nullptr;

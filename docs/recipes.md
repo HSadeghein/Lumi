@@ -219,6 +219,32 @@ The checklist lives with the enums, in `src/core/particle_effect.hpp`:
    compute pass in `simulate`: a new pass whenever it reads what an earlier
    dispatch wrote. Press **Y** in game to reload.
 
+## Add volumetric smoke to a level
+
+1. An effect with `blend = volume` and its `volume.*` fields (density, heat,
+   expansion, soot, half-life, transfer, follow) - start from
+   `assets/particles/smoke_grenade.particle` (a burst that fills a space) or
+   `torch_smoke_volume.particle` (a steady rising plume). The Particles tab
+   edits them live; the Look tab's *Volumetric smoke* section tunes the
+   medium, lighting and quality for every smoke at once.
+2. Spawn an emitter of it like any effect, or make it a sub-emitter (a
+   grenade is a solid particle whose `on_death` is the volume burst).
+3. What the smoke flows around: every solid collider already blocks it. Give
+   anything else `smoke_interaction` (`blocks`, `push`, `carve_padding`,
+   `reveal`).
+4. Draughts: a `particle_force_field` on layer 2 pushes only the smoke
+   (`smoke_settings::field_mask`).
+5. Gameplay: `queue_smoke_impulse(w, {blast or shot, ...})`.
+6. Check: `--view 9` (density) and `--view 10` (light) show the smoke alone;
+   two `--fixed-frame` screenshots must be byte-identical.
+
+## Add a smoke compute kernel
+
+As a particle kernel, in `src/render/smoke_system.cpp` (`kernel_id`,
+`KERNEL_FILES`, `KERNEL_COUNT`), with its pass in `simulate`, `light` or
+`march`. Never read a texture the same pass writes: ping-pong through a
+sampler, as every field does. Shared helpers are in `src/shared/smoke_sim.h`.
+
 ## Add a command-line flag
 
 `src/app/app_options.hpp` (field + comment), `src/app/app_options.cpp`

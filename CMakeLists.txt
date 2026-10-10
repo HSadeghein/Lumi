@@ -135,6 +135,7 @@ add_library(lumi_core STATIC
     src/input/input_recording.cpp
     src/core/shadow_cascades.cpp
     src/core/particle_effect.cpp
+    src/core/smoke_domain.cpp
 )
 target_include_directories(lumi_core PUBLIC src)
 
@@ -186,6 +187,7 @@ add_library(lumi_render STATIC
     src/render/screenshot.cpp
     src/render/shadow_map.cpp
     src/render/particle_system.cpp
+    src/render/smoke_system.cpp
 )
 # Shader hot reload (press Y) recompiles from the source tree, so an edit takes
 # effect without a rebuild re-staging the files. The platform layer falls back
@@ -253,6 +255,7 @@ add_executable(lumi_tests
     tests/test_world_snapshot.cpp
     tests/test_shadow_cascades.cpp
     tests/test_particles.cpp
+    tests/test_smoke.cpp
 )
 target_include_directories(lumi_tests PRIVATE ${doctest_SOURCE_DIR}/doctest tests)
 # Include the real <tuple>/<string> instead of doctest forward-declaring std

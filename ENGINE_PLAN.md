@@ -72,6 +72,7 @@ deterministic frame for frame. `scripts/check.ps1` runs it all.
 | ECS | **Done, using EnTT** (replaces the hand-rolled sparse set first planned). Deferred destruction via `queue_destroy` |
 | Renderer | **Done**: deferred G-buffer, indirect mesh draws, instanced sprites, point lights, sun with cascaded shadow maps, procedural sky, pixel-art material, shader hot reload |
 | Particles | **Done**: GPU compute particles (emit, simulate, collision, sub-emitters, force fields, deterministic scan-built lists, bitonic alpha sort), particle light volume, solid/alpha/additive, `.particle` files and the Particles tab - see `docs/particles.md`. Next: bloom, a GPU stats readback |
+| Volumetric smoke | **Done**: camera-anchored fluid grid (obstacles, movers, expansion, vorticity, force fields), per-cell sun/sky/local light with bounces, raymarched with detail noise, smoke shadows on the scene, blasts and shot tunnels, pixel-art look - see `docs/volumetric_smoke.md`. Next: sparse bricks if `--bench` asks, sim-side concealment if gameplay asks |
 | Colour | **Done**: correct sRGB/linear pipeline, HDR scene target, post pass with exposure, AgX (base/golden/punchy), OKLab palette snap with world-anchored dither, banding dither. Next: colour-grading LUT, bloom, more curves (PBR Neutral) |
 | Entities | Player, boxes, sprites with animation, lights. Missing: lanes, hazards, health, lifetime |
 | Collision | AABB against static solids, bounds clamp, grounded. Missing: lane filter, triggers, one-way, swept |
@@ -179,6 +180,27 @@ pixel's cost does not depend on particle count.
       `--bench` (see the design doc - SDL_GPU has no per-pass GPU timers).
 - [ ] Bloom (Colour), so HDR emission reads as glow.
 - [ ] Alive-count readback for the Particles tab.
+
+### Phase 8 - Volumetric smoke
+
+Design: `docs/volumetric_smoke.md`. Thick, CS2-style smoke as a raymarched
+3D density field in one camera-anchored, scrolling domain. A small
+incompressible fluid makes it fill space, flow around colliders and part
+around movers. Light is cached per voxel (sun and sky transmittance, plus a
+bounce grid where each bounce loses `1 - albedo`). Particles stay the
+authoring tool: `blend = volume` particles are invisible brushes that inject
+into the field.
+
+- [x] 8a. Spike (3D storage textures on D3D12), domain, volume brushes,
+      advection + buoyancy, sun/sky light, half-res march and resolve.
+- [x] 8b. Obstacles, pressure solve, expansion, confinement, movers, force
+      fields.
+- [x] 8c. Local lights, particle light, bounce grid, phase/octaves/powder,
+      smoke shadows in composite, particles dimmed by smoke in front.
+- [x] 8d. Detail noise, flow noise, edge remap, carve, pixel-art look.
+- [x] 8e. Blast and shot impulses (editor buttons in the Particles tab).
+- [ ] 8f. Brick-sparse simulation, tile-local Jacobi - only if `--bench`
+      says so.
 
 ---
 

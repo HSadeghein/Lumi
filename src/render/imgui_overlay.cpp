@@ -167,7 +167,9 @@ void imgui_overlay::draw_gbuffer_view(uint32_t& view)
     static const char* const VIEW_NAMES[GBUFFER_VIEW_COUNT] = {
         "Final",           "Albedo",         "Normal",
         "Emissive",        "Material ID",    "Depth",
-        "Shadow cascades", "Particle light", "Particle overdraw"};
+        "Shadow cascades", "Particle light", "Particle overdraw",
+        "Smoke density",   "Smoke light",    "Smoke obstacles",
+        "Smoke velocity"};
 
     int selected = view < GBUFFER_VIEW_COUNT ? static_cast<int>(view) : 0;
     if (ImGui::Combo("G-buffer", &selected, VIEW_NAMES,
@@ -211,6 +213,101 @@ void imgui_overlay::draw_particles(particle_settings& settings)
         ImGui::SetTooltip(
             "How far any particle's light reaches. Sets how many cells the "
             "resolve gathers: the light volume's main cost.");
+}
+
+void imgui_overlay::draw_smoke(smoke_settings&    settings,
+                               const smoke_stats& stats)
+{
+    ImGui::SeparatorText("Volumetric smoke");
+    ImGui::Checkbox("Enabled##smoke", &settings.enabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Pixel look", &settings.pixel_look);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "March at the art-pixel size and band the smoke with the Bayer "
+            "dither: hand-dithered pixel smoke.");
+    if (stats.active)
+        ImGui::TextDisabled("%u obstacles  %u carves  %u passes  %.1f s left",
+                            stats.obstacles, stats.carves, stats.compute_passes,
+                            stats.seconds_left);
+    else
+        ImGui::TextDisabled("No smoke this frame");
+
+    const auto slider_u32 = [](const char* label, uint32_t& value, int lo,
+                               int hi) {
+        int v = static_cast<int>(value);
+        if (ImGui::SliderInt(label, &v, lo, hi, "%d",
+                             ImGuiSliderFlags_AlwaysClamp))
+            value = static_cast<uint32_t>(v);
+    };
+    constexpr ImGuiSliderFlags CLAMP = ImGuiSliderFlags_AlwaysClamp;
+
+    if (ImGui::TreeNode("Simulation")) {
+        ImGui::SliderFloat("Cell size", &settings.cell_size, 4.0f, 32.0f,
+                           "%.0f units", CLAMP);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Changing it starts the smoke over.");
+        slider_u32("Pressure iterations", settings.pressure_iterations, 1, 64);
+        ImGui::SliderFloat("Vorticity", &settings.vorticity, 0.0f, 2.0f, "%.2f",
+                           CLAMP);
+        ImGui::SliderFloat("Lift (heat)", &settings.lift, 0.0f, 200.0f, "%.0f",
+                           CLAMP);
+        ImGui::SliderFloat("Weight (density)", &settings.weight, 0.0f, 50.0f,
+                           "%.1f", CLAMP);
+        ImGui::SliderFloat("Cooling", &settings.cooling, 0.0f, 4.0f, "%.2f",
+                           CLAMP);
+        ImGui::SliderFloat("Lane damping", &settings.lane_damping, 0.0f, 10.0f,
+                           "%.2f", CLAMP);
+        ImGui::TreePop();
+    }
+    if (ImGui::TreeNode("Medium")) {
+        ImGui::SliderFloat("Extinction", &settings.extinction, 0.0f, 0.3f,
+                           "%.3f", CLAMP);
+        ImGui::SliderFloat("Density scale", &settings.density_scale, 0.0f, 4.0f,
+                           "%.2f", CLAMP);
+        ImGui::SliderFloat("Albedo (clean)", &settings.albedo_clean, 0.0f, 1.0f,
+                           "%.2f", CLAMP);
+        ImGui::SliderFloat("Albedo (soot)", &settings.albedo_soot, 0.0f, 1.0f,
+                           "%.2f", CLAMP);
+        ImGui::ColorEdit3("Scatter colour", &settings.scatter_color.x);
+        ImGui::SliderFloat("Heat glow", &settings.glow, 0.0f, 20.0f, "%.2f",
+                           CLAMP);
+        ImGui::TreePop();
+    }
+    if (ImGui::TreeNode("Lighting")) {
+        ImGui::SliderFloat("Forward g", &settings.g_forward, 0.0f, 0.95f,
+                           "%.2f", CLAMP);
+        ImGui::SliderFloat("Back g", &settings.g_back, -0.95f, 0.0f, "%.2f",
+                           CLAMP);
+        ImGui::SliderFloat("Back share", &settings.back_mix, 0.0f, 1.0f, "%.2f",
+                           CLAMP);
+        slider_u32("Octaves", settings.octaves, 1, 6);
+        ImGui::SliderFloat("Powder", &settings.powder, 0.0f, 1.0f, "%.2f",
+                           CLAMP);
+        ImGui::SliderFloat("Ambient", &settings.ambient_strength, 0.0f, 4.0f,
+                           "%.2f", CLAMP);
+        ImGui::SliderFloat("Scene occlusion", &settings.scene_occlusion, 0.0f,
+                           1.0f, "%.2f", CLAMP);
+        slider_u32("Bounces", settings.bounces, 0, 12);
+        slider_u32("Sun steps", settings.sun_steps, 4, 96);
+        slider_u32("Light steps", settings.light_steps, 1, 24);
+        ImGui::TreePop();
+    }
+    if (ImGui::TreeNode("Look and quality")) {
+        ImGui::SliderFloat("Erosion", &settings.erosion, 0.0f, 1.0f, "%.2f",
+                           CLAMP);
+        ImGui::SliderFloat("Noise scale", &settings.noise_scale, 8.0f, 256.0f,
+                           "%.0f units", CLAMP);
+        ImGui::SliderFloat("Flow period", &settings.flow_period, 0.2f, 8.0f,
+                           "%.1f s", CLAMP);
+        ImGui::SliderFloat("Edge", &settings.edge, 0.0f, 0.9f, "%.2f", CLAMP);
+        ImGui::SliderFloat("Carve softness", &settings.carve_softness, 0.0f,
+                           32.0f, "%.1f", CLAMP);
+        slider_u32("March divisor", settings.march_divisor, 1, 4);
+        ImGui::SliderFloat("Step (cells)", &settings.step_scale, 0.25f, 2.0f,
+                           "%.2f", CLAMP);
+        ImGui::TreePop();
+    }
 }
 
 void imgui_overlay::draw_shadows(shadow_settings&    settings,

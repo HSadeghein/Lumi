@@ -33,6 +33,13 @@ void extract_lighting(const entt::registry&    registry,
 // extract_lighting, which clears the lights, and before clear_particle_spawns.
 void extract_particles(const world& w, float alpha, render_list& out);
 
+// Appends what the volumetric smoke reacts to this frame to `out`
+// (docs/volumetric_smoke.md, section 9): every solid collider and every
+// entity with smoke_interaction as an obstacle, moving ones with their
+// velocity; this frame's impulses; the open shot tunnels, shrinking as they
+// close. Call before clear_smoke_impulses.
+void extract_smoke(const world& w, float alpha, render_list& out);
+
 // The way `sun`'s light travels, normalised: from the sun down into the
 // scene, so a sun at elevation 90 gives (0, -1, 0).
 float3 sun_direction(const sun_light& sun);

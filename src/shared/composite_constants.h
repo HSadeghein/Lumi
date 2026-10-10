@@ -19,7 +19,17 @@ static const uint GBUFFER_VIEW_PARTICLE_LIGHT = 7;
 // Particles alone, each adding a constant: the brighter, the more particle
 // layers cover the pixel - the fill-rate cost.
 static const uint GBUFFER_VIEW_PARTICLE_OVERDRAW = 8;
-static const uint GBUFFER_VIEW_COUNT             = 9;
+// The volumetric smoke alone (docs/volumetric_smoke.md): how much it hides,
+// as grey (white = opaque).
+static const uint GBUFFER_VIEW_SMOKE_DENSITY = 9;
+// Only the light the smoke scatters towards the camera.
+static const uint GBUFFER_VIEW_SMOKE_LIGHT = 10;
+// A slice through the smoke grid at the camera target's depth: solid cells
+// (grey) and movers (coloured by their velocity).
+static const uint GBUFFER_VIEW_SMOKE_OBSTACLES = 11;
+// The same slice: the fluid's velocity, direction as hue.
+static const uint GBUFFER_VIEW_SMOKE_VELOCITY = 12;
+static const uint GBUFFER_VIEW_COUNT          = 13;
 
 // Pushed to fragment uniform slot 0 before the composite pass's one draw.
 // Every colour here is linear (the renderer converts the authored sRGB).
@@ -52,6 +62,13 @@ struct composite_constants {
     uint light_count;
     uint pad0;
     uint pad1;
+    // The volumetric smoke's shadow and sky occlusion on surfaces (see
+    // shared/smoke_volume.h): xyz = domain min corner, w = 1 when there is
+    // smoke this frame.
+    float4 smoke_origin;
+    // xyz = 1 / domain extent, w = how much the smoke's sky occlusion
+    // darkens ambient (0..1).
+    float4 smoke_inv_extent;
 };
 
 #endif  // LUMI_COMPOSITE_CONSTANTS_H

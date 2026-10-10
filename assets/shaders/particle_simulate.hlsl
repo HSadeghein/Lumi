@@ -6,14 +6,20 @@
 //   * what it looks like this frame (Render), for the draw passes;
 //   * its slot flags (alive, which draw list, shadow, which sub-emitter
 //     fires), from which the scan builds every list;
-//   * its light, added into the light volume with integer atomics.
+//   * its light, added into the light volume with integer atomics;
+//   * for volume particles (blend = volume), the smoke it injects, added
+//     into the smoke brush accumulator with integer atomics.
 //
-// Sampled: last frame's depth, normal and material targets.
+// Sampled: last frame's depth, normal and material targets; last step's
+// smoke velocity, which carries volume particles.
 // Read: effects, curves, force fields, the alive list, counters.
-// Read-write: particles, render data, slot flags, the light accumulator.
+// Read-write: particles, render data, slot flags, the light accumulator,
+// the smoke brush accumulator.
 #include "gbuffer_layout.h"
 #include "material_ids.h"
 #include "particle_constants.h"
+#include "smoke_constants.h"
+#include "smoke_math.h"
 
 Texture2D<float> DepthTexture : register(t0, space0);
 SamplerState DepthSampler : register(s0, space0);
@@ -21,62 +27,29 @@ Texture2D<float4> NormalTexture : register(t1, space0);
 SamplerState NormalSampler : register(s1, space0);
 Texture2D<float> MaterialTexture : register(t2, space0);
 SamplerState MaterialSampler : register(s2, space0);
+Texture3D<float4> SmokeFlow : register(t3, space0);
+SamplerState SmokeFlowSampler : register(s3, space0);
 
 LUMI_COMPUTE_CONSTANT_BUFFER(particle_frame_constants, Frame, 0);
-LUMI_COMPUTE_BUFFER(gpu_effect_params, Effects, 3);
-LUMI_COMPUTE_BUFFER(float4, Curves, 4);
-LUMI_COMPUTE_BUFFER(gpu_force_field, Fields, 5);
-LUMI_COMPUTE_BUFFER(uint, AliveList, 6);
-LUMI_COMPUTE_BUFFER(uint, Counters, 7);
+LUMI_COMPUTE_BUFFER(gpu_effect_params, Effects, 4);
+LUMI_COMPUTE_BUFFER(float4, Curves, 5);
+LUMI_COMPUTE_BUFFER(gpu_force_field, Fields, 6);
+LUMI_COMPUTE_BUFFER(uint, AliveList, 7);
+LUMI_COMPUTE_BUFFER(uint, Counters, 8);
 LUMI_COMPUTE_RW_BUFFER(gpu_particle, Particles, 0);
 LUMI_COMPUTE_RW_BUFFER(gpu_particle_render, Render, 1);
 LUMI_COMPUTE_RW_BUFFER(uint, Flags, 2);
 LUMI_COMPUTE_RW_BUFFER(uint, LightAccum, 3);
+LUMI_COMPUTE_RW_BUFFER(uint, SmokeBrush, 4);
 
 #define LUMI_PARTICLE_CURVES
+#include "particle_fields.h"
 #include "particle_sim.h"
 
 // Impact speed along the normal below which a bounce does not fire the
 // collision sub-emitter, so a particle settling on the floor does not fire
 // one every frame.
 static const float EVENT_IMPACT_SPEED = 20.0f;
-
-// Acceleration from one force field on a particle at p, or `killed`.
-float3 apply_force_field(gpu_force_field field, float3 p, inout bool killed)
-{
-    float3 centre   = field.position_radius.xyz;
-    float  radius   = max(field.position_radius.w, 1e-3f);
-    float3 dir      = field.direction_strength.xyz;
-    float  strength = field.direction_strength.w;
-    bool   in_box   = all(p >= field.box_min.xyz) && all(p <= field.box_max.xyz);
-
-    switch (field.info.x) {
-        case FORCE_FIELD_ATTRACTOR: {
-            float3 d    = centre - p;
-            float  dist = length(d);
-            if (dist < radius && dist > 1e-3f)
-                return d / dist * strength * (1.0f - dist / radius);
-            break;
-        }
-        case FORCE_FIELD_VORTEX: {
-            float3 r    = p - centre;
-            float3 perp = r - dir * dot(r, dir);
-            float  dist = length(perp);
-            if (dist < radius && dist > 1e-3f)
-                return cross(dir, perp / dist) * strength * (1.0f - dist / radius);
-            break;
-        }
-        case FORCE_FIELD_WIND:
-            if (in_box)
-                return dir * strength;
-            break;
-        case FORCE_FIELD_KILL:
-            if (in_box)
-                killed = true;
-            break;
-    }
-    return float3(0.0f, 0.0f, 0.0f);
-}
 
 // Whether a particle at p is behind a surface the camera saw last frame, by
 // less than `thickness`. Fills where that surface is and its normal.
@@ -140,6 +113,74 @@ void inject_light(float3 p, float3 radiance, float radius)
     InterlockedAdd(LightAccum[base + 5u], uint(inside.y) * weight);
     InterlockedAdd(LightAccum[base + 6u], uint(inside.z) * weight);
     InterlockedAdd(LightAccum[base + 7u], uint(radius) * weight);
+}
+
+// Adds `value` (in the brush's units) to one channel of brush cell `index`.
+void add_brush(uint index, uint channel, float value, float scale)
+{
+    int fixed_value = smoke_brush_fixed(value, scale);
+    if (fixed_value != 0)
+        InterlockedAdd(SmokeBrush[index * SMOKE_BRUSH_UINTS + channel], uint(fixed_value));
+}
+
+// A volume particle's injection into the smoke this frame
+// (docs/volumetric_smoke.md, section 4): density, heat, soot and decay at
+// their rate times the seconds it lived, expansion and its velocity as they
+// are, all weighted by a smooth falloff over the brush cells within half its
+// size (at least one cell, at most two and a half).
+void splat_volume(gpu_effect_params e, uint seed, float t, float3 p,
+                  float3 velocity, float size, float dt)
+{
+    float4 origin = Frame.smoke_brush_origin;
+    if (origin.w <= 0.0f || dt <= 0.0f)
+        return;
+
+    float density   = max(particle_track(e.volume_density, PARTICLE_TRACK_VOLUME_DENSITY, seed, t), 0.0f) * dt;
+    float heat      = particle_track(e.volume_heat, PARTICLE_TRACK_VOLUME_HEAT, seed, t) * dt;
+    float expansion = particle_track(e.volume_expansion, PARTICLE_TRACK_VOLUME_EXPANSION, seed, t);
+    float soot      = e.volume_params.x;
+    float decay     = e.volume_params.y;
+    float transfer  = e.volume_params.z;
+
+    float  cell   = origin.w;
+    uint3  dims   = Frame.smoke_brush_dims.xyz;
+    float  radius = clamp(size * 0.5f, cell, cell * 2.5f);
+    float3 f      = (p - origin.xyz) / cell - 0.5f;
+    int3   lo     = max(int3(floor(f - radius / cell)), int3(0, 0, 0));
+    int3   hi     = min(int3(ceil(f + radius / cell)), int3(dims) - 1);
+    for (int z = lo.z; z <= hi.z; ++z)
+        for (int y = lo.y; y <= hi.y; ++y)
+            for (int x = lo.x; x <= hi.x; ++x) {
+                float3 centre = origin.xyz + (float3(x, y, z) + 0.5f) * cell;
+                float  d      = length(centre - p);
+                if (d >= radius)
+                    continue;
+                float k = 1.0f - d * d / (radius * radius);
+                k *= k;
+                uint index = Frame.smoke_brush_dims.w + (uint(z) * dims.y + uint(y)) * dims.x + uint(x);
+                add_brush(index, SMOKE_BRUSH_DENSITY, density * k, SMOKE_BRUSH_SCALE);
+                add_brush(index, SMOKE_BRUSH_HEAT, heat * k, SMOKE_BRUSH_SCALE);
+                add_brush(index, SMOKE_BRUSH_SOOT, density * soot * k, SMOKE_BRUSH_SCALE);
+                add_brush(index, SMOKE_BRUSH_DECAY, density * decay * k, SMOKE_BRUSH_SCALE);
+                add_brush(index, SMOKE_BRUSH_EXPANSION, expansion * k, SMOKE_BRUSH_SCALE);
+                add_brush(index, SMOKE_BRUSH_WEIGHT, transfer * k, SMOKE_BRUSH_SCALE);
+                add_brush(index, SMOKE_BRUSH_MOMENTUM + 0u, velocity.x * transfer * k, SMOKE_BRUSH_MOMENTUM_SCALE);
+                add_brush(index, SMOKE_BRUSH_MOMENTUM + 1u, velocity.y * transfer * k, SMOKE_BRUSH_MOMENTUM_SCALE);
+                add_brush(index, SMOKE_BRUSH_MOMENTUM + 2u, velocity.z * transfer * k, SMOKE_BRUSH_MOMENTUM_SCALE);
+            }
+}
+
+// The smoke's velocity at p, last step's: what carries volume particles.
+// Zero outside the domain or with no smoke.
+float3 smoke_flow(float3 p)
+{
+    float4 origin = Frame.smoke_flow_origin;
+    if (origin.w <= 0.0f)
+        return float3(0.0f, 0.0f, 0.0f);
+    float3 uvw = (p - origin.xyz) * Frame.smoke_flow_inv_extent.xyz;
+    if (any(uvw <= 0.0f) || any(uvw >= 1.0f))
+        return float3(0.0f, 0.0f, 0.0f);
+    return SmokeFlow.SampleLevel(SmokeFlowSampler, uvw, 0.0f).xyz;
 }
 
 // Slot flags for a particle that fires sub-emitter event `event` (one of
@@ -220,7 +261,12 @@ void main(uint3 id : SV_DispatchThreadID)
         velocity *= 1.0f / (1.0f + max(drag, 0.0f) * lived_dt);
         if (lane_locked)
             velocity.z = 0.0f;
-        position += velocity * speed_scale * lived_dt;
+        // A volume brush drifts with the smoke it makes, as much as it
+        // follows it; its own velocity keeps decaying under drag.
+        float3 moving = velocity * speed_scale;
+        if (e.kind.y == PARTICLE_BLEND_VOLUME)
+            moving = lerp(moving, smoke_flow(position), saturate(e.volume_params.w));
+        position += moving * lived_dt;
 
         uint mode = e.physics.x;
         float3 surface, normal;
@@ -298,12 +344,17 @@ void main(uint3 id : SV_DispatchThreadID)
                      all(abs(clip.xy / clip.w) <= 1.0f + margin) &&
                      color.a > 0.002f;
 
+    // A volume particle is never drawn: the smoke it injects is.
+    bool volume = e.kind.y == PARTICLE_BLEND_VOLUME;
     flags |= PARTICLE_SLOT_ALIVE;
-    if (visible)
+    if (visible && !volume)
         flags |= (e.kind.y + 1u) << PARTICLE_SLOT_CLASS_SHIFT;
-    if ((e.kind.w & PARTICLE_EFFECT_CASTS_SHADOW) != 0u && color.a > 0.002f)
+    if ((e.kind.w & PARTICLE_EFFECT_CASTS_SHADOW) != 0u && color.a > 0.002f && !volume)
         flags |= PARTICLE_SLOT_SHADOW;
     Flags[slot] = flags;
+
+    if (volume)
+        splat_volume(e, seed, tc, position, velocity * speed_scale, size, lived_dt);
 
     if ((e.kind.w & PARTICLE_EFFECT_EMITS_LIGHT) != 0u && Frame.light_origin.w > 0.0f) {
         float intensity = particle_track(e.light_intensity, PARTICLE_TRACK_LIGHT_INTENSITY, seed, tc);

@@ -18,6 +18,30 @@ void clear_particle_spawns(world& w)
     w.particle_seconds       = 0.0f;
 }
 
+bool queue_smoke_impulse(world& w, const smoke_impulse& impulse)
+{
+    if (w.smoke_impulse_count >= MAX_SMOKE_IMPULSES)
+        return false;
+    w.smoke_impulses[w.smoke_impulse_count++] = impulse;
+
+    if (impulse.type == smoke_impulse_type::shot && impulse.lifetime > 0.0f) {
+        // Full: the oldest tunnel, which is the most closed, makes way.
+        if (w.smoke_carve_count >= MAX_SMOKE_CARVES) {
+            for (uint32_t i = 1; i < w.smoke_carve_count; ++i)
+                w.smoke_carves[i - 1] = w.smoke_carves[i];
+            --w.smoke_carve_count;
+        }
+        w.smoke_carves[w.smoke_carve_count++] = {
+            impulse.from, impulse.to, impulse.radius, 0.0f, impulse.lifetime};
+    }
+    return true;
+}
+
+void clear_smoke_impulses(world& w)
+{
+    w.smoke_impulse_count = 0;
+}
+
 void flush_destroy_queue(world& w)
 {
     for (uint32_t i = 0; i < w.pending_destroy_count; ++i) {
@@ -52,6 +76,11 @@ prefab make_player_prefab(const float3& size, const float4& color)
     prefab_set<player_tag>(p);
     prefab_set<player_movement>(p);
     prefab_set<box_sprite>(p).color = color;
+    // Wades through smoke with a crisp silhouette, and stays visible in it:
+    // a side-scroller's hero must not vanish in a smoke screen.
+    smoke_interaction& smoke = prefab_set<smoke_interaction>(p);
+    smoke.carve_padding      = 4.0f;
+    smoke.reveal             = true;
     return p;
 }
 

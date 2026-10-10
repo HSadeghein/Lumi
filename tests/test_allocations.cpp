@@ -40,6 +40,24 @@ void operator delete(void* p, std::size_t) noexcept
     std::free(p);
 }
 
+namespace {
+
+// A blast every frame and a shot every few, so the impulse queue, the shot
+// tunnels and their extraction are all exercised.
+void queue_smoke(lumi::world& w, int frame)
+{
+    lumi::smoke_impulse impulse;
+    impulse.from = {200.0f, 50.0f, 0.0f};
+    lumi::queue_smoke_impulse(w, impulse);
+    if (frame % 4 == 0) {
+        impulse.type = lumi::smoke_impulse_type::shot;
+        impulse.to   = {600.0f, 50.0f, 0.0f};
+        lumi::queue_smoke_impulse(w, impulse);
+    }
+}
+
+}  // namespace
+
 TEST_CASE("simulate and extract do not allocate after warm-up")
 {
     lumi::world w;
@@ -67,6 +85,9 @@ TEST_CASE("simulate and extract do not allocate after warm-up")
                                   list);
         lumi::extract_particles(w, 0.5f, list);
         lumi::clear_particle_spawns(w);
+        queue_smoke(w, i);
+        lumi::extract_smoke(w, 0.5f, list);
+        lumi::clear_smoke_impulses(w);
     }
 
     g_allocations = 0;
@@ -78,6 +99,9 @@ TEST_CASE("simulate and extract do not allocate after warm-up")
                                   list);
         lumi::extract_particles(w, 0.5f, list);
         lumi::clear_particle_spawns(w);
+        queue_smoke(w, i);
+        lumi::extract_smoke(w, 0.5f, list);
+        lumi::clear_smoke_impulses(w);
     }
     g_counting = false;
 

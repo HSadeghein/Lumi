@@ -8,8 +8,8 @@
 // Fragment stage: reads the G-buffer back, lights it, and writes the linear
 // HDR scene target, which the post pass (post.hlsl) tonemaps to the screen.
 // Every pixel gets hemisphere ambient, the sun (shadowed through the cascaded
-// shadow atlas) and each light in the frame's light buffer; pixels with no
-// geometry get the sky (sky.h). The debug views put a single target on screen
+// shadow atlas and by the volumetric smoke) and each light in the frame's
+// light buffer; pixels with no geometry get the sky (sky.h). The debug views put a single target on screen
 // instead.
 //
 // Every target is bound as a texture/sampler pair in slot order, matching
@@ -24,6 +24,7 @@
 #include "pixel_art.h"
 #include "shadow_constants.h"
 #include "sky.h"
+#include "smoke_volume.h"
 
 Texture2D<float4> AlbedoTexture : register(t0, space2);
 SamplerState AlbedoSampler : register(s0, space2);
@@ -49,8 +50,13 @@ SamplerState ParticleLightSamplerG : register(s7, space2);
 Texture2D<float4> ParticleLightB : register(t8, space2);
 SamplerState ParticleLightSamplerB : register(s8, space2);
 
-// Storage buffer slot 0, which SDL_GPU numbers after the nine samplers above.
-LUMI_FRAGMENT_STRUCTURED_BUFFER(gpu_light, Lights, 9);
+// The volumetric smoke's light environment (smoke_volume.h): its
+// transmittance towards the sun and its sky occlusion, per cell.
+Texture3D<float4> SmokeEnv : register(t9, space2);
+SamplerState SmokeEnvSampler : register(s9, space2);
+
+// Storage buffer slot 0, which SDL_GPU numbers after the ten samplers above.
+LUMI_FRAGMENT_STRUCTURED_BUFFER(gpu_light, Lights, 10);
 
 LUMI_FRAGMENT_CONSTANT_BUFFER(composite_constants, Composite, 0);
 LUMI_FRAGMENT_CONSTANT_BUFFER(pixel_art_constants, PixelArt, 1);
@@ -95,11 +101,23 @@ float3 world_position(float2 uv, float depth)
     return world.xyz / world.w;
 }
 
-// Hemisphere ambient arriving at `s`.
+// The volumetric smoke's light environment at `s`; open air outside it.
+float4 smoke_at(surface s)
+{
+    return smoke_volume_environment(Composite.smoke_origin,
+                                    Composite.smoke_inv_extent, SmokeEnv,
+                                    SmokeEnvSampler, s.position);
+}
+
+// Hemisphere ambient arriving at `s`, less what smoke above (or below)
+// hides of the sky (or ground).
 float3 ambient_light(surface s)
 {
-    return lerp(Composite.ambient_ground.rgb, Composite.ambient_sky.rgb,
-                s.normal.y * 0.5f + 0.5f);
+    float  up      = s.normal.y * 0.5f + 0.5f;
+    float4 smoke   = smoke_at(s);
+    float  visible = lerp(1.0f, lerp(smoke.z, smoke.y, up), Composite.smoke_inv_extent.w);
+    return lerp(Composite.ambient_ground.rgb, Composite.ambient_sky.rgb, up) *
+           visible;
 }
 
 // The sun's shadow at `s`, 1 = lit. Surfaces look up off their normal;
@@ -124,7 +142,7 @@ float3 sun_light(surface s)
         return float3(0.0f, 0.0f, 0.0f);
     uint cascade;
     return evaluate_sun_light(to_sun, Composite.sun_color.rgb,
-                              sun_shadow_at(s, cascade), s);
+                              sun_shadow_at(s, cascade) * smoke_at(s).x, s);
 }
 
 // Light from the particle light volume arriving at `s`.

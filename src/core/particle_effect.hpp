@@ -20,8 +20,9 @@ namespace lumi {
 //      static_asserts the two agree in render/particle_system.cpp);
 //   3. the shader that switches on it:
 //        particle_shape        -> particle_spawn_shape in shared/particle_sim.h
-//        particle_blend        -> renderer::draw_particles and the scan's draw
-//                                 lists (particle_scan_*.hlsl)
+//        particle_blend        -> renderer::draw_particles, the scan's draw
+//                                 lists (particle_scan_*.hlsl) and the class
+//                                 flags in particle_simulate.hlsl
 //        particle_orient       -> particle_corner in shared/particle_quad.h
 //        particle_sprite_shape -> particle_sprite_alpha in shared/particle_quad.h
 //        particle_collision    -> particle_collide in particle_simulate.hlsl
@@ -70,10 +71,14 @@ enum class particle_blend : uint32_t {
     // Alpha-tested into the G-buffer, so the composite pass lights and
     // shadows them like any sprite: debris, shards, leaves.
     solid,
+    // Not drawn: invisible brushes that inject smoke into the volumetric
+    // smoke grid (the effect's `volume` fields), which carries them and is
+    // drawn instead. See docs/volumetric_smoke.md.
+    volume,
 };
-inline constexpr uint32_t    PARTICLE_BLEND_COUNT                       = 3;
+inline constexpr uint32_t    PARTICLE_BLEND_COUNT                       = 4;
 inline constexpr const char* PARTICLE_BLEND_NAMES[PARTICLE_BLEND_COUNT] = {
-    "additive", "alpha", "solid"};
+    "additive", "alpha", "solid", "volume"};
 
 // Which way each particle's quad faces.
 enum class particle_orient : uint32_t {
@@ -255,6 +260,28 @@ struct particle_sub_emitter {
     uint32_t               count = 1;
 };
 
+// What a `blend = volume` particle injects into the volumetric smoke grid
+// while it lives (docs/volumetric_smoke.md, section 10). Every rate is at the
+// brush's centre, falling off to nothing at half its size.
+struct particle_volume {
+    // Density added per second (track over life).
+    particle_track density = constant_track(2.0f);
+    // Heat added per second: heat rises, and glows when the medium has glow.
+    particle_track heat = constant_track(0.0f);
+    // Target divergence, 1/s: how hard the smoke pushes outwards to fill
+    // the space around it.
+    particle_track expansion = constant_track(0.0f);
+    // 0 clean white smoke .. 1 black soot that swallows light.
+    float soot = 0.0f;
+    // Seconds for this smoke's density to halve once injected.
+    float half_life = 8.0f;
+    // 0..1: how strongly the brush's own velocity is imposed on the fluid.
+    float transfer = 0.5f;
+    // 0..1: how much the brush is carried by the fluid instead of moving
+    // on its own.
+    float follow = 0.5f;
+};
+
 // ---- The effect ------------------------------------------------------------
 
 struct particle_effect {
@@ -345,6 +372,9 @@ struct particle_effect {
     // Snap to the art-pixel grid and draw in whole art pixels.
     bool pixel_snap   = false;
     bool casts_shadow = false;
+
+    // ---- Volume: read only when blend is volume.
+    particle_volume volume{};
 };
 
 // ---- Pure functions (core/particle_effect.cpp) -----------------------------
@@ -385,5 +415,10 @@ struct particle_emitter_clock {
 
 // The longest any particle of `effect` can live.
 [[nodiscard]] float particle_effect_max_lifetime(const particle_effect& effect);
+
+// How long smoke a `volume` effect injects can outlive the particle that
+// injected it: until it decays to 1/1000 of its density. 0 for any other
+// blend.
+[[nodiscard]] float particle_effect_smoke_tail(const particle_effect& effect);
 
 }  // namespace lumi

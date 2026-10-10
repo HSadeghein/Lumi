@@ -20,7 +20,9 @@ static_assert(static_cast<uint32_t>(lumi::particle_shape::rect_edge) ==
               "shared/particle_constants.h and particle_spawn_shape");
 static_assert(static_cast<uint32_t>(lumi::particle_blend::solid) ==
                   PARTICLE_BLEND_SOLID &&
-              lumi::PARTICLE_BLEND_COUNT == 3);
+              static_cast<uint32_t>(lumi::particle_blend::volume) ==
+                  PARTICLE_BLEND_VOLUME &&
+              lumi::PARTICLE_BLEND_COUNT == 4);
 static_assert(static_cast<uint32_t>(lumi::particle_orient::fixed_axis) ==
                   PARTICLE_ORIENT_FIXED_AXIS &&
               lumi::PARTICLE_ORIENT_COUNT == 4);
@@ -227,6 +229,14 @@ gpu_effect_params bake_effect(const particle_effect& e, curve_writer& rows,
                     sub_index(e.on_collision, effect_count), 0u};
     p.sub_count  = {e.on_spawn.count, e.on_death.count, e.on_collision.count,
                     0u};
+
+    p.volume_density   = bake_track(e.volume.density, rows);
+    p.volume_heat      = bake_track(e.volume.heat, rows);
+    p.volume_expansion = bake_track(e.volume.expansion, rows);
+    p.volume_params    = {std::clamp(e.volume.soot, 0.0f, 1.0f),
+                          1.0f / std::max(e.volume.half_life, 0.01f),
+                          std::clamp(e.volume.transfer, 0.0f, 1.0f),
+                          std::clamp(e.volume.follow, 0.0f, 1.0f)};
     return p;
 }
 
@@ -388,6 +398,7 @@ std::optional<particle_system> particle_system::create(
     ps.m_curve_rows.resize(static_cast<size_t>(CURVE_ROWS) *
                            PARTICLE_CURVE_SAMPLES);
     ps.m_chain_lifetime.resize(MAX_PARTICLE_EFFECTS, 0.0f);
+    ps.m_chain_smoke.resize(MAX_PARTICLE_EFFECTS, -1.0f);
     ps.m_atlas_rects.resize(assets::MAX_TEXTURES);
 
     // Until an effect names a texture, the atlas is one white texel: it is
@@ -530,6 +541,7 @@ void particle_system::bake_effects(const assets& asset_store)
     m_any_alpha = false;
     m_any_light = false;
     std::vector<float> lifetime(count, 0.0f);
+    std::vector<float> smoke(count, -1.0f);
     for (size_t i = 0; i < count; ++i) {
         const particle_effect& effect =
             *asset_store.get_particle_effect({static_cast<uint32_t>(i)});
@@ -544,6 +556,8 @@ void particle_system::bake_effects(const assets& asset_store)
         m_any_light |=
             (m_effect_params[i].kind.w & PARTICLE_EFFECT_EMITS_LIGHT) != 0;
         lifetime[i] = particle_effect_max_lifetime(effect);
+        if (effect.blend == particle_blend::volume)
+            smoke[i] = lifetime[i] + particle_effect_smoke_tail(effect);
     }
     if (rows.full)
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
@@ -553,17 +567,25 @@ void particle_system::bake_effects(const assets& asset_store)
     // How long a spawn keeps particles around, sub-emitters included: a
     // child is born at most when its parent dies. Relaxed a few times so
     // chains settle; a cycle stops growing after that.
-    for (size_t i = 0; i < count; ++i)
+    // Smoke from a chain likewise: a volume child's smoke outlasts its
+    // parent by the child's own smoke time.
+    for (size_t i = 0; i < count; ++i) {
         m_chain_lifetime[i] = lifetime[i];
+        m_chain_smoke[i]    = smoke[i];
+    }
     for (int pass = 0; pass < 4; ++pass) {
         for (size_t i = 0; i < count; ++i) {
             const gpu_effect_params& p = m_effect_params[i];
             for (const uint32_t sub :
-                 {p.sub_effect.x, p.sub_effect.y, p.sub_effect.z})
-                if (sub < count)
-                    m_chain_lifetime[i] =
-                        std::max(m_chain_lifetime[i],
-                                 lifetime[i] + m_chain_lifetime[sub]);
+                 {p.sub_effect.x, p.sub_effect.y, p.sub_effect.z}) {
+                if (sub >= count)
+                    continue;
+                m_chain_lifetime[i] = std::max(
+                    m_chain_lifetime[i], lifetime[i] + m_chain_lifetime[sub]);
+                if (m_chain_smoke[sub] >= 0.0f)
+                    m_chain_smoke[i] = std::max(
+                        m_chain_smoke[i], lifetime[i] + m_chain_smoke[sub]);
+            }
         }
     }
 }
@@ -619,6 +641,11 @@ void particle_system::prepare(sdl_backend& backend, const assets& asset_store,
         m_alive_until = std::max(
             m_alive_until, m_clock + static_cast<double>(
                                          m_chain_lifetime[spawn.effect.index]));
+        if (m_chain_smoke[spawn.effect.index] >= 0.0f)
+            m_smoke_until = std::max(
+                m_smoke_until,
+                m_clock +
+                    static_cast<double>(m_chain_smoke[spawn.effect.index]));
     }
     m_stats.batches   = m_batch_count;
     m_stats.requested = total;
@@ -657,6 +684,15 @@ void particle_system::prepare(sdl_backend& backend, const assets& asset_store,
     m_frame.depth_size = {width, height, 1.0f / width, 1.0f / height};
     m_frame.counts = {m_batch_count, total, m_field_count, collide ? 1u : 0u};
     m_frame.pool   = {m_pool, m_sort_capacity, 0u, 0u};
+
+    // Volume particles splat into the smoke while it runs: the smoke system
+    // decides that from the same smoke_seconds_left(), so the two agree.
+    const smoke_brush_target& smoke = view.smoke;
+    const bool                splat = smoke.enabled && m_smoke_until >= m_clock;
+    m_frame.smoke_brush_origin      = splat ? smoke.brush_origin : float4{};
+    m_frame.smoke_brush_dims        = smoke.brush_dims;
+    m_frame.smoke_flow_origin       = splat ? smoke.flow_origin : float4{};
+    m_frame.smoke_flow_inv_extent   = smoke.flow_inv_extent;
 
     // The light volume, centred on the camera's target and snapped to whole
     // cells so the light does not swim as the camera moves.
@@ -791,14 +827,15 @@ void particle_system::simulate(sdl_backend&          backend,
         SDL_GPUComputePass* pass =
             begin_pass(backend, cmd_buf,
                        {m_particles.get(), m_render.get(), m_flags.get(),
-                        m_light_accum.get()});
+                        m_light_accum.get(), m_view.smoke.brush});
         backend.bind_compute_pipeline(pass, kernel(kernel_id::simulate));
         const SDL_GPUTextureSamplerBinding gbuffer[] = {
             {m_view.depth, m_view.point_sampler},
             {m_view.normal, m_view.point_sampler},
             {m_view.material, m_view.point_sampler},
+            {m_view.smoke.flow, m_view.smoke.sampler},
         };
-        backend.bind_compute_samplers(pass, 0, gbuffer, 3);
+        backend.bind_compute_samplers(pass, 0, gbuffer, 4);
         bind_read(backend, pass,
                   {m_effects.get(), m_curves.get(), m_fields.get(),
                    m_alive_list.get(), m_counters.get()});

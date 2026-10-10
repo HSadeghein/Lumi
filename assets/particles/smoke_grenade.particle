@@ -1,0 +1,35 @@
+# smoke_grenade.particle - one canister's thick cloud, popped every twelve
+# seconds: a burst of invisible volume brushes thrown outwards that inject
+# dense, clean smoke and push it out to fill whatever space they reach, then
+# let it hang and fade (docs/volumetric_smoke.md).
+
+# Emission
+emission.rate = 0
+emission.duration = 12
+emission.looping = true
+burst = 0 24 1 0
+
+# Birth
+lifetime = 1.5 2.5
+speed = 80 200
+shape = sphere
+shape_size = 8 0 0
+spread_degrees = 180
+
+# Over life
+size = 60 80
+drag = 1.8
+
+# Look
+blend = volume
+
+# Volume
+volume.density = 1.2
+volume.density.curve = 0: 1, 1: 0
+volume.heat = 0.3
+volume.expansion = 10
+volume.expansion.curve = 0: 1, 0.7: 0.5, 1: 0
+volume.soot = 0
+volume.half_life = 6
+volume.transfer = 0.8
+volume.follow = 0.7

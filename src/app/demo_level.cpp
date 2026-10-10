@@ -134,10 +134,15 @@ struct demo_emitter {
     float3      position;
 };
 constexpr demo_emitter DEMO_EMITTERS[] = {
-    // A torch on the first ledge: flame, embers and lit smoke.
+    // A torch on the first ledge: flame, embers and volumetric smoke.
     {"torch_flame", {355.0f, 56.0f, 12.0f}},
     {"torch_embers", {355.0f, 60.0f, 12.0f}},
-    {"torch_smoke", {355.0f, 76.0f, 12.0f}},
+    {"torch_smoke_volume", {355.0f, 76.0f, 12.0f}},
+    // The smoke chamber (docs/volumetric_smoke.md, section 13): a canister
+    // on the floor between the first two ledges, so its cloud fills the gap,
+    // spills over the ledges, glows with the torch and the lamp and drifts
+    // in the vent's draught below.
+    {"smoke_grenade", {465.0f, 8.0f, 0.0f}},
     // Sparks off the floor between the ledges, bouncing on it.
     {"sparks", {740.0f, 0.0f, 12.0f}},
     // Fireflies over the gap after the third ledge.
@@ -163,6 +168,18 @@ constexpr particle_force_field WISP_ATTRACTOR{
     .strength = 700.0f,
     .radius   = 260.0f,
     .layer    = 1,
+};
+
+// A draught along the floor past the second ledge, on force-field layer 2,
+// which only the smoke listens to (smoke_settings::field_mask): it drifts
+// the canister's cloud towards the sparks.
+constexpr float3               VENT_POSITION{640.0f, 0.0f, -60.0f};
+constexpr float3               VENT_SIZE{260.0f, 70.0f, 120.0f};
+constexpr particle_force_field VENT_WIND{
+    .type      = force_field_type::wind,
+    .strength  = 40.0f,
+    .direction = {1.0f, 0.15f, 0.0f},
+    .layer     = 2,
 };
 
 // The level's entity types, registered once and spawned by handle.
@@ -270,6 +287,9 @@ void spawn_demo_level(world& w, assets& asset_store)
         w.registry.emplace<transform>(entity, WISP_CENTRE, float3{});
         w.registry.emplace<particle_force_field>(entity, field);
     }
+    const entt::entity vent = w.registry.create();
+    w.registry.emplace<transform>(vent, VENT_POSITION, VENT_SIZE);
+    w.registry.emplace<particle_force_field>(vent, VENT_WIND);
 }
 
 }  // namespace lumi

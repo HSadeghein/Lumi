@@ -176,6 +176,16 @@ constexpr no_fields fields_of(const particle_force_field*)
 {
     return PARTICLE_FORCE_FIELD_FIELDS;
 }
+constexpr field_info SMOKE_INTERACTION_FIELDS[] = {
+    LUMI_FIELD(smoke_interaction, blocks),
+    LUMI_FIELD(smoke_interaction, push),
+    LUMI_FIELD(smoke_interaction, carve_padding),
+    LUMI_FIELD(smoke_interaction, reveal),
+};
+constexpr no_fields fields_of(const smoke_interaction*)
+{
+    return SMOKE_INTERACTION_FIELDS;
+}
 
 #undef LUMI_FIELD
 #undef LUMI_COLOR_FIELD

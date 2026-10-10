@@ -217,6 +217,8 @@ std::optional<app> app::create(const app_options& options)
         return std::nullopt;
     if (options.cascades)
         renderer->shadows().cascade_count = *options.cascades;
+    if (options.no_smoke)
+        renderer->smoke().enabled = false;
     if (options.view)
         renderer->gbuffer_view() = *options.view;
 
@@ -304,6 +306,7 @@ void app::draw_tools(lumi::camera& cam)
         m_overlay.draw_shadows(m_renderer.shadows(),
                                m_renderer.last_shadow_stats());
         m_overlay.draw_particles(m_renderer.particles());
+        m_overlay.draw_smoke(m_renderer.smoke(), m_renderer.last_smoke_stats());
         m_overlay.end_tab();
     }
     if (m_overlay.begin_tab("Scene")) {
@@ -477,6 +480,9 @@ int app::run()
         // lights above (which that call rebuilds).
         lumi::extract_particles(m_world, alpha, m_render_list);
         lumi::clear_particle_spawns(m_world);
+        // What the volumetric smoke reacts to: obstacles, blasts, shots.
+        lumi::extract_smoke(m_world, alpha, m_render_list);
+        lumi::clear_smoke_impulses(m_world);
 
         const auto render_start = bench_clock::now();
         bench.extract_seconds += seconds_between(extract_start, render_start);

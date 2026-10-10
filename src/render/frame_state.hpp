@@ -49,6 +49,19 @@ struct frame_config {
     uint32_t particle_light_cells_x = 64;
     uint32_t particle_light_cells_y = 48;
     uint32_t particle_light_cells_z = 8;
+
+    // ---- Volumetric smoke (render/smoke_system.hpp) ----
+    // Cells of the smoke grid along x, y and z, each rounded up to a whole
+    // number of 8-cell bricks. The grid follows the camera; its cell size is
+    // a live setting. 192 x 112 x 32 cells of 10 units cover a 1080p view
+    // and the lanes' depth, in about 50 MB.
+    uint32_t smoke_cells_x = 192;
+    uint32_t smoke_cells_y = 112;
+    uint32_t smoke_cells_z = 32;
+    // Blasts and shots per frame, and carves (open shot tunnels plus
+    // carving movers) drawn per frame.
+    uint32_t max_smoke_impulses = 32;
+    uint32_t max_smoke_carves   = 64;
 };
 
 // This frame's indirect draws, written straight into the mapped upload arena.

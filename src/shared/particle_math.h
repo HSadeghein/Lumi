@@ -49,15 +49,18 @@ static const uint PARTICLE_STREAM_SHAPE_W  = 6u;
 static const uint PARTICLE_STREAM_ROTATION = 7u;
 static const uint PARTICLE_STREAM_TRACKS   = 16u;
 
-static const uint PARTICLE_TRACK_SIZE            = 0u;
-static const uint PARTICLE_TRACK_ROTATION_SPEED  = 1u;
-static const uint PARTICLE_TRACK_EMISSION        = 2u;
-static const uint PARTICLE_TRACK_LIGHT_INTENSITY = 3u;
-static const uint PARTICLE_TRACK_LIGHT_RADIUS    = 4u;
-static const uint PARTICLE_TRACK_SPEED_SCALE     = 5u;
-static const uint PARTICLE_TRACK_DRAG            = 6u;
-static const uint PARTICLE_TRACK_NOISE           = 7u;
-static const uint PARTICLE_TRACK_COLOR           = 8u;
+static const uint PARTICLE_TRACK_SIZE             = 0u;
+static const uint PARTICLE_TRACK_ROTATION_SPEED   = 1u;
+static const uint PARTICLE_TRACK_EMISSION         = 2u;
+static const uint PARTICLE_TRACK_LIGHT_INTENSITY  = 3u;
+static const uint PARTICLE_TRACK_LIGHT_RADIUS     = 4u;
+static const uint PARTICLE_TRACK_SPEED_SCALE      = 5u;
+static const uint PARTICLE_TRACK_DRAG             = 6u;
+static const uint PARTICLE_TRACK_NOISE            = 7u;
+static const uint PARTICLE_TRACK_COLOR            = 8u;
+static const uint PARTICLE_TRACK_VOLUME_DENSITY   = 9u;
+static const uint PARTICLE_TRACK_VOLUME_HEAT      = 10u;
+static const uint PARTICLE_TRACK_VOLUME_EXPANSION = 11u;
 
 // The two random numbers of `track` for a particle: x picks within the
 // range, y between the two curves.

@@ -14,6 +14,7 @@
 #include "shared/pixel_art.h"
 #include "shared/post_constants.h"
 #include "shared/shadow_constants.h"
+#include "shared/smoke_constants.h"
 #include "shared/sprite_constants.h"
 
 namespace {
@@ -44,6 +45,13 @@ static_assert(GPU_LAYOUT_OK<particle_resolve_constants>);
 static_assert(GPU_LAYOUT_OK<particle_sort_constants>);
 static_assert(GPU_LAYOUT_OK<particle_light_constants>);
 static_assert(GPU_LAYOUT_OK<particle_draw_constants>);
+static_assert(GPU_LAYOUT_OK<gpu_smoke_obstacle>);
+static_assert(GPU_LAYOUT_OK<gpu_smoke_impulse>);
+static_assert(GPU_LAYOUT_OK<gpu_smoke_carve>);
+static_assert(GPU_LAYOUT_OK<smoke_step_constants>);
+static_assert(GPU_LAYOUT_OK<smoke_light_constants>);
+static_assert(GPU_LAYOUT_OK<smoke_march_constants>);
+static_assert(GPU_LAYOUT_OK<smoke_resolve_constants>);
 
 }  // namespace
 

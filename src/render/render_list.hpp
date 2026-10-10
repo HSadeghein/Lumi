@@ -6,6 +6,7 @@
 #include "core/light_type.hpp"
 #include "core/math.hpp"
 #include "core/particle_effect.hpp"
+#include "core/smoke_impulse.hpp"
 #include "core/surface_material.hpp"
 
 namespace lumi {
@@ -120,6 +121,40 @@ struct force_field_draw {
     uint32_t layer = 0;
 };
 
+// A box the volumetric smoke cannot enter (docs/volumetric_smoke.md,
+// section 9): a solid collider, or a mover, whose cells also push the fluid
+// with `velocity`. `carve_padding` > 0 also cuts the box, grown by that
+// much, out of the smoke as drawn, for a crisp silhouette; `reveal` extends
+// that cut to the camera.
+struct smoke_obstacle_draw {
+    float3 min{};
+    float3 max{};
+    float3 velocity{};
+    bool   blocks        = true;
+    float  carve_padding = 0.0f;
+    bool   reveal        = false;
+};
+
+// A one-off disturbance of the smoke this frame; see core/smoke_impulse.hpp.
+struct smoke_impulse_draw {
+    smoke_impulse_type type = smoke_impulse_type::blast;
+    // The blast's centre, or the shot's start and end.
+    float3 from{};
+    float3 to{};
+    float  radius = 60.0f;
+    // Push, units per second at the centre.
+    float strength = 600.0f;
+    // Share of the density cleared at the centre, 0..1.
+    float clear = 1.0f;
+};
+
+// A tunnel cut through the smoke as drawn: a capsule from `from` to `to`.
+struct smoke_carve_draw {
+    float3 from{};
+    float3 to{};
+    float  radius = 8.0f;
+};
+
 // Scene-wide lighting that belongs to no single light.
 struct light_environment {
     // Hemisphere ambient: light from straight above and from straight below,
@@ -167,6 +202,12 @@ struct render_list {
     float particle_seconds = 0.0f;
     float particle_time    = 0.0f;
 
+    // What the volumetric smoke reacts to this frame: solids and movers,
+    // blasts and shots, and the open shot tunnels.
+    std::vector<smoke_obstacle_draw> smoke_obstacles;
+    std::vector<smoke_impulse_draw>  smoke_impulses;
+    std::vector<smoke_carve_draw>    smoke_carves;
+
     void clear()
     {
         boxes.clear();
@@ -179,6 +220,9 @@ struct render_list {
         force_fields.clear();
         particle_seconds = 0.0f;
         particle_time    = 0.0f;
+        smoke_obstacles.clear();
+        smoke_impulses.clear();
+        smoke_carves.clear();
     }
 };
 

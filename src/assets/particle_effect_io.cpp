@@ -40,6 +40,7 @@ constexpr const char* FORCES    = "Forces";
 constexpr const char* COLLISION = "Collision";
 constexpr const char* CHILDREN  = "Sub-emitters";
 constexpr const char* LOOK      = "Look";
+constexpr const char* VOLUME    = "Volume";
 
 const particle_effect_field FIELDS[] = {
     LUMI_EFFECT_FIELD(emission.rate, f32, EMISSION,
@@ -145,7 +146,8 @@ const particle_effect_field FIELDS[] = {
 
     LUMI_EFFECT_ENUM(blend, PARTICLE_BLEND_NAMES, PARTICLE_BLEND_COUNT, LOOK,
                      "additive: glow, unsorted. alpha: sorted, can be lit. "
-                     "solid: into the G-buffer, lit and shadowed."),
+                     "solid: into the G-buffer, lit and shadowed. volume: "
+                     "not drawn; injects volumetric smoke (Volume fields)."),
     LUMI_EFFECT_ENUM(orient, PARTICLE_ORIENT_NAMES, PARTICLE_ORIENT_COUNT, LOOK,
                      "Which way the quad faces."),
     LUMI_EFFECT_FIELD(stretch, f32, LOOK,
@@ -176,6 +178,26 @@ const particle_effect_field FIELDS[] = {
                       "pixels."),
     LUMI_EFFECT_FIELD(casts_shadow, boolean, LOOK,
                       "Alpha and solid particles cast sun shadows."),
+
+    LUMI_EFFECT_FIELD(volume.density, track, VOLUME,
+                      "blend = volume: smoke density added per second at "
+                      "the brush's centre (it reaches half its size)."),
+    LUMI_EFFECT_FIELD(volume.heat, track, VOLUME,
+                      "Heat added per second: rises, and glows with the "
+                      "medium's glow."),
+    LUMI_EFFECT_FIELD(volume.expansion, track, VOLUME,
+                      "How hard the smoke pushes outwards to fill the space "
+                      "around it, 1/s."),
+    LUMI_EFFECT_FIELD(volume.soot, f32, VOLUME,
+                      "0 clean white smoke .. 1 black soot that swallows "
+                      "light."),
+    LUMI_EFFECT_FIELD(volume.half_life, f32, VOLUME,
+                      "Seconds for this smoke's density to halve."),
+    LUMI_EFFECT_FIELD(volume.transfer, f32, VOLUME,
+                      "0..1: how strongly the brush's velocity pushes the "
+                      "smoke."),
+    LUMI_EFFECT_FIELD(volume.follow, f32, VOLUME,
+                      "0..1: how much the smoke's flow carries the brush."),
 };
 
 #undef LUMI_EFFECT_FIELD

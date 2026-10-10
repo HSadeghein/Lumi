@@ -35,7 +35,8 @@ prebuilt SDL deps: `pwsh scripts/build_deps.ps1` (see `good-to-know.txt`).
 | `--tonemap none\|agx`, `--look base\|golden\|punchy`, `--exposure EV` | tonemap choices |
 | `--palette NAME` | snap to `art/palettes/NAME.hex` |
 | `--cascades N` | sun shadow cascades, 0 (off) to 4 |
-| `--view N` | start in G-buffer debug view N (7 particle light, 8 particle overdraw) |
+| `--view N` | start in G-buffer debug view N (7 particle light, 8 particle overdraw, 9-12 smoke density / light / obstacles / velocity) |
+| `--no-smoke` | volumetric smoke off, to compare `--bench` with and without |
 
 Scripted input: `python scripts/make_input_recording.py jump.lumiinput
 "right:60 jump right:30"`, then `--replay jump.lumiinput`. Typical visual
@@ -67,17 +68,24 @@ Prefabs, Particles; hidden by default). New panels are a tab in
 
 Frame (`app::run`): `pump_events` -> `simulate()` x N fixed 60 Hz steps ->
 `extract_render_list` -> `renderer::begin_frame` -> editor UI ->
-`extract_lighting` -> `extract_particles` -> `renderer::draw`. Step order
+`extract_lighting` -> `extract_particles` -> `extract_smoke` ->
+`renderer::draw`. Step order
 lives in one table: `SIM_SCHEDULE` in `sim/schedule.cpp`.
 
 GPU passes (`renderer::draw`): particle compute (`particle_*.hlsl`, owned by
 `render/particle_system`: emit, simulate, light volume, the scan that builds
-every particle list, alpha sort; design in `docs/particles.md`) -> shadow (`shadow.hlsl`, `shadow_sprite.hlsl`:
+every particle list, alpha sort; design in `docs/particles.md`) -> smoke
+simulation (`smoke_*.hlsl`, owned by `render/smoke_system`: obstacles,
+forces, advection, pressure solve, medium; design in
+`docs/volumetric_smoke.md`) -> shadow (`shadow.hlsl`, `shadow_sprite.hlsl`:
 every caster into the sun's cascaded shadow atlas, culled per cascade) ->
+smoke light (sun/sky transmittance, local light, bounces) ->
 geometry (`mesh.hlsl`, `sprite.hlsl`, solid particles) into the G-buffer ->
-composite (`composite.hlsl`: ambient, sun + shadow, lights, particle light
-volume, procedural sky in `sky.h`) into the linear HDR scene target ->
-particles (`particle.hlsl`: alpha sorted, then additive) -> post (`post.hlsl`: exposure, AgX tonemap, palette snap or banding
+composite (`composite.hlsl`: ambient, sun + shadow and smoke shadow, lights,
+particle light volume, procedural sky in `sky.h`) into the linear HDR scene
+target -> smoke march + resolve (`smoke_march.hlsl`, `smoke_resolve.hlsl`) ->
+particles (`particle.hlsl`: alpha sorted, then additive, dimmed by the smoke
+in front) -> post (`post.hlsl`: exposure, AgX tonemap, palette snap or banding
 dither, sRGB encode) into the swapchain, ImGui on top. The colour pipeline -
 what is sRGB, what is linear, where each conversion happens - is written down
 once, at the top of `src/shared/color_space.h`.
@@ -179,6 +187,13 @@ class gbuffer {
 - GPU particles live only on the GPU and advance by simulated time; the
   simulation only queues spawns (`particle_emitter_system`). Effects are
   `assets/particles/*.particle`, edited in the Particles tab.
+- Volumetric smoke is made by `blend = volume` particles (invisible brushes,
+  `volume.*` fields) and lives only on the GPU, in one grid that follows the
+  game camera. Solid colliders block it, movers push it
+  (`smoke_interaction`), gameplay disturbs it with `queue_smoke_impulse`;
+  quality and look are `smoke_settings`, edited in the Look tab. HLSL
+  reserved words bit us here: `point`, `sampler_state`, and the intrinsics
+  `step` / `length` cannot be variable names.
 - Shader pitfalls on the D3D12 path: every fragment stage must read every
   vertex output, never bit-cast a small integer into a float (denormals are
   flushed to zero), and sample depth textures rather than `Load()` them.

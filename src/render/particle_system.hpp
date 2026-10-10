@@ -14,6 +14,7 @@
 #include "render/particle_settings.hpp"
 #include "render/render_list.hpp"
 #include "render/sdl_backend.hpp"
+#include "render/smoke_system.hpp"
 #include "render/upload_arena.hpp"
 #include "shared/particle_constants.h"
 
@@ -40,6 +41,9 @@ struct particle_view {
     uint32_t        height        = 0;
     // Where the light volume centres: the camera's target.
     float3 focus{};
+    // Where volume particles splat their smoke and what carries them; see
+    // render/smoke_system.hpp.
+    smoke_brush_target smoke{};
 };
 
 // The GPU particle system: every particle buffer, the compute kernels that
@@ -73,6 +77,7 @@ class particle_system {
     {
         m_initialized = false;
         m_alive_until = -1.0;
+        m_smoke_until = -1.0;
     }
 
     // The CPU half of a frame, before its copy pass: re-bakes the effects
@@ -138,6 +143,14 @@ class particle_system {
 
     [[nodiscard]] const particle_stats& stats() const { return m_stats; }
 
+    // Seconds the volumetric smoke can still exist: until the last volume
+    // particle spawned (or due from a spawned chain) dies and its smoke has
+    // faded. Negative once there is none, which turns the smoke passes off.
+    [[nodiscard]] float smoke_seconds_left() const
+    {
+        return static_cast<float>(m_smoke_until - m_clock);
+    }
+
    private:
     explicit particle_system(upload_arena&& uploads)
         : m_uploads(std::move(uploads))
@@ -200,6 +213,10 @@ class particle_system {
     // Longest an effect's particles and all their sub-emitter descendants
     // can live: how long a spawn keeps the passes running.
     std::vector<float> m_chain_lifetime;
+    // How long a spawn of each effect keeps volumetric smoke around: the
+    // lives of its volume particles and their descendants plus their smoke's
+    // fade. Negative for an effect whose chain has no volume particle.
+    std::vector<float> m_chain_smoke;
     uint32_t           m_baked_version = UINT32_MAX;
     bool               m_bake_pending  = false;
     bool               m_any_alpha     = false;
@@ -229,6 +246,8 @@ class particle_system {
     // exist dies.
     double m_clock       = 0.0;
     double m_alive_until = -1.0;
+    // When the last smoke a volume particle made is known to have faded.
+    double m_smoke_until = -1.0;
 
     particle_stats m_stats{};
 };

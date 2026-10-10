@@ -144,6 +144,7 @@ soft as a cell; a cell's atomics contend past roughly 20k particles in it.
 | additive | particle pass, after alpha | unsorted; premultiplied output with alpha 0 |
 | alpha | particle pass | sorted far to near; `lit` takes ambient, sun (no shadow), the frame's lights and the light volume, at the particle's centre |
 | solid | geometry pass | alpha-tested into the G-buffer as `MATERIAL_ID_PARTICLE` (lit like a sprite; collision ignores it) |
+| volume | none | invisible brushes: simulate splats what they inject into the volumetric smoke's brush accumulator and lets the smoke's flow carry them; see `docs/volumetric_smoke.md` |
 
 One pipeline draws alpha and additive: premultiplied blending with alpha 0 is
 additive. Colour is `colour x image x light x emission`; for solid particles,

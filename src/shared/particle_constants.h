@@ -22,6 +22,7 @@ static const uint PARTICLE_SHAPE_RECT_EDGE  = 7;
 static const uint PARTICLE_BLEND_ADDITIVE = 0;
 static const uint PARTICLE_BLEND_ALPHA    = 1;
 static const uint PARTICLE_BLEND_SOLID    = 2;
+static const uint PARTICLE_BLEND_VOLUME   = 3;
 
 static const uint PARTICLE_ORIENT_BILLBOARD        = 0;
 static const uint PARTICLE_ORIENT_VELOCITY_STRETCH = 1;
@@ -189,6 +190,13 @@ struct gpu_effect_params {
     uint4  physics;     // x collision mode, y force-field layer mask
     uint4  sub_effect;  // x on spawn, y on death, z on collision (or NO_EFFECT)
     uint4  sub_count;   // xyz children per event
+    // blend = volume: what the brush injects into the smoke grid. Tracks as
+    // above; volume_params x = soot, y = decay rate (1 / half-life),
+    // z = transfer, w = follow.
+    float4 volume_density;
+    float4 volume_heat;
+    float4 volume_expansion;
+    float4 volume_params;
 };
 
 // One run of particles the CPU asks for: `count` of one effect from one
@@ -254,6 +262,17 @@ struct particle_frame_constants {
     uint4 counts;
     // x = pool size, y = sort capacity, zw: unused.
     uint4 pool;
+    // Volume particles splat into the smoke brush accumulator: xyz = its
+    // min corner (the smoke domain's), w = brush cell size, 0 when there is
+    // no smoke this frame and nothing is splatted.
+    float4 smoke_brush_origin;
+    // xyz = brush cells per axis, w = which half to add to (cell offset).
+    uint4 smoke_brush_dims;
+    // Last step's smoke velocity, which carries volume particles:
+    // xyz = that domain's min corner, w = 1 when it holds a field.
+    float4 smoke_flow_origin;
+    // xyz = 1 / that domain's extent, w unused.
+    float4 smoke_flow_inv_extent;
 };
 
 // Compute uniform slot 0 of the light-volume resolve.
@@ -303,6 +322,15 @@ struct particle_draw_constants {
     // light buffer. z = where the index list starts. w = 1 draws the
     // overdraw view instead.
     uint4 list;
+    // The volumetric smoke a particle is seen through and shaded by (see
+    // shared/smoke_volume.h): xyz = domain min corner, w = 1 when there is
+    // smoke this frame.
+    float4 smoke_origin;
+    // xyz = 1 / domain extent, w = extinction per world unit.
+    float4 smoke_inv_extent;
+    // xyz = unit direction towards the camera for the orthographic camera;
+    // w = 1 for the perspective camera, which uses the eye position instead.
+    float4 smoke_view;
 };
 
 #endif  // LUMI_PARTICLE_CONSTANTS_H
