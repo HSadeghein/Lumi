@@ -14,13 +14,10 @@
 #include "smoke_math.h"
 
 LUMI_COMPUTE_CONSTANT_BUFFER(smoke_light_constants, Light, 0);
-Texture3D<float4> BounceIn : register(t0, space0);
-SamplerState BounceSampler : register(s0, space0);
-Texture3D<float4> Source : register(t1, space0);
-SamplerState SourceSampler : register(s1, space0);
-Texture3D<float4> Medium : register(t2, space0);
-SamplerState MediumSampler : register(s2, space0);
-[[vk::image_format("rgba16f")]] RWTexture3D<float4> BounceOut : register(u0, space1);
+LUMI_COMPUTE_TEXTURE3D(float4, BounceIn, BounceSampler, 0);
+LUMI_COMPUTE_TEXTURE3D(float4, Source, SourceSampler, 1);
+LUMI_COMPUTE_TEXTURE3D(float4, Medium, MediumSampler, 2);
+LUMI_COMPUTE_RW_TEXTURE3D(float4, "rgba16f", BounceOut, 0);
 
 // What half-grid cell n passes on to each neighbour.
 float3 passed_on(int3 n)

@@ -175,6 +175,22 @@ struct smoke_march_constants {
     uint4 counts;
 };
 
+// How draws outside the simulation see the smoke (shared/smoke_volume.h):
+// composite's fragment uniform slot 4 and the particle draws' vertex uniform
+// slot 3. All zero reads as "no smoke".
+struct smoke_volume_constants {
+    // xyz = domain min corner, w = 1 when there is smoke this frame.
+    float4 origin;
+    // xyz = 1 / domain extent, w unused.
+    float4 inv_extent;
+    // x = extinction per world unit at density 1, y = how much the smoke's
+    // sky occlusion darkens ambient on surfaces (0..1), zw unused.
+    float4 medium;
+    // xyz = unit direction towards the orthographic game camera; w = 1 for
+    // the perspective free camera, which uses its eye position instead.
+    float4 view;
+};
+
 // Fragment uniform slot 0 of the resolve: how the march target is laid
 // over the scene.
 struct smoke_resolve_constants {

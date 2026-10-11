@@ -18,10 +18,8 @@ LUMI_CONSTANT_BUFFER(camera_constants, Camera, 0);
 LUMI_CONSTANT_BUFFER(sprite_batch_constants, Batch, 1);
 LUMI_STRUCTURED_BUFFER(sprite_instance, Sprites, 0);
 
-// Fragment samplers live in space2 under SDL_GPU, texture and sampler sharing
-// the slot index passed to bind_fragment_samplers.
-Texture2D<float4> SpriteTexture : register(t0, space2);
-SamplerState SpriteSampler : register(s0, space2);
+// The texture and its sampler share the slot passed to bind_fragment_samplers.
+LUMI_FRAGMENT_TEXTURE2D(float4, SpriteTexture, SpriteSampler, 0);
 
 // Pulls the quad toward the camera by this many view-space units. The quad
 // stands exactly where the floor under its feet is, so without it the bottom

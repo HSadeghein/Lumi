@@ -8,13 +8,14 @@
 #include "editor/particle_editor.hpp"
 #include "editor/play_mode.hpp"
 #include "editor/prefab_browser.hpp"
+#include "editor/profiler_panel.hpp"
 #include "editor/scene_editor.hpp"
 #include "input/input.hpp"
 #include "render/imgui_overlay.hpp"
 #include "render/render_list.hpp"
 #include "render/render_resources.hpp"
 #include "render/renderer.hpp"
-#include "render/sdl_backend.hpp"
+#include "render/vulkan_backend.hpp"
 #include "sim/world.hpp"
 
 // The game: owns every engine object and runs the frame loop that ties them
@@ -35,7 +36,7 @@ class app {
     int run();
 
    private:
-    app(const app_options& options, lumi::sdl_backend&& backend,
+    app(const app_options& options, lumi::vulkan_backend&& backend,
         lumi::imgui_overlay&& overlay, lumi::assets&& asset_store,
         lumi::render_resources&& resources, lumi::renderer&& renderer,
         lumi::world&& world);
@@ -45,11 +46,13 @@ class app {
     void pump_events();
     // The F1 tools window: one tab per group of panels.
     void draw_tools(lumi::camera& cam);
+    // What the backend reports for the profiler panel this frame.
+    [[nodiscard]] lumi::profiler_gpu_info gpu_info() const;
 
     app_options m_options;
 
     // ---- Owners, in dependency order (destroyed bottom to top) -----------
-    lumi::sdl_backend      m_backend;
+    lumi::vulkan_backend   m_backend;
     lumi::imgui_overlay    m_overlay;
     lumi::assets           m_assets;
     lumi::render_resources m_resources;
@@ -59,6 +62,12 @@ class app {
     lumi::scene_editor     m_scene_editor;
     lumi::particle_editor  m_particle_editor;
     lumi::play_mode        m_play_mode;
+    lumi::profiler_panel   m_profiler_panel;
+
+    // CPU zones recorded as the frame runs and GPU zones read back from the
+    // timestamp queries; drawn by the profiler panel (F2, or the Profiler
+    // tab) and summed up by --bench.
+    lumi::profiler m_profiler;
 
     // The simulation: the entities in the level plus its horizontal bounds.
     // Stepped by lumi::simulate at a fixed rate; the renderer never sees it.

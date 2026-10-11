@@ -9,8 +9,8 @@
 #include "core/shadow_cascades.hpp"
 #include "render/gpu_resource.hpp"
 #include "render/render_resources.hpp"
-#include "render/sdl_backend.hpp"
 #include "render/upload_arena.hpp"
+#include "render/vulkan_backend.hpp"
 #include "shared/light_constants.h"
 #include "shared/object_constants.h"
 #include "shared/sprite_constants.h"
@@ -69,9 +69,9 @@ struct frame_config {
 // which is what DrawID == N reads in the vertex shader; draw_list_push is the
 // only thing that appends, so the two can never drift apart.
 struct draw_list {
-    upload_span<SDL_GPUIndexedIndirectDrawCommand> commands;
-    upload_span<object_constants>                  constants;
-    uint32_t                                       count = 0;
+    upload_span<gpu_indexed_indirect_command> commands;
+    upload_span<object_constants>             constants;
+    uint32_t                                  count = 0;
 };
 
 // This frame's sprite quads, written straight into the mapped upload arena in
@@ -86,8 +86,8 @@ struct sprite_list {
 // cascade. A copy keeps its first_instance, so it still reads its draw's
 // object constants - the shadow pass needs no constants of its own.
 struct shadow_draw_list {
-    upload_span<SDL_GPUIndexedIndirectDrawCommand> commands;
-    uint32_t                                       count = 0;
+    upload_span<gpu_indexed_indirect_command> commands;
+    uint32_t                                  count = 0;
     // Cascade c draws commands[first[c]] .. commands[first[c] + size[c] - 1].
     uint32_t first[MAX_SHADOW_CASCADES]{};
     uint32_t size[MAX_SHADOW_CASCADES]{};
@@ -109,14 +109,14 @@ class frame_state {
     // zero-sized buffer is rejected by some backends, and an empty scene is a
     // perfectly valid thing to render.
     [[nodiscard]] static std::optional<frame_state> create(
-        sdl_backend& backend, const frame_config& config);
+        vulkan_backend& backend, const frame_config& config);
 
     // Maps the upload arena and hands out an empty draw list sized to
     // max_draws, an empty sprite list sized to max_sprites, an empty light
     // list sized to max_lights and an empty shadow draw list sized to
     // max_draws per cascade. Pair with upload(), then flush() in the copy
     // pass.
-    draw_list begin(sdl_backend& backend, sprite_list& sprites,
+    draw_list begin(vulkan_backend& backend, sprite_list& sprites,
                     light_list& lights, shadow_draw_list& shadow_draws);
 
     // Records the copies that move `draws` into the object and indirect
@@ -126,16 +126,16 @@ class frame_state {
                 const light_list& lights, const shadow_draw_list& shadow_draws);
 
     // Replays the recorded copies into `pass`; see upload_arena::flush.
-    void flush(sdl_backend& backend, SDL_GPUCopyPass* pass)
+    void flush(vulkan_backend& backend, vk_copy_pass* pass)
     {
         m_uploads.flush(backend, pass);
     }
 
-    SDL_GPUBuffer* object_buffer() const { return m_object_buffer.get(); }
-    SDL_GPUBuffer* indirect_buffer() const { return m_indirect_buffer.get(); }
-    SDL_GPUBuffer* sprite_buffer() const { return m_sprite_buffer.get(); }
-    SDL_GPUBuffer* light_buffer() const { return m_light_buffer.get(); }
-    SDL_GPUBuffer* shadow_indirect_buffer() const
+    vk_buffer* object_buffer() const { return m_object_buffer.get(); }
+    vk_buffer* indirect_buffer() const { return m_indirect_buffer.get(); }
+    vk_buffer* sprite_buffer() const { return m_sprite_buffer.get(); }
+    vk_buffer* light_buffer() const { return m_light_buffer.get(); }
+    vk_buffer* shadow_indirect_buffer() const
     {
         return m_shadow_indirect_buffer.get();
     }
@@ -166,8 +166,9 @@ inline uint32_t draw_list_remaining(const draw_list& draws)
 }
 
 // The indirect command that draws `primitive` of `mesh` as draw `draw_id`.
-SDL_GPUIndexedIndirectDrawCommand make_draw_command(
-    const gpu_mesh& mesh, const mesh_primitive& primitive, uint32_t draw_id);
+gpu_indexed_indirect_command make_draw_command(const gpu_mesh&       mesh,
+                                               const mesh_primitive& primitive,
+                                               uint32_t              draw_id);
 
 // Appends one draw of `primitive` from `mesh` with `constants`. Returns false,
 // appending nothing, when the list is full.
@@ -184,7 +185,7 @@ bool light_list_push(light_list& lights, const gpu_light& light);
 // Appends a copy of `command` to the shadow draws. Returns false, appending
 // nothing, when the list is full. Cascades are filled one after another; the
 // caller records each one's first/size around its pushes.
-bool shadow_draw_list_push(shadow_draw_list&                        draws,
-                           const SDL_GPUIndexedIndirectDrawCommand& command);
+bool shadow_draw_list_push(shadow_draw_list&                   draws,
+                           const gpu_indexed_indirect_command& command);
 
 }  // namespace lumi

@@ -7,9 +7,8 @@
 #include "smoke_sim.h"
 
 LUMI_COMPUTE_CONSTANT_BUFFER(smoke_step_constants, Step, 0);
-Texture3D<float4> VelocityPrevious : register(t0, space0);
-SamplerState PointSampler : register(s0, space0);
-[[vk::image_format("rgba16f")]] RWTexture3D<float4> Curl : register(u0, space1);
+LUMI_COMPUTE_TEXTURE3D(float4, VelocityPrevious, PointSampler, 0);
+LUMI_COMPUTE_RW_TEXTURE3D(float4, "rgba16f", Curl, 0);
 
 float3 velocity_at(float3 cell)
 {

@@ -13,6 +13,7 @@
 #include "shared/particle_constants.h"
 #include "shared/pixel_art.h"
 #include "shared/post_constants.h"
+#include "shared/shader_shared.h"
 #include "shared/shadow_constants.h"
 #include "shared/smoke_constants.h"
 #include "shared/sprite_constants.h"
@@ -52,6 +53,15 @@ static_assert(GPU_LAYOUT_OK<smoke_step_constants>);
 static_assert(GPU_LAYOUT_OK<smoke_light_constants>);
 static_assert(GPU_LAYOUT_OK<smoke_march_constants>);
 static_assert(GPU_LAYOUT_OK<smoke_resolve_constants>);
+static_assert(GPU_LAYOUT_OK<smoke_volume_constants>);
+static_assert(GPU_LAYOUT_OK<gpu_stage_bindings>);
+static_assert(GPU_LAYOUT_OK<gpu_bindless_push>);
+// The table slots the bind_* calls fill, four to a row.
+static_assert(sizeof(gpu_stage_bindings) ==
+              16 * (BINDLESS_UNIFORM_SLOTS / 4 +
+                    2 * (BINDLESS_TEXTURE_SLOTS / 4) +
+                    2 * (BINDLESS_BUFFER_SLOTS / 4) +
+                    BINDLESS_STORAGE_TEXTURE_SLOTS / 4));
 
 }  // namespace
 

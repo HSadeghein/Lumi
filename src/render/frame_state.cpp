@@ -4,18 +4,19 @@ namespace lumi {
 
 namespace {
 
-gpu_buffer create_gpu_buffer(sdl_backend&            backend,
-                             SDL_GPUBufferUsageFlags usage, Uint32 size)
+gpu_buffer create_gpu_buffer(vulkan_backend& backend, gpu_buffer_usage usage,
+                             uint32_t size, const char* name)
 {
-    SDL_GPUBufferCreateInfo info{};
+    gpu_buffer_desc info{};
     info.usage = usage;
     info.size  = size;
+    info.name  = name;
     return {backend.device(), backend.create_buffer(info)};
 }
 
 }  // namespace
 
-std::optional<frame_state> frame_state::create(sdl_backend&        backend,
+std::optional<frame_state> frame_state::create(vulkan_backend&     backend,
                                                const frame_config& config)
 {
     const uint32_t max_draws = config.max_draws > 0 ? config.max_draws : 1;
@@ -23,15 +24,15 @@ std::optional<frame_state> frame_state::create(sdl_backend&        backend,
         config.max_sprites > 0 ? config.max_sprites : 1;
     const uint32_t max_lights = config.max_lights > 0 ? config.max_lights : 1;
 
-    const Uint32 object_bytes =
-        static_cast<Uint32>(max_draws * sizeof(object_constants));
-    const Uint32 indirect_bytes = static_cast<Uint32>(
-        max_draws * sizeof(SDL_GPUIndexedIndirectDrawCommand));
-    const Uint32 sprite_bytes =
-        static_cast<Uint32>(max_sprites * sizeof(sprite_instance));
-    const Uint32 light_bytes =
-        static_cast<Uint32>(max_lights * sizeof(gpu_light));
-    const Uint32 shadow_indirect_bytes = indirect_bytes * MAX_SHADOW_CASCADES;
+    const uint32_t object_bytes =
+        static_cast<uint32_t>(max_draws * sizeof(object_constants));
+    const uint32_t indirect_bytes =
+        static_cast<uint32_t>(max_draws * sizeof(gpu_indexed_indirect_command));
+    const uint32_t sprite_bytes =
+        static_cast<uint32_t>(max_sprites * sizeof(sprite_instance));
+    const uint32_t light_bytes =
+        static_cast<uint32_t>(max_lights * sizeof(gpu_light));
+    const uint32_t shadow_indirect_bytes = indirect_bytes * MAX_SHADOW_CASCADES;
 
     // Room for all five streams plus the alignment padding between them.
     std::optional<upload_arena> uploads = upload_arena::create(
@@ -44,36 +45,35 @@ std::optional<frame_state> frame_state::create(sdl_backend&        backend,
     frame.m_max_draws     = max_draws;
     frame.m_max_sprites   = max_sprites;
     frame.m_max_lights    = max_lights;
-    frame.m_object_buffer = create_gpu_buffer(
-        backend, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, object_bytes);
+    frame.m_object_buffer = create_gpu_buffer(backend, GPU_BUFFERUSAGE_STORAGE,
+                                              object_bytes, "object constants");
     frame.m_indirect_buffer = create_gpu_buffer(
-        backend, SDL_GPU_BUFFERUSAGE_INDIRECT, indirect_bytes);
-    frame.m_sprite_buffer = create_gpu_buffer(
-        backend, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, sprite_bytes);
-    frame.m_light_buffer = create_gpu_buffer(
-        backend, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, light_bytes);
-    frame.m_shadow_indirect_buffer = create_gpu_buffer(
-        backend, SDL_GPU_BUFFERUSAGE_INDIRECT, shadow_indirect_bytes);
+        backend, GPU_BUFFERUSAGE_INDIRECT, indirect_bytes, "draw commands");
+    frame.m_sprite_buffer = create_gpu_buffer(backend, GPU_BUFFERUSAGE_STORAGE,
+                                              sprite_bytes, "sprites");
+    frame.m_light_buffer  = create_gpu_buffer(backend, GPU_BUFFERUSAGE_STORAGE,
+                                              light_bytes, "lights");
+    frame.m_shadow_indirect_buffer =
+        create_gpu_buffer(backend, GPU_BUFFERUSAGE_INDIRECT,
+                          shadow_indirect_bytes, "shadow draw commands");
 
     if (!frame.m_object_buffer || !frame.m_indirect_buffer ||
         !frame.m_sprite_buffer || !frame.m_light_buffer ||
         !frame.m_shadow_indirect_buffer) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "frame_state: failed to create buffers: %s",
-                     SDL_GetError());
+                     "frame_state: failed to create buffers");
         return std::nullopt;
     }
     return frame;
 }
 
-draw_list frame_state::begin(sdl_backend& backend, sprite_list& sprites,
+draw_list frame_state::begin(vulkan_backend& backend, sprite_list& sprites,
                              light_list& lights, shadow_draw_list& shadow_draws)
 {
     m_uploads.begin(backend);
 
     draw_list draws;
-    draws.commands =
-        m_uploads.alloc<SDL_GPUIndexedIndirectDrawCommand>(m_max_draws);
+    draws.commands = m_uploads.alloc<gpu_indexed_indirect_command>(m_max_draws);
     draws.constants = m_uploads.alloc<object_constants>(m_max_draws);
 
     // Both or neither, so draw_list_remaining can trust either capacity.
@@ -87,7 +87,7 @@ draw_list frame_state::begin(sdl_backend& backend, sprite_list& sprites,
     lights.lights = m_uploads.alloc<gpu_light>(m_max_lights);
 
     shadow_draws          = {};
-    shadow_draws.commands = m_uploads.alloc<SDL_GPUIndexedIndirectDrawCommand>(
+    shadow_draws.commands = m_uploads.alloc<gpu_indexed_indirect_command>(
         m_max_draws * MAX_SHADOW_CASCADES);
     return draws;
 }
@@ -104,15 +104,16 @@ void frame_state::upload(const draw_list& draws, const sprite_list& sprites,
     m_uploads.copy(lights.lights, lights.count, m_light_buffer.get());
 }
 
-SDL_GPUIndexedIndirectDrawCommand make_draw_command(
-    const gpu_mesh& mesh, const mesh_primitive& primitive, uint32_t draw_id)
+gpu_indexed_indirect_command make_draw_command(const gpu_mesh&       mesh,
+                                               const mesh_primitive& primitive,
+                                               uint32_t              draw_id)
 {
-    SDL_GPUIndexedIndirectDrawCommand command{};
-    command.num_indices    = primitive.index_count;
-    command.num_instances  = 1;
-    command.first_index    = mesh.base_index + primitive.first_index;
-    command.vertex_offset  = static_cast<Sint32>(mesh.base_vertex);
-    command.first_instance = draw_id;
+    gpu_indexed_indirect_command command{};
+    command.indexCount    = primitive.index_count;
+    command.instanceCount = 1;
+    command.firstIndex    = mesh.base_index + primitive.first_index;
+    command.vertexOffset  = static_cast<int32_t>(mesh.base_vertex);
+    command.firstInstance = draw_id;
     return command;
 }
 
@@ -137,8 +138,8 @@ bool sprite_list_push(sprite_list& sprites, const sprite_instance& instance)
     return true;
 }
 
-bool shadow_draw_list_push(shadow_draw_list&                        draws,
-                           const SDL_GPUIndexedIndirectDrawCommand& command)
+bool shadow_draw_list_push(shadow_draw_list&                   draws,
+                           const gpu_indexed_indirect_command& command)
 {
     if (draws.count >= draws.commands.capacity)
         return false;

@@ -11,7 +11,7 @@
 
 static const uint NOISE_SIZE = 64u;
 
-[[vk::image_format("rgba8")]] RWTexture3D<unorm float4> Noise : register(u0, space1);
+LUMI_COMPUTE_RW_TEXTURE3D(unorm float4, "rgba8", Noise, 0);
 
 // Integer lattice point `cell` wrapped to `period` cells.
 uint3 wrap(int3 cell, uint period)

@@ -1,7 +1,5 @@
 #pragma once
 
-#include <SDL3/SDL.h>
-
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -9,6 +7,7 @@
 
 #include "assets/assets.hpp"
 #include "core/math.hpp"
+#include "core/profiler.hpp"
 #include "core/shadow_cascades.hpp"
 #include "input/input.hpp"
 #include "render/camera.hpp"
@@ -20,15 +19,16 @@
 #include "render/particle_system.hpp"
 #include "render/render_list.hpp"
 #include "render/render_resources.hpp"
-#include "render/sdl_backend.hpp"
 #include "render/shadow_map.hpp"
 #include "render/shadow_settings.hpp"
 #include "render/smoke_settings.hpp"
 #include "render/smoke_system.hpp"
 #include "render/tonemap_settings.hpp"
+#include "render/vulkan_backend.hpp"
 #include "shared/composite_constants.h"
 #include "shared/pixel_art.h"
 #include "shared/post_constants.h"
+#include "shared/smoke_constants.h"
 
 namespace lumi {
 
@@ -46,18 +46,18 @@ struct pipeline_shaders {
 // A run of consecutive sprites sharing one texture, drawn as a single
 // instanced draw starting at `first` in the frame's sprite buffer.
 struct sprite_run {
-    SDL_GPUTexture* texture = nullptr;
-    uint32_t        first   = 0;
-    uint32_t        count   = 0;
+    vk_texture* texture = nullptr;
+    uint32_t    first   = 0;
+    uint32_t    count   = 0;
 };
 
 // One draw the shadow pass may repeat: the frame's indirect command for it,
 // its world-space box, and where that box lands as the sun sees it, which is
 // what decides the cascades it is drawn into.
 struct shadow_caster {
-    SDL_GPUIndexedIndirectDrawCommand command{};
-    bounds3                           bounds{};
-    light_footprint                   footprint{};
+    gpu_indexed_indirect_command command{};
+    bounds3                      bounds{};
+    light_footprint              footprint{};
 };
 
 // Draws a render_list: the sun's cascaded shadow map, geometry into the
@@ -70,7 +70,7 @@ struct shadow_caster {
 // data, so it can be pointed at any scene that produces a render_list.
 //
 // RAII: create() builds it, members release everything. Rule of zero. The
-// sdl_backend and imgui_overlay it works with are passed into each call, never
+// vulkan_backend and imgui_overlay it works with are passed into each call, never
 // stored, so the renderer can be moved freely.
 class renderer {
    public:
@@ -79,14 +79,14 @@ class renderer {
     // buffers sized by `config`. Returns empty on failure: a shader that does
     // not compile at startup has no previous pipeline to fall back on.
     [[nodiscard]] static std::optional<renderer> create(
-        sdl_backend& backend, const frame_config& config);
+        vulkan_backend& backend, const frame_config& config);
 
     // Recompiles the shaders whose source files changed since they were last
     // compiled, and swaps in the rebuilt pipelines. Shaders that fail to
     // compile keep the pipeline already in place, so a typo mid-edit shows up
     // in the log rather than as a black screen. Returns true if any pipeline
     // was replaced.
-    bool reload_shaders(sdl_backend& backend);
+    bool reload_shaders(vulkan_backend& backend);
 
     // Starts a frame: begins the ImGui frame, draws the renderer's own debug
     // windows, and places this frame's camera - either the fixed-angle
@@ -97,7 +97,7 @@ class renderer {
     // Split from draw() so the caller can build UI in between - the light
     // editor's gizmos, which need ImGui running and this frame's camera.
     //
-    void begin_frame(sdl_backend& backend, imgui_overlay& overlay,
+    void begin_frame(vulkan_backend& backend, imgui_overlay& overlay,
                      const camera_focus& focus, const input_state& input,
                      float delta_seconds);
 
@@ -107,13 +107,17 @@ class renderer {
     // through the camera placed there, lights it into the HDR scene target,
     // and tonemaps that into the swapchain with the overlay on top.
     //
+    // Every pass is a GPU zone (vulkan_backend::begin_gpu_zone) and the CPU
+    // side records its own zones into `prof`, which is what the profiler
+    // panel shows.
+    //
     // With `screenshot_path`, the frame is also written to that PNG without
     // the overlay (see render/screenshot.hpp); this stalls until the GPU
     // finishes. Returns false only when a requested screenshot could not be
     // written.
-    bool draw(sdl_backend& backend, imgui_overlay& overlay,
+    bool draw(vulkan_backend& backend, imgui_overlay& overlay,
               render_resources& resources, assets& asset_store,
-              const render_list& list,
+              const render_list& list, profiler& prof,
               const std::string* screenshot_path = nullptr);
 
     // The camera placed by the last begin_frame(). Mutable so the app can
@@ -158,6 +162,11 @@ class renderer {
         return m_smoke.stats();
     }
 
+    // Whether a screenshot includes the ImGui overlay (--screenshot-ui), to
+    // check the tools and the profiler unattended. Off by default: the FPS
+    // counter would make every capture differ.
+    [[nodiscard]] bool& screenshot_overlay() { return m_screenshot_overlay; }
+
     // Debug-view and pixel-art settings, edited by the tools window.
     [[nodiscard]] uint32_t&            gbuffer_view() { return m_gbuffer_view; }
     [[nodiscard]] pixel_art_constants& pixel_art() { return m_pixel_art; }
@@ -181,14 +190,14 @@ class renderer {
 
     // Records the shadow pass: one render pass over the atlas, each cascade
     // drawn into its own tile, meshes and boxes first, then sprites.
-    void draw_shadows(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf,
+    void draw_shadows(vulkan_backend& backend, vk_command_buffer* cmd_buf,
                       const render_resources&  resources,
                       const shadow_draw_list&  shadow_draws,
                       const light_environment& environment) const;
 
     // Records the composite pass's full-screen draw into `pass`, lit with the
     // constants already pushed for this command buffer.
-    void draw_composite(sdl_backend& backend, SDL_GPURenderPass* pass) const;
+    void draw_composite(vulkan_backend& backend, vk_render_pass* pass) const;
 
     // The particle draw constants for the list starting at `list_offset` in
     // the particle draw lists (`sorted`: the alpha sort keys instead).
@@ -196,30 +205,32 @@ class renderer {
         const composite_constants& composite, uint32_t light_count, bool sorted,
         uint32_t list_offset) const;
 
+    // How composite and the particle draws see the smoke this frame.
+    [[nodiscard]] smoke_volume_constants smoke_volume() const;
+
     // Binds what the particle and particle G-buffer pipelines' vertex stage
     // reads: the render data, effects, lists, lights and light volume.
-    void bind_particle_vertex_inputs(sdl_backend&       backend,
-                                     SDL_GPURenderPass* pass) const;
+    void bind_particle_vertex_inputs(vulkan_backend& backend,
+                                     vk_render_pass* pass) const;
 
     // Records the solid particles into the open geometry pass.
-    void draw_solid_particles(sdl_backend&                   backend,
-                              SDL_GPUCommandBuffer*          cmd_buf,
-                              SDL_GPURenderPass*             pass,
+    void draw_solid_particles(vulkan_backend&    backend,
+                              vk_command_buffer* cmd_buf, vk_render_pass* pass,
                               const particle_draw_constants& constants) const;
 
     // Records the additive and alpha particles into the HDR scene target,
     // after composite: alpha back to front first, then additive on top.
-    void draw_particles(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf,
+    void draw_particles(vulkan_backend& backend, vk_command_buffer* cmd_buf,
                         const composite_constants& composite,
                         uint32_t                   light_count) const;
 
     // Lays the smoke's march target over the HDR scene target, after
     // composite and before the particles.
-    void draw_smoke(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf) const;
+    void draw_smoke(vulkan_backend& backend, vk_command_buffer* cmd_buf) const;
 
     // Records the post pass's full-screen draw into `pass`, with the post and
     // palette constants already pushed for this command buffer.
-    void draw_post(sdl_backend& backend, SDL_GPURenderPass* pass) const;
+    void draw_post(vulkan_backend& backend, vk_render_pass* pass) const;
 
     // Fills m_palette_constants for the selected palette when it changed and
     // returns how many colours to snap to: 0 when snapping is off or the
@@ -305,7 +316,8 @@ class renderer {
 
     // One of the GBUFFER_VIEW_* values in shared/composite_constants.h,
     // picked from the debug overlay.
-    uint32_t m_gbuffer_view = 0;
+    uint32_t m_gbuffer_view       = 0;
+    bool     m_screenshot_overlay = false;
     // The pixel-art surface style (see shared/pixel_art.h), tuned live from
     // the overlay and pushed to both the geometry and the composite pass.
     pixel_art_constants m_pixel_art{
@@ -326,8 +338,8 @@ class renderer {
     // frame's G-buffer through what last frame's camera saw.
     float4x4 m_previous_view_projection = float4x4::identity();
     float4   m_previous_view_depth{};
-    Uint32   m_previous_width  = 0;
-    Uint32   m_previous_height = 0;
+    uint32_t m_previous_width  = 0;
+    uint32_t m_previous_height = 0;
     // The snap palette as the post pass reads it, and which assets palette it
     // was packed from, so it is only converted again when that changes.
     palette_constants m_palette_constants{};

@@ -1,14 +1,14 @@
 # Dependencies that are too expensive to configure on every build.
 #
-# SDL3 and SDL_shadercross live in their own CMake project, built once and
-# installed into third_party/ by scripts/build_deps.ps1. The main project then
-# consumes them with find_package, so its configure step never walks their
-# CMakeLists.
+# SDL3 lives in its own CMake project, built once and installed into
+# third_party/ by scripts/build_deps.ps1. The main project then consumes it
+# with find_package, so its configure step never walks SDL's CMakeLists.
 #
-# Why they were split out: SDL_shadercross pulls in SPIRV-Cross, SPIRV-Tools and
-# the DirectXShaderCompiler LLVM fork, whose CMakeLists run hundreds of compiler
-# probes on every configure. SDL3 additionally uses file(GLOB ... CONFIGURE_DEPENDS),
-# which made CMake re-run on essentially every build even when nothing changed.
+# Why it was split out: SDL3 uses file(GLOB ... CONFIGURE_DEPENDS), which made
+# CMake re-run on essentially every build even when nothing changed. (This
+# project also used to build SDL_shadercross and its LLVM-based DXC fork for
+# the SDL_GPU renderer; the Vulkan renderer uses the Vulkan SDK's DXC
+# instead, so that is gone.)
 #
 # Nothing in the main build references this project. Re-run the script after
 # editing this file or bumping a version; rebuilds are incremental.
@@ -18,7 +18,8 @@ project(lumi_deps LANGUAGES C CXX)
 
 include(FetchContent)
 
-# Matches the main project, which asks for Vulkan too.
+# SDL's Vulkan support needs the headers; the renderer needs the rest of the
+# SDK, but that is the main project's concern.
 find_package(Vulkan REQUIRED)
 
 # Install next to the source tree unless the caller says otherwise.
@@ -40,44 +41,10 @@ FetchContent_Declare(
 set(SDL_INSTALL ON CACHE BOOL "" FORCE)
 set(SDL_TESTS OFF CACHE BOOL "" FORCE)
 set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(SDL_VULKAN OFF CACHE BOOL "" FORCE)
+# The renderer creates its Vulkan surface through SDL (SDL_WINDOW_VULKAN,
+# SDL_Vulkan_CreateSurface) and gets the loader's vkGetInstanceProcAddr from
+# it.
+set(SDL_VULKAN ON CACHE BOOL "" FORCE)
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(SDL3)
-
-# --- SDL_shadercross ---------------------------------------------------------
-# Vendored as a git submodule (extern/SDL_shadercross) rather than FetchContent,
-# so its nested submodules (SPIRV-Cross, SPIRV-Tools, DirectXShaderCompiler) can
-# be managed with `git submodule update --init --recursive`.
-set(SDLSHADERCROSS_VENDORED ON CACHE BOOL "" FORCE)
-set(SDLSHADERCROSS_SPIRVCROSS_SHARED OFF CACHE BOOL "" FORCE)
-set(SDLSHADERCROSS_DXC ON CACHE BOOL "" FORCE)
-# The shadercross CLI is unused by the engine; leaving it out skips building
-# shadercross.exe as well as its static variant.
-set(SDLSHADERCROSS_CLI OFF CACHE BOOL "" FORCE)
-# Defaults to off for a subproject, and there is no SDL3_shadercrossConfig.cmake
-# without it.
-set(SDLSHADERCROSS_INSTALL ON CACHE BOOL "" FORCE)
-# Required for SDL_ShaderCross_CompileSPIRVFromHLSL: the vendored DXC must be
-# built with SPIR-V codegen support, or HLSL->SPIRV compilation fails at runtime.
-set(ENABLE_SPIRV_CODEGEN ON CACHE BOOL "" FORCE)
-# Keeps LLVM's install rules to toolchain-only, so the intermediate LLVM/Clang
-# static libraries are not copied into the install tree. dxcompiler.dll/dxil.dll
-# and their import libraries are still installed, because SDL_shadercross
-# installs the vendored targets it exports itself.
-set(LLVM_INSTALL_TOOLCHAIN_ONLY ON CACHE BOOL "" FORCE)
-
-# NOTE: no EXCLUDE_FROM_ALL here, deliberately. Two reasons, both of which
-# silently produced an empty install tree:
-#   1. CMake excludes an EXCLUDE_FROM_ALL subdirectory's install() rules from the
-#      parent's install script entirely, so nothing under third_party/ was
-#      written even though the script reported success.
-#   2. Its targets are dropped from the ALL target, so SDL3_shadercross-static
-#      (and every vendored dependency behind it) was never compiled.
-# SPIRV-Cross, SPIRV-Tools and DirectXShaderCompiler are still added with
-# EXCLUDE_FROM_ALL from inside SDL_shadercross, so only what the static library
-# actually links gets built here.
-add_subdirectory(
-    "${CMAKE_CURRENT_SOURCE_DIR}/../extern/SDL_shadercross"
-    "${CMAKE_CURRENT_BINARY_DIR}/SDL_shadercross"
-)

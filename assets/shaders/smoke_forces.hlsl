@@ -18,18 +18,15 @@
 #include "smoke_constants.h"
 
 LUMI_COMPUTE_CONSTANT_BUFFER(smoke_step_constants, Step, 0);
-Texture3D<float4> VelocityPrevious : register(t0, space0);
-SamplerState VelocitySampler : register(s0, space0);
-Texture3D<float4> Curl : register(t1, space0);
-SamplerState CurlSampler : register(s1, space0);
-Texture3D<float4> MediumPrevious : register(t2, space0);
-SamplerState MediumSampler : register(s2, space0);
-LUMI_COMPUTE_BUFFER(uint, ObstacleCells, 3);
-LUMI_COMPUTE_BUFFER(gpu_smoke_obstacle, Obstacles, 4);
-LUMI_COMPUTE_BUFFER(gpu_force_field, Fields, 5);
-LUMI_COMPUTE_BUFFER(gpu_smoke_impulse, Impulses, 6);
-LUMI_COMPUTE_BUFFER(uint, Brush, 7);
-[[vk::image_format("rgba16f")]] RWTexture3D<float4> VelocityNext : register(u0, space1);
+LUMI_COMPUTE_TEXTURE3D(float4, VelocityPrevious, VelocitySampler, 0);
+LUMI_COMPUTE_TEXTURE3D(float4, Curl, CurlSampler, 1);
+LUMI_COMPUTE_TEXTURE3D(float4, MediumPrevious, MediumSampler, 2);
+LUMI_COMPUTE_BUFFER(uint, ObstacleCells, 0);
+LUMI_COMPUTE_BUFFER(gpu_smoke_obstacle, Obstacles, 1);
+LUMI_COMPUTE_BUFFER(gpu_force_field, Fields, 2);
+LUMI_COMPUTE_BUFFER(gpu_smoke_impulse, Impulses, 3);
+LUMI_COMPUTE_BUFFER(uint, Brush, 4);
+LUMI_COMPUTE_RW_TEXTURE3D(float4, "rgba16f", VelocityNext, 0);
 
 #define LUMI_SMOKE_OBSTACLES
 #define LUMI_SMOKE_BRUSH

@@ -14,14 +14,10 @@
 #include "post_constants.h"
 #include "tonemap.h"
 
-Texture2D<float4> SceneTexture : register(t0, space2);
-SamplerState SceneSampler : register(s0, space2);
-Texture2D<float> DepthTexture : register(t1, space2);
-SamplerState DepthSampler : register(s1, space2);
-Texture2D<float4> NormalTexture : register(t2, space2);
-SamplerState NormalSampler : register(s2, space2);
-Texture2D<float> MaterialTexture : register(t3, space2);
-SamplerState MaterialSampler : register(s3, space2);
+LUMI_FRAGMENT_TEXTURE2D(float4, SceneTexture, SceneSampler, 0);
+LUMI_FRAGMENT_TEXTURE2D(float, DepthTexture, DepthSampler, 1);
+LUMI_FRAGMENT_TEXTURE2D(float4, NormalTexture, NormalSampler, 2);
+LUMI_FRAGMENT_TEXTURE2D(float, MaterialTexture, MaterialSampler, 3);
 
 LUMI_FRAGMENT_CONSTANT_BUFFER(post_constants, Post, 0);
 LUMI_FRAGMENT_CONSTANT_BUFFER(palette_constants, Palette, 1);

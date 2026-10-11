@@ -11,9 +11,9 @@
 #include "render/frame_state.hpp"
 #include "render/gpu_resource.hpp"
 #include "render/render_list.hpp"
-#include "render/sdl_backend.hpp"
 #include "render/smoke_settings.hpp"
 #include "render/upload_arena.hpp"
+#include "render/vulkan_backend.hpp"
 #include "shared/particle_constants.h"
 #include "shared/shadow_constants.h"
 #include "shared/smoke_constants.h"
@@ -25,9 +25,9 @@ namespace lumi {
 // accumulator and the flow texture are owned by the smoke system; the
 // particle kernel only adds to the one and samples the other.
 struct smoke_brush_target {
-    SDL_GPUBuffer*  brush   = nullptr;
-    SDL_GPUTexture* flow    = nullptr;
-    SDL_GPUSampler* sampler = nullptr;
+    vk_buffer*  brush   = nullptr;
+    vk_texture* flow    = nullptr;
+    vk_sampler* sampler = nullptr;
     // Smoke is on: brushes splat (when one can exist; the particle system
     // knows that).
     bool enabled = false;
@@ -65,13 +65,13 @@ struct smoke_view {
 // What the light kernels read from elsewhere in the frame: the sun's shadow
 // atlas, the frame's lights and the particle light volume.
 struct smoke_light_inputs {
-    SDL_GPUTexture*                 shadow_atlas   = nullptr;
-    SDL_GPUSampler*                 shadow_sampler = nullptr;
+    vk_texture*                     shadow_atlas   = nullptr;
+    vk_sampler*                     shadow_sampler = nullptr;
     const shadow_constants*         shadow         = nullptr;
-    SDL_GPUBuffer*                  lights         = nullptr;
+    vk_buffer*                      lights         = nullptr;
     uint32_t                        light_count    = 0;
-    std::array<SDL_GPUTexture*, 3>  particle_light{};
-    SDL_GPUSampler*                 particle_sampler = nullptr;
+    std::array<vk_texture*, 3>      particle_light{};
+    vk_sampler*                     particle_sampler = nullptr;
     const particle_light_constants* particle_volume  = nullptr;
 };
 
@@ -95,11 +95,11 @@ class smoke_system {
     // and bakes the detail noise. Returns empty when a kernel does not
     // compile or the device cannot hold a field.
     [[nodiscard]] static std::optional<smoke_system> create(
-        sdl_backend& backend, const frame_config& config);
+        vulkan_backend& backend, const frame_config& config);
 
     // Recompiles the kernels whose files changed, or all of them with
     // `force`. A kernel that fails keeps the one in place.
-    bool reload_shaders(sdl_backend& backend, bool force);
+    bool reload_shaders(vulkan_backend& backend, bool force);
 
     // Drops all smoke: the next frame it is needed starts from empty air.
     void clear() { m_initialized = false; }
@@ -113,35 +113,36 @@ class smoke_system {
     // impulses, carves and force fields in `list` and decides whether the
     // passes run - they do while `seconds_left` (from the particle system)
     // is not negative. Resizes the march target to `view` when needed.
-    void prepare(sdl_backend& backend, const render_list& list,
+    void prepare(vulkan_backend& backend, const render_list& list,
                  const smoke_settings& settings, float seconds_left,
                  const smoke_view& view);
 
     // Records the staged copies into the frame's copy pass.
-    void upload(sdl_backend& backend, SDL_GPUCopyPass* pass);
+    void upload(vulkan_backend& backend, vk_copy_pass* pass);
 
     // Before the particle passes: empties every field when the smoke starts
     // (again), so this frame's brushes land in a clear accumulator.
-    void begin(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf);
+    void begin(vulkan_backend& backend, vk_command_buffer* cmd_buf);
 
     // After the particle passes, before the shadow pass: one simulation
     // step - obstacles, forces, advection, the pressure solve, the medium.
-    void simulate(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf);
+    void simulate(vulkan_backend& backend, vk_command_buffer* cmd_buf);
 
     // After the shadow pass: the light caches the march and composite read.
-    void light(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf,
+    void light(vulkan_backend& backend, vk_command_buffer* cmd_buf,
                const smoke_light_inputs& inputs);
 
     // After composite: marches the smoke into the march target. The renderer
     // then lays it over the scene with its resolve pipeline.
-    void march(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf,
-               SDL_GPUTexture* scene_depth, SDL_GPUSampler* point_sampler);
+    void march(vulkan_backend& backend, vk_command_buffer* cmd_buf,
+               vk_texture* scene_depth, vk_sampler* point_sampler);
 
     // Whether the passes ran this frame: there is smoke to draw and to read.
     [[nodiscard]] bool active() const { return m_active; }
 
-    // How composite and the particle draws find the smoke: xyz = domain min
-    // corner, w = 1 when active; xyz = 1 / domain extent.
+    // How composite and the particle draws find the smoke (the renderer packs
+    // these into smoke_volume_constants): xyz = domain min corner, w = 1 when
+    // active; xyz = 1 / domain extent.
     [[nodiscard]] float4 volume_origin() const;
     [[nodiscard]] float4 volume_inv_extent() const;
     // Extinction per world unit at density 1, as drawn.
@@ -149,30 +150,27 @@ class smoke_system {
 
     // The current medium and light environment, and the linear clamp
     // sampler to read them with.
-    [[nodiscard]] SDL_GPUTexture* medium_texture() const
+    [[nodiscard]] vk_texture* medium_texture() const
     {
         return m_medium[m_field].get();
     }
-    [[nodiscard]] SDL_GPUTexture* light_env_texture() const
+    [[nodiscard]] vk_texture* light_env_texture() const
     {
         return m_light_env.get();
     }
-    [[nodiscard]] SDL_GPUSampler* linear_sampler() const
+    [[nodiscard]] vk_sampler* linear_sampler() const
     {
         return m_linear_sampler.get();
     }
-    [[nodiscard]] SDL_GPUSampler* point_sampler() const
+    [[nodiscard]] vk_sampler* point_sampler() const
     {
         return m_point_sampler.get();
     }
 
     // The march target and the scene depth it marched to; the resolve
     // reads both. Their size, in texels.
-    [[nodiscard]] SDL_GPUTexture* march_texture() const
-    {
-        return m_march.get();
-    }
-    [[nodiscard]] SDL_GPUTexture* march_depth_texture() const
+    [[nodiscard]] vk_texture* march_texture() const { return m_march.get(); }
+    [[nodiscard]] vk_texture* march_depth_texture() const
     {
         return m_march_depth.get();
     }
@@ -196,9 +194,9 @@ class smoke_system {
 
     // (Re)creates the march target at width x height; false when it could
     // not, which leaves the march off this frame.
-    bool resize_march(sdl_backend& backend, uint32_t width, uint32_t height);
+    bool resize_march(vulkan_backend& backend, uint32_t width, uint32_t height);
     // Bakes the detail noise once.
-    void bake_noise(sdl_backend& backend);
+    void bake_noise(vulkan_backend& backend);
 
     upload_arena m_uploads;
 

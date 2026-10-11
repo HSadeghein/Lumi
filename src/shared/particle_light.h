@@ -13,7 +13,7 @@
 // linear between the two nearest slices here. Fades to nothing over the
 // half cell past the volume's edge, so its border never shows as a seam.
 // Each texture is read through its own sampler (the same linear clamp
-// sampler bound three times): SDL_GPU pairs texture N with sampler N.
+// sampler bound three times): texture N and sampler N share a binding.
 void particle_volume_sample(particle_light_constants volume,
                             Texture2D<float4> red, SamplerState red_sampler,
                             Texture2D<float4> green, SamplerState green_sampler,

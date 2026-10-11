@@ -82,10 +82,10 @@ constexpr uint32_t ARG_BYTES = sizeof(uint32_t);
 
 constexpr float DEGREES_TO_RADIANS = 3.14159265f / 180.0f;
 
-gpu_buffer make_buffer(sdl_backend& backend, SDL_GPUBufferUsageFlags usage,
+gpu_buffer make_buffer(vulkan_backend& backend, gpu_buffer_usage usage,
                        uint32_t bytes)
 {
-    SDL_GPUBufferCreateInfo info{};
+    gpu_buffer_desc info{};
     info.usage = usage;
     info.size  = std::max(bytes, 16u);
     return {backend.device(), backend.create_buffer(info)};
@@ -242,34 +242,26 @@ gpu_effect_params bake_effect(const particle_effect& e, curve_writer& rows,
 
 // Begins a compute pass with these read-write buffers (and textures before
 // them), in register order.
-SDL_GPUComputePass* begin_pass(
-    sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf,
-    std::initializer_list<SDL_GPUBuffer*>  buffers,
-    std::initializer_list<SDL_GPUTexture*> textures = {})
+vk_compute_pass* begin_pass(vulkan_backend& backend, vk_command_buffer* cmd_buf,
+                            std::initializer_list<vk_buffer*>  buffers,
+                            std::initializer_list<vk_texture*> textures = {})
 {
-    SDL_GPUStorageBufferReadWriteBinding  buffer_bindings[8]{};
-    SDL_GPUStorageTextureReadWriteBinding texture_bindings[4]{};
-    Uint32                                buffer_count  = 0;
-    Uint32                                texture_count = 0;
-    for (SDL_GPUBuffer* buffer : buffers)
-        buffer_bindings[buffer_count++].buffer = buffer;
-    for (SDL_GPUTexture* texture : textures)
-        texture_bindings[texture_count++].texture = texture;
-    return backend.begin_compute_pass(cmd_buf, texture_bindings, texture_count,
-                                      buffer_bindings, buffer_count);
+    return backend.begin_compute_pass(
+        cmd_buf, std::data(textures), static_cast<uint32_t>(textures.size()),
+        std::data(buffers), static_cast<uint32_t>(buffers.size()));
 }
 
-void bind_read(sdl_backend& backend, SDL_GPUComputePass* pass,
-               std::initializer_list<SDL_GPUBuffer*> buffers)
+void bind_read(vulkan_backend& backend, vk_compute_pass* pass,
+               std::initializer_list<vk_buffer*> buffers)
 {
     backend.bind_compute_storage_buffers(pass, 0, std::data(buffers),
-                                         static_cast<Uint32>(buffers.size()));
+                                         static_cast<uint32_t>(buffers.size()));
 }
 
 }  // namespace
 
 std::optional<particle_system> particle_system::create(
-    sdl_backend& backend, const frame_config& config)
+    vulkan_backend& backend, const frame_config& config)
 {
     const uint32_t pool = std::clamp(
         groups(std::max(config.max_particles, 1u), PARTICLE_SCAN_BLOCK) *
@@ -305,11 +297,9 @@ std::optional<particle_system> particle_system::create(
     ps.m_curve_capacity = CURVE_ROWS;
     std::copy(dims, dims + 3, ps.m_light_dims);
 
-    constexpr SDL_GPUBufferUsageFlags RW =
-        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
-        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
-    constexpr SDL_GPUBufferUsageFlags DRAWN =
-        RW | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+    constexpr gpu_buffer_usage RW =
+        GPU_BUFFERUSAGE_STORAGE | GPU_BUFFERUSAGE_STORAGE;
+    constexpr gpu_buffer_usage DRAWN = RW | GPU_BUFFERUSAGE_STORAGE;
     ps.m_particles = make_buffer(backend, RW, pool * sizeof(gpu_particle));
     ps.m_render =
         make_buffer(backend, DRAWN, pool * sizeof(gpu_particle_render));
@@ -323,20 +313,16 @@ std::optional<particle_system> particle_system::create(
         backend, RW, 2 * (pool / PARTICLE_SCAN_BLOCK) * sizeof(uint4));
     ps.m_counters =
         make_buffer(backend, RW, PARTICLE_COUNTER_COUNT * sizeof(uint32_t));
-    ps.m_args        = make_buffer(backend, RW | SDL_GPU_BUFFERUSAGE_INDIRECT,
+    ps.m_args        = make_buffer(backend, RW | GPU_BUFFERUSAGE_INDIRECT,
                                    PARTICLE_ARGS_COUNT * sizeof(uint32_t));
     ps.m_light_accum = make_buffer(
         backend, RW, 2 * cells * PARTICLE_LIGHT_CELL_UINTS * sizeof(uint32_t));
-    ps.m_effects = make_buffer(backend,
-                               SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
-                                   SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
-                               effect_bytes);
-    ps.m_curves = make_buffer(backend, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
-                              curve_bytes);
-    ps.m_batches = make_buffer(
-        backend, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, batch_bytes);
-    ps.m_fields = make_buffer(backend, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
-                              field_bytes);
+    ps.m_effects =
+        make_buffer(backend, GPU_BUFFERUSAGE_STORAGE | GPU_BUFFERUSAGE_STORAGE,
+                    effect_bytes);
+    ps.m_curves  = make_buffer(backend, GPU_BUFFERUSAGE_STORAGE, curve_bytes);
+    ps.m_batches = make_buffer(backend, GPU_BUFFERUSAGE_STORAGE, batch_bytes);
+    ps.m_fields  = make_buffer(backend, GPU_BUFFERUSAGE_STORAGE, field_bytes);
 
     const gpu_buffer* all_buffers[] = {
         &ps.m_particles,  &ps.m_render,     &ps.m_flags,     &ps.m_alive_list,
@@ -346,51 +332,46 @@ std::optional<particle_system> particle_system::create(
     for (const gpu_buffer* buffer : all_buffers) {
         if (!*buffer) {
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                         "particles: failed to create buffers: %s",
-                         SDL_GetError());
+                         "particles: failed to create buffers");
             return std::nullopt;
         }
     }
 
     // The light volume: three RGBA16F atlases of the z slices side by side,
     // written by the resolve kernel and sampled by composite.
-    SDL_GPUTextureCreateInfo light_info{};
-    light_info.type   = SDL_GPU_TEXTURETYPE_2D;
-    light_info.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-    light_info.usage  = SDL_GPU_TEXTUREUSAGE_SAMPLER |
-                        SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+    gpu_texture_desc light_info{};
+    light_info.type   = gpu_texture_type::tex2d;
+    light_info.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+    light_info.usage  = GPU_TEXTUREUSAGE_SAMPLER | GPU_TEXTUREUSAGE_STORAGE;
     light_info.width  = dims[0] * dims[2];
     light_info.height = dims[1];
-    light_info.layer_count_or_depth = 1;
-    light_info.num_levels           = 1;
+    light_info.depth  = 1;
     for (gpu_texture& texture : ps.m_light_textures) {
         texture =
             gpu_texture(backend.device(), backend.create_texture(light_info));
         if (!texture) {
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                         "particles: failed to create the light volume: %s",
-                         SDL_GetError());
+                         "particles: failed to create the light volume");
             return std::nullopt;
         }
     }
 
-    SDL_GPUSamplerCreateInfo sampler{};
-    sampler.min_filter     = SDL_GPU_FILTER_LINEAR;
-    sampler.mag_filter     = SDL_GPU_FILTER_LINEAR;
-    sampler.mipmap_mode    = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
-    sampler.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    gpu_sampler_desc sampler{};
+    sampler.min_filter     = VK_FILTER_LINEAR;
+    sampler.mag_filter     = VK_FILTER_LINEAR;
+    sampler.mipmap_mode    = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    sampler.address_mode_u = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sampler.address_mode_v = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sampler.address_mode_w = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     ps.m_linear_sampler =
         gpu_sampler(backend.device(), backend.create_sampler(sampler));
-    sampler.min_filter = SDL_GPU_FILTER_NEAREST;
-    sampler.mag_filter = SDL_GPU_FILTER_NEAREST;
+    sampler.min_filter = VK_FILTER_NEAREST;
+    sampler.mag_filter = VK_FILTER_NEAREST;
     ps.m_point_sampler =
         gpu_sampler(backend.device(), backend.create_sampler(sampler));
     if (!ps.m_linear_sampler || !ps.m_point_sampler) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "particles: failed to create samplers: %s",
-                     SDL_GetError());
+                     "particles: failed to create samplers");
         return std::nullopt;
     }
 
@@ -403,14 +384,13 @@ std::optional<particle_system> particle_system::create(
 
     // Until an effect names a texture, the atlas is one white texel: it is
     // always bound, so it must always exist.
-    SDL_GPUTextureCreateInfo atlas_info{};
-    atlas_info.type                 = SDL_GPU_TEXTURETYPE_2D;
-    atlas_info.format               = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
-    atlas_info.usage                = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    atlas_info.width                = 1;
-    atlas_info.height               = 1;
-    atlas_info.layer_count_or_depth = 1;
-    atlas_info.num_levels           = 1;
+    gpu_texture_desc atlas_info{};
+    atlas_info.type   = gpu_texture_type::tex2d;
+    atlas_info.format = VK_FORMAT_R8G8B8A8_SRGB;
+    atlas_info.usage  = GPU_TEXTUREUSAGE_SAMPLER;
+    atlas_info.width  = 1;
+    atlas_info.height = 1;
+    atlas_info.depth  = 1;
     ps.m_atlas =
         gpu_texture(backend.device(), backend.create_texture(atlas_info));
     if (!ps.m_atlas)
@@ -429,7 +409,7 @@ std::optional<particle_system> particle_system::create(
     return ps;
 }
 
-bool particle_system::reload_shaders(sdl_backend& backend, bool force)
+bool particle_system::reload_shaders(vulkan_backend& backend, bool force)
 {
     static_assert(KERNEL_ID_COUNT == KERNEL_COUNT);
     bool rebuilt = false;
@@ -440,9 +420,8 @@ bool particle_system::reload_shaders(sdl_backend& backend, bool force)
             continue;
         kernel.stamp = stamp;
 
-        SDL_GPUComputePipeline* pipeline =
-            backend.compile_compute_pipeline_hlsl_file(KERNEL_FILES[i],
-                                                       KERNEL_ENTRY_POINT);
+        vk_compute_pipeline* pipeline = backend.compile_compute_pipeline(
+            KERNEL_FILES[i], KERNEL_ENTRY_POINT);
         if (!pipeline) {
             SDL_Log("Shader reload failed for %s; keeping the previous kernel",
                     KERNEL_FILES[i]);
@@ -454,8 +433,8 @@ bool particle_system::reload_shaders(sdl_backend& backend, bool force)
     return rebuilt;
 }
 
-void particle_system::rebuild_atlas(sdl_backend&  backend,
-                                    const assets& asset_store)
+void particle_system::rebuild_atlas(vulkan_backend& backend,
+                                    const assets&   asset_store)
 {
     std::vector<uint32_t> textures;
     for (size_t i = 0; i < asset_store.particle_effect_count(); ++i) {
@@ -475,19 +454,17 @@ void particle_system::rebuild_atlas(sdl_backend&  backend,
     if (textures.empty())
         return;
 
-    SDL_GPUTextureCreateInfo info{};
-    info.type                 = SDL_GPU_TEXTURETYPE_2D;
-    info.format               = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
-    info.usage                = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    info.width                = ATLAS_SIZE;
-    info.height               = ATLAS_SIZE;
-    info.layer_count_or_depth = 1;
-    info.num_levels           = 1;
+    gpu_texture_desc info{};
+    info.type   = gpu_texture_type::tex2d;
+    info.format = VK_FORMAT_R8G8B8A8_SRGB;
+    info.usage  = GPU_TEXTUREUSAGE_SAMPLER;
+    info.width  = ATLAS_SIZE;
+    info.height = ATLAS_SIZE;
+    info.depth  = 1;
     gpu_texture atlas(backend.device(), backend.create_texture(info));
     if (!atlas) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "particles: failed to create the atlas: %s",
-                     SDL_GetError());
+                     "particles: failed to create the atlas");
         m_atlas_textures.clear();
         return;
     }
@@ -590,7 +567,8 @@ void particle_system::bake_effects(const assets& asset_store)
     }
 }
 
-void particle_system::prepare(sdl_backend& backend, const assets& asset_store,
+void particle_system::prepare(vulkan_backend&          backend,
+                              const assets&            asset_store,
                               const render_list&       list,
                               const particle_settings& settings,
                               const particle_view&     view)
@@ -731,7 +709,7 @@ void particle_system::prepare(sdl_backend& backend, const assets& asset_store,
                    float4::from(dims, 0.0f)};
 }
 
-void particle_system::upload(sdl_backend& backend, SDL_GPUCopyPass* pass)
+void particle_system::upload(vulkan_backend& backend, vk_copy_pass* pass)
 {
     if (m_bake_pending) {
         const uint32_t                 effects = MAX_PARTICLE_EFFECTS;
@@ -754,8 +732,8 @@ void particle_system::upload(sdl_backend& backend, SDL_GPUCopyPass* pass)
     m_uploads.flush(backend, pass);
 }
 
-void particle_system::simulate(sdl_backend&          backend,
-                               SDL_GPUCommandBuffer* cmd_buf)
+void particle_system::simulate(vulkan_backend&    backend,
+                               vk_command_buffer* cmd_buf)
 {
     if (!m_active)
         return;
@@ -770,7 +748,7 @@ void particle_system::simulate(sdl_backend&          backend,
 
     // ---- Reset the pool, once. -------------------------------------------
     if (!m_initialized) {
-        SDL_GPUComputePass* pass =
+        vk_compute_pass* pass =
             begin_pass(backend, cmd_buf,
                        {m_dead_list.get(), m_flags.get(), m_counters.get(),
                         m_light_accum.get()});
@@ -788,7 +766,7 @@ void particle_system::simulate(sdl_backend&          backend,
 
     // ---- Kickoff: this frame's counts and dispatch sizes. -----------------
     {
-        SDL_GPUComputePass* pass =
+        vk_compute_pass* pass =
             begin_pass(backend, cmd_buf, {m_counters.get(), m_args.get()});
         backend.bind_compute_pipeline(pass, kernel(kernel_id::kickoff));
         backend.dispatch_compute(pass, 1, 1, 1);
@@ -798,7 +776,7 @@ void particle_system::simulate(sdl_backend&          backend,
 
     // ---- Emit: the spawn batches, then last frame's sub-emitter events. ---
     if (m_frame.counts.y > 0) {
-        SDL_GPUComputePass* pass = begin_pass(
+        vk_compute_pass* pass = begin_pass(
             backend, cmd_buf, {m_particles.get(), m_alive_list.get()});
         backend.bind_compute_pipeline(pass, kernel(kernel_id::emit));
         bind_read(backend, pass,
@@ -810,7 +788,7 @@ void particle_system::simulate(sdl_backend&          backend,
         ++passes;
     }
     {
-        SDL_GPUComputePass* pass = begin_pass(
+        vk_compute_pass* pass = begin_pass(
             backend, cmd_buf, {m_particles.get(), m_alive_list.get()});
         backend.bind_compute_pipeline(pass, kernel(kernel_id::emit_events));
         bind_read(backend, pass,
@@ -824,12 +802,12 @@ void particle_system::simulate(sdl_backend&          backend,
 
     // ---- Simulate. ------------------------------------------------------------
     {
-        SDL_GPUComputePass* pass =
+        vk_compute_pass* pass =
             begin_pass(backend, cmd_buf,
                        {m_particles.get(), m_render.get(), m_flags.get(),
                         m_light_accum.get(), m_view.smoke.brush});
         backend.bind_compute_pipeline(pass, kernel(kernel_id::simulate));
-        const SDL_GPUTextureSamplerBinding gbuffer[] = {
+        const gpu_texture_sampler_binding gbuffer[] = {
             {m_view.depth, m_view.point_sampler},
             {m_view.normal, m_view.point_sampler},
             {m_view.material, m_view.point_sampler},
@@ -849,7 +827,7 @@ void particle_system::simulate(sdl_backend&          backend,
     if (m_resolve_light) {
         backend.push_compute_uniform_data(cmd_buf, 0, &m_resolve,
                                           sizeof(m_resolve));
-        SDL_GPUComputePass* pass =
+        vk_compute_pass* pass =
             begin_pass(backend, cmd_buf, {m_light_accum.get()},
                        {m_light_textures[0].get(), m_light_textures[1].get(),
                         m_light_textures[2].get()});
@@ -865,7 +843,7 @@ void particle_system::simulate(sdl_backend&          backend,
 
     // ---- Scan: every list, in slot order. --------------------------------
     {
-        SDL_GPUComputePass* pass =
+        vk_compute_pass* pass =
             begin_pass(backend, cmd_buf, {m_block_sums.get()});
         backend.bind_compute_pipeline(pass, kernel(kernel_id::scan_reduce));
         bind_read(backend, pass, {m_flags.get()});
@@ -873,7 +851,7 @@ void particle_system::simulate(sdl_backend&          backend,
         backend.end_compute_pass(pass);
     }
     {
-        SDL_GPUComputePass* pass =
+        vk_compute_pass* pass =
             begin_pass(backend, cmd_buf,
                        {m_block_sums.get(), m_counters.get(), m_args.get()});
         backend.bind_compute_pipeline(pass, kernel(kernel_id::scan_blocks));
@@ -881,7 +859,7 @@ void particle_system::simulate(sdl_backend&          backend,
         backend.end_compute_pass(pass);
     }
     {
-        SDL_GPUComputePass* pass =
+        vk_compute_pass* pass =
             begin_pass(backend, cmd_buf,
                        {m_flags.get(), m_alive_list.get(), m_dead_list.get(),
                         m_draw_lists.get(), m_sort_keys.get(), m_events.get()});
@@ -897,8 +875,8 @@ void particle_system::simulate(sdl_backend&          backend,
         dispatch_sort(backend, cmd_buf);
 }
 
-void particle_system::dispatch_sort(sdl_backend&          backend,
-                                    SDL_GPUCommandBuffer* cmd_buf)
+void particle_system::dispatch_sort(vulkan_backend&    backend,
+                                    vk_command_buffer* cmd_buf)
 {
     const uint32_t n   = m_sort_capacity;
     const auto     run = [&](kernel_id id, uint32_t k, uint32_t j,
@@ -906,7 +884,7 @@ void particle_system::dispatch_sort(sdl_backend&          backend,
         const particle_sort_constants constants{k, j, n, 0u};
         backend.push_compute_uniform_data(cmd_buf, 0, &constants,
                                           sizeof(constants));
-        SDL_GPUComputePass* pass =
+        vk_compute_pass* pass =
             begin_pass(backend, cmd_buf, {m_sort_keys.get()});
         backend.bind_compute_pipeline(
             pass, m_kernels[static_cast<uint32_t>(id)].pipeline.get());

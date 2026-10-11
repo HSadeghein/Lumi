@@ -55,7 +55,9 @@ enum class effect_field_type : uint32_t {
 
 // One authored field of particle_effect: its file name (also its label in
 // the editor), where it is, which editor section it sits in, and a line of
-// help shown as its tooltip.
+// help shown as its tooltip. Compare groups with strcmp, not by pointer: each
+// field holds its own copy of the literal, and only string pooling (/GF, so
+// Release only) makes equal ones share an address.
 struct particle_effect_field {
     const char*        name       = "";
     effect_field_type  type       = effect_field_type::f32;

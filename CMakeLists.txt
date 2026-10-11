@@ -3,7 +3,7 @@ project(TestSDL LANGUAGES CXX C)
 
 include(FetchContent)
 
-set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # clangd and other editor tooling read compile_commands.json. .vscode/settings.json
@@ -11,18 +11,20 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # configure produces it as well, so the tooling does not depend on a gitignored file.
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-find_package(Vulkan REQUIRED)
+# The renderer is Vulkan 1.3 on vulkan-hpp's RAII layer. Everything comes from
+# the Vulkan SDK (VULKAN_SDK): the headers, VMA (Include/vma) and DXC, which
+# compiles the HLSL shaders to SPIR-V at runtime. The loader itself is not
+# linked: SDL loads it and hands vulkan-hpp vkGetInstanceProcAddr.
+find_package(Vulkan REQUIRED COMPONENTS dxc)
 
 # -----------------------------------------------------------------------------
-# Prebuilt dependencies: SDL3 and SDL_shadercross.
+# Prebuilt dependency: SDL3 (window, input, paths, the Vulkan surface).
 #
-# These are configured, built and installed once into third_party/ by
-# scripts/build_deps.ps1, and consumed here with find_package. They are not
-# add_subdirectory'd into this project because together they dominate configure
-# time: SDL_shadercross pulls in SPIRV-Cross, SPIRV-Tools and the
-# DirectXShaderCompiler LLVM fork, whose CMakeLists run hundreds of compiler
-# probes, and SDL3's file(GLOB ... CONFIGURE_DEPENDS) made CMake re-run on
-# essentially every build.
+# Configured, built and installed once into third_party/ by
+# scripts/build_deps.ps1, and consumed here with find_package. Not
+# add_subdirectory'd into this project because SDL3's
+# file(GLOB ... CONFIGURE_DEPENDS) made CMake re-run on essentially every
+# build.
 #
 # See deps/CMakeLists.txt for the build side of the split.
 # -----------------------------------------------------------------------------
@@ -40,7 +42,6 @@ if(NOT EXISTS "${LUMI_DEPS_PREFIX}/cmake/SDL3Config.cmake")
 endif()
 
 find_package(SDL3 CONFIG REQUIRED)
-find_package(SDL3_shadercross CONFIG REQUIRED)
 
 FetchContent_Declare(
     stb
@@ -75,17 +76,12 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(entt)
 
-# SDL_shadercross (and the vendored SPIRV-Cross / SPIRV-Tools / DirectXShaderCompiler
-# it needs) is built by the deps project, not here. The options that drive it --
-# SDLSHADERCROSS_VENDORED, SDLSHADERCROSS_DXC, ENABLE_SPIRV_CODEGEN and friends --
-# live in deps/CMakeLists.txt.
-
 # Dear ImGui is vendored as a git submodule (extern/imgui), pinned to a release
 # tag rather than tracking a branch — a UI library has no reason to float to
 # whatever's newest on every `submodule update --remote`. It ships no
 # CMakeLists of its own, so the target is built by hand: core sources plus
 # just the two backends this project actually uses (SDL3 for
-# window/input, SDL_GPU for rendering). imgui_demo.cpp is deliberately
+# window/input, Vulkan for rendering). imgui_demo.cpp is deliberately
 # excluded — nothing here uses the demo window.
 # ImGuizmo draws the editor's transform gizmos on top of ImGui. Pinned to a
 # commit known to build against the vendored ImGui, since it reaches into
@@ -107,12 +103,15 @@ add_library(ImGui STATIC
     extern/imgui/imgui_tables.cpp
     extern/imgui/imgui_widgets.cpp
     extern/imgui/backends/imgui_impl_sdl3.cpp
-    extern/imgui/backends/imgui_impl_sdlgpu3.cpp
+    extern/imgui/backends/imgui_impl_vulkan.cpp
     ${imguizmo_SOURCE_DIR}/src/ImGuizmo.cpp
 )
 target_include_directories(ImGui PUBLIC extern/imgui extern/imgui/backends
                                         ${imguizmo_SOURCE_DIR}/src)
-target_link_libraries(ImGui PUBLIC SDL3::SDL3-static)
+# No Vulkan prototypes anywhere (nothing links the loader): the ImGui backend
+# loads its entry points through ImGui_ImplVulkan_LoadFunctions instead.
+target_compile_definitions(ImGui PUBLIC VK_NO_PROTOTYPES)
+target_link_libraries(ImGui PUBLIC SDL3::SDL3-static Vulkan::Headers)
 
 # -----------------------------------------------------------------------------
 # Engine layers. Each directory is its own library, and a library links only
@@ -123,7 +122,7 @@ target_link_libraries(ImGui PUBLIC SDL3::SDL3-static)
 #   lumi_core    core/, shared/, input/        no SDL, no GPU
 #   lumi_assets  assets/                       core + stb + tinygltf
 #   lumi_sim     sim/                          core + EnTT (+ render_list.hpp)
-#   lumi_render  render/, platform/            core + assets + SDL
+#   lumi_render  render/, platform/            core + assets + SDL + Vulkan
 #   lumi_editor  editor/                       sim + render + ImGui
 #   TestSDL      app/, main.cpp                everything
 #
@@ -136,6 +135,9 @@ add_library(lumi_core STATIC
     src/core/shadow_cascades.cpp
     src/core/particle_effect.cpp
     src/core/smoke_domain.cpp
+    src/core/spirv_reflect.cpp
+    src/core/shader_cache_entry.cpp
+    src/core/profiler.cpp
 )
 target_include_directories(lumi_core PUBLIC src)
 
@@ -181,14 +183,38 @@ add_library(lumi_render STATIC
     src/render/frame_state.cpp
     src/render/gbuffer.cpp
     src/render/upload_arena.cpp
-    src/render/gpu_upload.cpp
-    src/render/sdl_backend.cpp
     src/render/imgui_overlay.cpp
     src/render/screenshot.cpp
     src/render/shadow_map.cpp
     src/render/particle_system.cpp
     src/render/smoke_system.cpp
+    src/render/vk_device.cpp
+    src/render/vk_resources.cpp
+    src/render/vk_pipelines.cpp
+    src/render/vk_commands.cpp
+    src/render/vk_shader_compiler.cpp
+    src/render/vk_mem_alloc.cpp
 )
+# vulkan-hpp without exceptions: every vk::raii factory returns
+# std::expected<handle, vk::Result> (C++23), and an out-of-date swapchain is a
+# result to handle, not an error. Set for the whole target so every file that
+# includes vulkan-hpp agrees.
+target_compile_definitions(lumi_render PUBLIC VK_NO_PROTOTYPES)
+target_compile_definitions(lumi_render PRIVATE
+    VULKAN_HPP_NO_EXCEPTIONS
+    VULKAN_HPP_USE_STD_EXPECTED
+    VULKAN_HPP_HANDLE_ERROR_OUT_OF_DATE_AS_SUCCESS
+    VULKAN_HPP_DISPATCH_LOADER_DYNAMIC=1
+    # vk::raii::Context takes SDL's vkGetInstanceProcAddr rather than
+    # loading vulkan-1.dll itself.
+    VULKAN_HPP_ENABLE_DYNAMIC_LOADER_TOOL=0
+    VULKAN_HPP_NO_SMART_HANDLE
+    # vk:: structs as aggregates, so they take designated initializers.
+    VULKAN_HPP_NO_CONSTRUCTORS)
+# VMA's implementation is compiled once, in its own file, without the
+# precompiled header (which already includes vk_mem_alloc.h without it).
+set_source_files_properties(src/render/vk_mem_alloc.cpp
+    PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 # Shader hot reload (press Y) recompiles from the source tree, so an edit takes
 # effect without a rebuild re-staging the files. The platform layer falls back
 # to the staged copies next to the executable when these directories are
@@ -199,7 +225,8 @@ target_compile_definitions(lumi_render PRIVATE
     LUMI_PREFAB_SOURCE_DIR="${CMAKE_SOURCE_DIR}/assets/prefabs"
     LUMI_PARTICLE_SOURCE_DIR="${CMAKE_SOURCE_DIR}/assets/particles")
 target_link_libraries(lumi_render PUBLIC lumi_core lumi_assets SDL3::SDL3-static
-                                         SDL3_shadercross::SDL3_shadercross ImGui)
+                                         Vulkan::Headers ImGui
+                                  PRIVATE Vulkan::dxc_lib)
 
 add_library(lumi_editor STATIC
     src/editor/light_editor.cpp
@@ -207,6 +234,7 @@ add_library(lumi_editor STATIC
     src/editor/scene_editor.cpp
     src/editor/play_mode.cpp
     src/editor/particle_editor.cpp
+    src/editor/profiler_panel.cpp
 )
 target_link_libraries(lumi_editor PUBLIC lumi_sim lumi_render ImGui)
 
@@ -215,8 +243,11 @@ target_link_libraries(lumi_editor PUBLIC lumi_sim lumi_render ImGui)
 # edit to it rebuild the whole target.
 target_precompile_headers(lumi_sim PRIVATE
     <vector> <cstdint> <entt/entity/registry.hpp>)
+# vulkan_raii.hpp alone is several seconds per file; precompiled, every
+# render file can include it for free.
 target_precompile_headers(lumi_render PRIVATE
-    <vector> <string> <cstdint> <SDL3/SDL.h>)
+    <vector> <string> <cstdint> <SDL3/SDL.h> <vulkan/vulkan_raii.hpp>
+    <vma/vk_mem_alloc.h>)
 
 add_executable(TestSDL
     src/main.cpp
@@ -256,6 +287,7 @@ add_executable(lumi_tests
     tests/test_shadow_cascades.cpp
     tests/test_particles.cpp
     tests/test_smoke.cpp
+    tests/test_gpu_core.cpp
 )
 target_include_directories(lumi_tests PRIVATE ${doctest_SOURCE_DIR}/doctest tests)
 # Include the real <tuple>/<string> instead of doctest forward-declaring std
@@ -275,7 +307,7 @@ if(Python3_Interpreter_FOUND)
              WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 endif()
 
-# Models/textures are loaded relative to the executable (sdl_backend::get_base_path),
+# Models/textures are loaded relative to the executable (platform get_base_path),
 # so the art tree is staged next to it rather than being read out of the source dir.
 add_custom_command(TARGET TestSDL POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
@@ -286,7 +318,9 @@ add_custom_command(TARGET TestSDL POST_BUILD
 )
 
 # Shader source is compiled at runtime from assets/shaders, so the .hlsl files
-# are staged where sdl_backend::get_shader_dir() looks for them.
+# are staged where get_shader_dir() (platform/platform.hpp) looks for them.
+# Their compiled SPIR-V is cached in shader_cache/ next to the executable
+# (get_shader_cache_dir), outside the source tree.
 add_custom_command(TARGET TestSDL POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_SOURCE_DIR}/assets/shaders"
@@ -314,8 +348,8 @@ add_custom_command(TARGET TestSDL POST_BUILD
 )
 
 # Those shaders #include the shared CPU/GPU headers (src/shared), so they are
-# staged where sdl_backend::get_shader_include_dir() looks for them and handed
-# to the HLSL compiler as its include directory.
+# staged where get_shader_include_dir() looks for them and handed to the HLSL
+# compiler as its include directory.
 add_custom_command(TARGET TestSDL POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_SOURCE_DIR}/src/shared"
@@ -325,18 +359,15 @@ add_custom_command(TARGET TestSDL POST_BUILD
 )
 
 if(WIN32)
-    # Ensure runtime uses the vendored DXC built with SPIR-V codegen support.
-    # scripts/build_deps.ps1 installs it into the deps prefix's bin/ directory
-    # along with the rest of the prebuilt dependency tree.
-    set(DXC_RUNTIME_BIN_DIR "${LUMI_DEPS_PREFIX}/bin")
+    # The shader compiler is the Vulkan SDK's DXC, loaded at runtime from
+    # dxcompiler.dll next to the executable (Ninja does not copy imported
+    # DLLs the way MSBuild does). SPIR-V needs no dxil.dll.
+    get_filename_component(DXC_RUNTIME_BIN_DIR "${Vulkan_dxc_EXECUTABLE}" DIRECTORY)
     add_custom_command(TARGET TestSDL POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${DXC_RUNTIME_BIN_DIR}/dxcompiler.dll"
             "$<TARGET_FILE_DIR:TestSDL>/dxcompiler.dll"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${DXC_RUNTIME_BIN_DIR}/dxil.dll"
-            "$<TARGET_FILE_DIR:TestSDL>/dxil.dll"
-        COMMENT "Copying vendored DXC runtime DLLs (dxcompiler/dxil) next to TestSDL.exe"
+        COMMENT "Copying the Vulkan SDK's dxcompiler.dll next to TestSDL.exe"
         VERBATIM
     )
 endif()

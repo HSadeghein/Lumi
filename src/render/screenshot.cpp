@@ -4,23 +4,27 @@
 #include <utility>
 #include <vector>
 
+#include <SDL3/SDL.h>
+
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb_image_write.h>
+
+#include "render/gpu_resource.hpp"
 
 namespace lumi {
 
 namespace {
 
 // Whether `format` stores blue first, and whether this file can read it at all.
-bool rgba8_layout(SDL_GPUTextureFormat format, bool& bgra)
+bool rgba8_layout(VkFormat format, bool& bgra)
 {
     switch (format) {
-        case SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM:
-        case SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB:
+        case VK_FORMAT_R8G8B8A8_UNORM:
+        case VK_FORMAT_R8G8B8A8_SRGB:
             bgra = false;
             return true;
-        case SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM:
-        case SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB:
+        case VK_FORMAT_B8G8R8A8_UNORM:
+        case VK_FORMAT_B8G8R8A8_SRGB:
             bgra = true;
             return true;
         default:
@@ -30,65 +34,44 @@ bool rgba8_layout(SDL_GPUTextureFormat format, bool& bgra)
 
 }  // namespace
 
-bool submit_and_save_png(SDL_GPUDevice* device, SDL_GPUCommandBuffer* cmd_buf,
-                         SDL_GPUTexture* texture, SDL_GPUTextureFormat format,
-                         uint32_t width, uint32_t height,
-                         const std::string& path)
+bool submit_and_save_png(vulkan_backend& backend, vk_command_buffer* cmd,
+                         vk_texture* texture, VkFormat format, uint32_t width,
+                         uint32_t height, const std::string& path)
 {
     bool bgra = false;
     if (!rgba8_layout(format, bgra)) {
         SDL_Log("screenshot: unsupported texture format %d",
                 static_cast<int>(format));
-        SDL_CancelGPUCommandBuffer(cmd_buf);
+        backend.cancel_command_buffer(cmd);
         return false;
     }
 
-    const uint32_t row_bytes = width * 4;
-    const uint32_t size      = row_bytes * height;
-
-    SDL_GPUTransferBufferCreateInfo transfer_info{};
-    transfer_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
-    transfer_info.size  = size;
-    SDL_GPUTransferBuffer* transfer =
-        SDL_CreateGPUTransferBuffer(device, &transfer_info);
-    if (!transfer) {
-        SDL_Log("screenshot: create transfer buffer failed: %s",
-                SDL_GetError());
-        SDL_CancelGPUCommandBuffer(cmd_buf);
+    const uint32_t            row_bytes = width * 4;
+    const uint32_t            size      = row_bytes * height;
+    const gpu_transfer_buffer download(
+        backend.device(),
+        backend.create_transfer_buffer(gpu_transfer_usage::download, size));
+    if (!download) {
+        SDL_Log("screenshot: create readback buffer failed");
+        backend.cancel_command_buffer(cmd);
         return false;
     }
 
-    SDL_GPUCopyPass*     copy_pass = SDL_BeginGPUCopyPass(cmd_buf);
-    SDL_GPUTextureRegion source{};
-    source.texture = texture;
-    source.w       = width;
-    source.h       = height;
-    source.d       = 1;
-    SDL_GPUTextureTransferInfo destination{};
-    destination.transfer_buffer = transfer;
-    SDL_DownloadFromGPUTexture(copy_pass, &source, &destination);
-    SDL_EndGPUCopyPass(copy_pass);
-
-    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd_buf);
-    if (!fence) {
-        SDL_Log("screenshot: submit failed: %s", SDL_GetError());
-        SDL_ReleaseGPUTransferBuffer(device, transfer);
+    vk_copy_pass* copy_pass = backend.begin_copy_pass(cmd);
+    backend.download_from_texture(copy_pass, texture, download.get());
+    backend.end_copy_pass(copy_pass);
+    if (!backend.submit_command_buffer_and_wait(cmd)) {
+        SDL_Log("screenshot: submit failed");
         return false;
     }
-    SDL_WaitForGPUFences(device, true, &fence, 1);
-    SDL_ReleaseGPUFence(device, fence);
 
-    std::vector<uint8_t> pixels(size);
-    const auto*          mapped = static_cast<const uint8_t*>(
-        SDL_MapGPUTransferBuffer(device, transfer, false));
-    if (mapped)
-        std::memcpy(pixels.data(), mapped, size);
-    SDL_UnmapGPUTransferBuffer(device, transfer);
-    SDL_ReleaseGPUTransferBuffer(device, transfer);
+    const auto* mapped = static_cast<const uint8_t*>(
+        backend.map_transfer_buffer(download.get(), false));
     if (!mapped) {
-        SDL_Log("screenshot: map failed: %s", SDL_GetError());
+        SDL_Log("screenshot: readback buffer is not mapped");
         return false;
     }
+    std::vector<uint8_t> pixels(mapped, mapped + size);
 
     // PNG wants RGBA; the swapchain is often BGRA. Alpha is forced opaque: the
     // composite pass writes no meaningful alpha, and a viewer would show a

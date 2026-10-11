@@ -26,42 +26,34 @@
 #include "sky.h"
 #include "smoke_volume.h"
 
-Texture2D<float4> AlbedoTexture : register(t0, space2);
-SamplerState AlbedoSampler : register(s0, space2);
-Texture2D<float4> EmissiveTexture : register(t1, space2);
-SamplerState EmissiveSampler : register(s1, space2);
-Texture2D<float> MaterialTexture : register(t2, space2);
-SamplerState MaterialSampler : register(s2, space2);
-Texture2D<float4> NormalTexture : register(t3, space2);
-SamplerState NormalSampler : register(s3, space2);
-Texture2D<float> DepthTexture : register(t4, space2);
-SamplerState DepthSampler : register(s4, space2);
+LUMI_FRAGMENT_TEXTURE2D(float4, AlbedoTexture, AlbedoSampler, 0);
+LUMI_FRAGMENT_TEXTURE2D(float4, EmissiveTexture, EmissiveSampler, 1);
+LUMI_FRAGMENT_TEXTURE2D(float, MaterialTexture, MaterialSampler, 2);
+LUMI_FRAGMENT_TEXTURE2D(float4, NormalTexture, NormalSampler, 3);
+LUMI_FRAGMENT_TEXTURE2D(float, DepthTexture, DepthSampler, 4);
 // The sun's shadow atlas, read through a comparison sampler: each lookup
 // returns the filtered fraction of texels the point is in front of.
-Texture2D<float> ShadowTexture : register(t5, space2);
-SamplerComparisonState ShadowSampler : register(s5, space2);
+LUMI_FRAGMENT_SHADOW_TEXTURE2D(float, ShadowTexture, ShadowSampler, 5);
 
 // The particle light volume (particle_light.h): one L1 spherical harmonic
 // atlas per colour channel, each read through its own linear sampler.
-Texture2D<float4> ParticleLightR : register(t6, space2);
-SamplerState ParticleLightSamplerR : register(s6, space2);
-Texture2D<float4> ParticleLightG : register(t7, space2);
-SamplerState ParticleLightSamplerG : register(s7, space2);
-Texture2D<float4> ParticleLightB : register(t8, space2);
-SamplerState ParticleLightSamplerB : register(s8, space2);
+LUMI_FRAGMENT_TEXTURE2D(float4, ParticleLightR, ParticleLightSamplerR, 6);
+LUMI_FRAGMENT_TEXTURE2D(float4, ParticleLightG, ParticleLightSamplerG, 7);
+LUMI_FRAGMENT_TEXTURE2D(float4, ParticleLightB, ParticleLightSamplerB, 8);
 
 // The volumetric smoke's light environment (smoke_volume.h): its
 // transmittance towards the sun and its sky occlusion, per cell.
-Texture3D<float4> SmokeEnv : register(t9, space2);
-SamplerState SmokeEnvSampler : register(s9, space2);
+LUMI_FRAGMENT_TEXTURE3D(float4, SmokeEnv, SmokeEnvSampler, 9);
 
-// Storage buffer slot 0, which SDL_GPU numbers after the ten samplers above.
-LUMI_FRAGMENT_STRUCTURED_BUFFER(gpu_light, Lights, 10);
+// Storage buffer slot 0 of bind_fragment_storage_buffers, numbered after the
+// ten samplers above (shader_shared.h).
+LUMI_FRAGMENT_STRUCTURED_BUFFER(gpu_light, Lights, 0);
 
 LUMI_FRAGMENT_CONSTANT_BUFFER(composite_constants, Composite, 0);
 LUMI_FRAGMENT_CONSTANT_BUFFER(pixel_art_constants, PixelArt, 1);
 LUMI_FRAGMENT_CONSTANT_BUFFER(shadow_constants, Shadow, 2);
 LUMI_FRAGMENT_CONSTANT_BUFFER(particle_light_constants, ParticleLight, 3);
+LUMI_FRAGMENT_CONSTANT_BUFFER(smoke_volume_constants, Smoke, 4);
 
 struct VertexOutput
 {
@@ -92,8 +84,9 @@ float3 material_debug_color(uint id)
     return lerp(float3(0.25f, 0.25f, 0.25f), rgb, 0.85f);
 }
 
-// The world-space point this pixel's depth sample lies on. SDL_GPU's clip
-// space is y-up with depth in [0, 1], while uv runs down the screen.
+// The world-space point this pixel's depth sample lies on. Clip space is
+// y-up with depth in [0, 1] (the viewport flips Vulkan's y), while uv runs
+// down the screen.
 float3 world_position(float2 uv, float depth)
 {
     float4 clip = float4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, depth, 1.0f);
@@ -104,9 +97,8 @@ float3 world_position(float2 uv, float depth)
 // The volumetric smoke's light environment at `s`; open air outside it.
 float4 smoke_at(surface s)
 {
-    return smoke_volume_environment(Composite.smoke_origin,
-                                    Composite.smoke_inv_extent, SmokeEnv,
-                                    SmokeEnvSampler, s.position);
+    return smoke_volume_environment(Smoke, SmokeEnv, SmokeEnvSampler,
+                                    s.position);
 }
 
 // Hemisphere ambient arriving at `s`, less what smoke above (or below)
@@ -115,7 +107,7 @@ float3 ambient_light(surface s)
 {
     float  up      = s.normal.y * 0.5f + 0.5f;
     float4 smoke   = smoke_at(s);
-    float  visible = lerp(1.0f, lerp(smoke.z, smoke.y, up), Composite.smoke_inv_extent.w);
+    float  visible = lerp(1.0f, lerp(smoke.z, smoke.y, up), Smoke.medium.y);
     return lerp(Composite.ambient_ground.rgb, Composite.ambient_sky.rgb, up) *
            visible;
 }

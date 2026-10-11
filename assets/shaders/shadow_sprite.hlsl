@@ -17,8 +17,7 @@ LUMI_CONSTANT_BUFFER(shadow_pass_constants, Pass, 0);
 LUMI_CONSTANT_BUFFER(sprite_batch_constants, Batch, 1);
 LUMI_STRUCTURED_BUFFER(sprite_instance, Sprites, 0);
 
-Texture2D<float4> SpriteTexture : register(t0, space2);
-SamplerState SpriteSampler : register(s0, space2);
+LUMI_FRAGMENT_TEXTURE2D(float4, SpriteTexture, SpriteSampler, 0);
 
 // Matches sprite.hlsl: x spans [-0.5, 0.5] around the anchor, y runs from 0
 // (the feet) up to 1.

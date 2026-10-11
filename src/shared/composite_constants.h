@@ -62,13 +62,6 @@ struct composite_constants {
     uint light_count;
     uint pad0;
     uint pad1;
-    // The volumetric smoke's shadow and sky occlusion on surfaces (see
-    // shared/smoke_volume.h): xyz = domain min corner, w = 1 when there is
-    // smoke this frame.
-    float4 smoke_origin;
-    // xyz = 1 / domain extent, w = how much the smoke's sky occlusion
-    // darkens ambient (0..1).
-    float4 smoke_inv_extent;
 };
 
 #endif  // LUMI_COMPOSITE_CONSTANTS_H

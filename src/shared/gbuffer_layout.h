@@ -20,8 +20,8 @@ struct GBufferOutput {
     float4 Normal : SV_Target3;
 };
 
-// The material target is UNORM rather than an integer format because SDL_GPU
-// cannot sample integer textures. id / 255 lands exactly on one of the 256
+// The material target is UNORM rather than an integer format so it can be
+// read through the same float samplers as every other target. id / 255 lands exactly on one of the 256
 // UNORM steps, so the round trip through the target is lossless.
 float encode_material_id(uint id)
 {

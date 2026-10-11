@@ -18,24 +18,50 @@ The alternative is switching to the Clang 22.1.3 (MSVC CLI) kit, which already h
 
 === Prebuilt dependencies (why configure is fast now) ===
 
-SDL3 and SDL_shadercross are NOT configured as part of this project. They live in
-their own CMake project under deps/ and are built + installed once into
-third_party/:
+SDL3 is NOT configured as part of this project. It lives in its own CMake
+project under deps/ and is built + installed once into third_party/:
 
     pwsh -File scripts/build_deps.ps1
 
-That first run takes a few minutes (~1600 build steps, dominated by the vendored
-DirectXShaderCompiler/LLVM fork). After that, configuring this project is ~13s
-instead of minutes, and the per-build re-configure is gone: it used to come from
-SDL3's file(GLOB ... CONFIGURE_DEPENDS), which CMake honours in the build tree too,
-not just at configure time.
+It is built with SDL_VULKAN=ON: the renderer gets its Vulkan surface and the
+loader's vkGetInstanceProcAddr from SDL. (A third_party/ built before the
+Vulkan port has SDL_VULKAN=OFF; SDL_CreateWindow then fails with "Vulkan
+support is either not configured in SDL..." - re-run the script.) The deps
+project used to build SDL_shadercross and its DirectXShaderCompiler/LLVM fork
+too, for the SDL_GPU renderer; that is gone, and extern/SDL_shadercross is no
+longer used by any build. Configuring this project stays fast because SDL3's
+file(GLOB ... CONFIGURE_DEPENDS) is out of the build tree.
+
+=== Vulkan SDK ===
+
+The renderer needs the Vulkan SDK (VULKAN_SDK set; developed against
+1.4.341.1): vulkan-hpp (Include/vulkan/vulkan_raii.hpp), VMA
+(Include/vma/vk_mem_alloc.h), DXC (Include/dxc/dxcapi.h, Lib/dxcompiler.lib,
+Bin/dxcompiler.dll - copied next to TestSDL.exe after every build) and the
+validation layer for --validate. CMake finds it with
+find_package(Vulkan COMPONENTS dxc).
+
+  - vulkan-hpp is configured once, in CMakeLists.txt, for the whole of
+    lumi_render: VULKAN_HPP_NO_EXCEPTIONS + VULKAN_HPP_USE_STD_EXPECTED
+    (factories return std::expected, which is why the project is C++23),
+    VULKAN_HPP_NO_CONSTRUCTORS (designated initializers), and
+    VULKAN_HPP_ENABLE_DYNAMIC_LOADER_TOOL=0 (vk::raii::Context takes SDL's
+    vkGetInstanceProcAddr). VK_NO_PROTOTYPES everywhere: nothing links
+    vulkan-1.lib.
+  - vulkan_raii.hpp is in lumi_render's precompiled header; only the render
+    files that need raw Vulkan include render/vk_internal.hpp. Everything
+    else sees render/gpu.hpp, which only needs the C enums in vulkan_core.h.
+  - VMA's implementation is vk_mem_alloc.cpp, excluded from the PCH.
 
 Layout:
-  third_party/            install prefix (191 MB, ~120 files). Gitignored.
+  third_party/            install prefix. Gitignored.
   deps-build/             build tree for deps/. Gitignored.
   deps/CMakeLists.txt     drives the dependency build. Not part of the main build.
   scripts/build_deps.ps1  configure + build + install wrapper.
                           Options: -Config, -BuildDir, -InstallDir, -Generator.
+  build/shader_cache/     compiled SPIR-V and the Vulkan pipeline cache; safe
+                          to delete (one cold start rebuilds it).
+  build/golden/           reference images for scripts/golden.ps1 (per machine).
 
 Point the project at a prefix somewhere else:
     cmake -S . -B build -DLUMI_DEPS_PREFIX=D:/somewhere/third_party
@@ -46,17 +72,10 @@ Gotchas worth remembering:
     subdirectory's install() rules from the parent's install script, and excludes
     its targets from ALL. That produced a "successful" install with nothing in it.
     deps/CMakeLists.txt deliberately omits it.
-  - LLVM_INSTALL_TOOLCHAIN_ONLY=ON keeps ~1500 intermediate LLVM/Clang static
-    libraries out of the install tree. It is safe here because SDL_shadercross
-    installs dxcompiler.dll/dxil.dll itself, so HLSL -> SPIRV still works at runtime.
-  - The main project copies dxcompiler.dll + dxil.dll from third_party/bin next to
-    TestSDL.exe. Ninja does not auto-copy imported DLLs the way MSBuild does.
-  - SDL_shadercross's real option names have no underscore between SDL and
-    SHADERCROSS: SDLSHADERCROSS_VENDORED, SDLSHADERCROSS_DXC, SDLSHADERCROSS_INSTALL.
-    SDLSHADERCROSS_INSTALL in particular defaults to OFF for a subproject and is
-    what makes SDL3_shadercrossConfig.cmake exist at all.
+  - Ninja does not auto-copy imported DLLs the way MSBuild does, hence the
+    explicit dxcompiler.dll copy step.
   - If you change compiler or generator, delete build/ once. A stale cache can keep
-    resolving SDL3_DIR / SDL3_shadercross_DIR to a previous tree.
+    resolving SDL3_DIR to a previous tree.
   - EnTT, stb and tinygltf are still FetchContent on purpose - they are cheap to
     configure, and installing EnTT is a known footgun: CMake strips
     INTERFACE_INCLUDE_DIRECTORIES from an installed export when the include dir

@@ -29,34 +29,27 @@
 LUMI_CONSTANT_BUFFER(camera_constants, Camera, 0);
 LUMI_CONSTANT_BUFFER(particle_draw_constants, DrawConstants, 1);
 LUMI_CONSTANT_BUFFER(particle_light_constants, Volume, 2);
+LUMI_CONSTANT_BUFFER(smoke_volume_constants, Smoke, 3);
 
 // Vertex samplers: the particle light volume, for lit particles; the
 // volumetric smoke's medium and light environment.
-Texture2D<float4> VolumeR : register(t0, space0);
-SamplerState VolumeSamplerR : register(s0, space0);
-Texture2D<float4> VolumeG : register(t1, space0);
-SamplerState VolumeSamplerG : register(s1, space0);
-Texture2D<float4> VolumeB : register(t2, space0);
-SamplerState VolumeSamplerB : register(s2, space0);
-Texture3D<float4> SmokeMedium : register(t3, space0);
-SamplerState SmokeMediumSampler : register(s3, space0);
-Texture3D<float4> SmokeEnv : register(t4, space0);
-SamplerState SmokeEnvSampler : register(s4, space0);
-LUMI_STRUCTURED_BUFFER(gpu_particle_render, Render, 5);
-LUMI_STRUCTURED_BUFFER(gpu_effect_params, Effects, 6);
-LUMI_STRUCTURED_BUFFER(uint, DrawList, 7);
-LUMI_STRUCTURED_BUFFER(uint2, SortKeys, 8);
-LUMI_STRUCTURED_BUFFER(gpu_light, Lights, 9);
+LUMI_TEXTURE2D(float4, VolumeR, VolumeSamplerR, 0);
+LUMI_TEXTURE2D(float4, VolumeG, VolumeSamplerG, 1);
+LUMI_TEXTURE2D(float4, VolumeB, VolumeSamplerB, 2);
+LUMI_TEXTURE3D(float4, SmokeMedium, SmokeMediumSampler, 3);
+LUMI_TEXTURE3D(float4, SmokeEnv, SmokeEnvSampler, 4);
+LUMI_STRUCTURED_BUFFER(gpu_particle_render, Render, 0);
+LUMI_STRUCTURED_BUFFER(gpu_effect_params, Effects, 1);
+LUMI_STRUCTURED_BUFFER(uint, DrawList, 2);
+LUMI_STRUCTURED_BUFFER(uint2, SortKeys, 3);
+LUMI_STRUCTURED_BUFFER(gpu_light, Lights, 4);
 
 // The particle atlas twice, filtered and nearest-neighbour (for
 // pixel-snapped effects), then the G-buffer depth for soft particles.
 LUMI_FRAGMENT_CONSTANT_BUFFER(particle_draw_constants, FragmentConstants, 0);
-Texture2D<float4> Atlas : register(t0, space2);
-SamplerState AtlasSampler : register(s0, space2);
-Texture2D<float4> AtlasPoint : register(t1, space2);
-SamplerState AtlasPointSampler : register(s1, space2);
-Texture2D<float> SceneDepth : register(t2, space2);
-SamplerState SceneDepthSampler : register(s2, space2);
+LUMI_FRAGMENT_TEXTURE2D(float4, Atlas, AtlasSampler, 0);
+LUMI_FRAGMENT_TEXTURE2D(float4, AtlasPoint, AtlasPointSampler, 1);
+LUMI_FRAGMENT_TEXTURE2D(float, SceneDepth, SceneDepthSampler, 2);
 
 // Every fragment stage reads every member: SDL_GPU's D3D12 path links the
 // stages by their interpolant layout, so an output one stage drops makes the
@@ -89,8 +82,7 @@ float3 particle_lighting(float3 p)
     s.normal        = float3(0.0f, 0.0f, 1.0f);
     s.ignore_normal = true;
 
-    float4 smoke = smoke_volume_environment(DrawConstants.smoke_origin, DrawConstants.smoke_inv_extent,
-                                            SmokeEnv, SmokeEnvSampler, p);
+    float4 smoke = smoke_volume_environment(Smoke, SmokeEnv, SmokeEnvSampler, p);
     float3 light = lerp(DrawConstants.ambient_ground.rgb * smoke.z, DrawConstants.ambient_sky.rgb * smoke.y, 0.75f) +
                    DrawConstants.sun_color.rgb * smoke.x;
     for (uint i = 0u; i < DrawConstants.list.y; ++i)
@@ -135,13 +127,11 @@ VertexOutput vertex_main(uint vertex_id : SV_VertexID,
 
     // Seen through the smoke in front of it: the smoke is already in the
     // scene target, so fading the particle by it is what puts it inside.
-    if (e.kind.y != PARTICLE_BLEND_SOLID && DrawConstants.smoke_origin.w > 0.0f) {
-        float3 to_camera = DrawConstants.smoke_view.w > 0.5f
-                               ? normalize(Camera.eye_position.xyz - position)
-                               : DrawConstants.smoke_view.xyz;
-        output.Color.a *= smoke_volume_view_transmittance(
-            DrawConstants.smoke_origin, DrawConstants.smoke_inv_extent,
-            DrawConstants.smoke_inv_extent.w, SmokeMedium, SmokeMediumSampler, position, to_camera);
+    if (e.kind.y != PARTICLE_BLEND_SOLID && Smoke.origin.w > 0.0f) {
+        float3 to_camera = Smoke.view.w > 0.5f ? normalize(Camera.eye_position.xyz - position)
+                                               : Smoke.view.xyz;
+        output.Color.a *= smoke_volume_view_transmittance(Smoke, SmokeMedium, SmokeMediumSampler,
+                                                          position, to_camera);
     }
     return output;
 }

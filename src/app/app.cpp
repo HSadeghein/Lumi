@@ -78,9 +78,28 @@ struct bench_totals {
     double            frame_seconds   = 0.0;
 };
 
+// Lays this frame's system timings out as CPU zones under Simulate, one
+// after another from where it began, each the length of all its steps
+// together. Not where each step really ran - the steps interleave - but the
+// right length, which is what the profiler compares.
+void add_system_zones(lumi::profiler& prof, const lumi::sim_timings& timings,
+                      double simulate_begin_ms)
+{
+    const auto schedule = lumi::sim_schedule();
+    double     at       = simulate_begin_ms;
+    for (size_t i = 0; i < schedule.size(); ++i) {
+        const double ms = timings.seconds[i] * 1000.0;
+        prof.add_zone(schedule[i].name, 1, at, at + ms);
+        at += ms;
+    }
+}
+
 // Prints one JSON object on one line on stdout, so a script can parse it
-// without caring about the log lines around it (those go to stderr).
-void print_bench(const bench_totals& bench, uint32_t frames)
+// without caring about the log lines around it (those go to stderr). GPU
+// pass times are averages over the profiler's history - the run's last
+// PROFILER_HISTORY frames.
+void print_bench(const bench_totals& bench, uint32_t frames,
+                 const lumi::profiler& prof)
 {
     const double to_ms = 1000.0 / frames;
     std::printf(
@@ -97,6 +116,19 @@ void print_bench(const bench_totals& bench, uint32_t frames)
     for (size_t i = 0; i < schedule.size(); ++i)
         std::printf("%s\"%s\":%.5f", i > 0 ? "," : "", schedule[i].name,
                     bench.sim.seconds[i] * per_step);
+    std::printf(
+        "},\"gpu_frame_ms\":%.4f,\"gpu_ms\":{",
+        prof.frame_stats(lumi::profiler_timeline::gpu, lumi::PROFILER_HISTORY)
+            .average);
+    bool first = true;
+    for (uint32_t t = 0; t < prof.track_count(); ++t) {
+        const lumi::profiler_track& track = prof.track(t);
+        if (track.timeline != lumi::profiler_timeline::gpu)
+            continue;
+        std::printf("%s\"%s\":%.4f", first ? "" : ",", track.name,
+                    prof.track_stats(t, lumi::PROFILER_HISTORY).average);
+        first = false;
+    }
     std::printf("}}\n");
     std::fflush(stdout);
 }
@@ -183,9 +215,11 @@ std::optional<app> app::create(const app_options& options)
     // whatever was already built, in reverse order, which is the whole
     // shutdown sequence.
     lumi::window_config window;
-    window.hidden = options.hidden;
-    std::optional<lumi::sdl_backend> backend =
-        lumi::sdl_backend::create(window);
+    window.hidden   = options.hidden;
+    window.validate = options.validate;
+    window.present  = options.present;
+    std::optional<lumi::vulkan_backend> backend =
+        lumi::vulkan_backend::create(window);
     if (!backend)
         return std::nullopt;
 
@@ -221,6 +255,7 @@ std::optional<app> app::create(const app_options& options)
         renderer->smoke().enabled = false;
     if (options.view)
         renderer->gbuffer_view() = *options.view;
+    renderer->screenshot_overlay() = options.screenshot_ui;
 
     SDL_Log("Using GPU driver: %s", backend->get_device_driver());
     return app(options, std::move(*backend), std::move(*overlay),
@@ -228,7 +263,7 @@ std::optional<app> app::create(const app_options& options)
                std::move(*renderer), std::move(world));
 }
 
-app::app(const app_options& options, lumi::sdl_backend&& backend,
+app::app(const app_options& options, lumi::vulkan_backend&& backend,
          lumi::imgui_overlay&& overlay, lumi::assets&& asset_store,
          lumi::render_resources&& resources, lumi::renderer&& renderer,
          lumi::world&& world)
@@ -242,7 +277,9 @@ app::app(const app_options& options, lumi::sdl_backend&& backend,
       m_particle_editor(lumi::get_particle_dir()),
       m_play_mode(!starts_in_edit_mode(options)),
       m_world(std::move(world))
-{}
+{
+    m_profiler_panel.set_window_open(options.profiler);
+}
 
 void app::pump_events()
 {
@@ -328,7 +365,25 @@ void app::draw_tools(lumi::camera& cam)
             m_renderer.clear_particles();
         m_overlay.end_tab();
     }
+    if (m_overlay.begin_tab("Profiler")) {
+        m_profiler_panel.draw_tab(m_profiler, gpu_info());
+        m_overlay.end_tab();
+    }
     m_overlay.end_tools();
+}
+
+lumi::profiler_gpu_info app::gpu_info() const
+{
+    lumi::profiler_gpu_info info;
+    info.device            = m_backend.get_device_driver();
+    info.frame             = m_backend.last_frame_stats();
+    info.memory            = m_backend.memory_stats();
+    info.swapchain_images  = m_backend.swapchain_image_count();
+    info.present           = m_backend.current_present_mode();
+    info.shaders_compiled  = m_backend.shaders_compiled();
+    info.shaders_cached    = m_backend.shaders_cached();
+    info.validation_errors = m_backend.validation_error_count();
+    return info;
 }
 
 int app::run()
@@ -368,6 +423,7 @@ int app::run()
 
     while (m_running) {
         const auto frame_start = bench_clock::now();
+        m_profiler.begin_frame();
         ++frames;
         const bool last_frame =
             m_options.frame_limit > 0 && frames >= m_options.frame_limit;
@@ -380,7 +436,10 @@ int app::run()
             m_options.fixed_frame ? FIXED_DELTA_SECONDS : measured_seconds;
         accumulator += frame_delta_seconds;
 
-        pump_events();
+        {
+            const lumi::profiler_scope zone(m_profiler, "Events");
+            pump_events();
+        }
 
         // A copy rather than editing m_input directly: the free camera still
         // needs move_left/move_right (it doubles them as strafe) and the real
@@ -407,6 +466,11 @@ int app::run()
             m_synced_particle_effects = m_assets.particle_effects_version();
         }
 
+        // Every system of every step is timed: the profiler shows each one
+        // as a zone under Simulate, and --bench sums them.
+        lumi::sim_timings step_timings{};
+        const double      simulate_begin = m_profiler.elapsed_ms();
+        m_profiler.begin_zone("Simulate");
         int steps = 0;
         while (accumulator >= FIXED_DELTA_SECONDS &&
                steps < MAX_STEPS_PER_FRAME) {
@@ -418,7 +482,7 @@ int app::run()
                 recording.push_back(step_input);
 
             lumi::simulate(m_world, step_input, FIXED_DELTA_SECONDS,
-                           m_options.bench ? &bench.sim : nullptr);
+                           &step_timings);
             // Consumed here rather than per frame so a press is seen by exactly
             // one step: the first one to run after it arrived. Cleared on the
             // copy too, or a frame running two steps would show both the press.
@@ -433,6 +497,11 @@ int app::run()
         // alpha below stays within [0, 1).
         if (accumulator >= FIXED_DELTA_SECONDS)
             accumulator = std::fmod(accumulator, FIXED_DELTA_SECONDS);
+        m_profiler.end_zone();
+        add_system_zones(m_profiler, step_timings, simulate_begin);
+        bench.sim.steps += step_timings.steps;
+        for (size_t i = 0; i < lumi::MAX_SIM_SYSTEMS; ++i)
+            bench.sim.seconds[i] += step_timings.seconds[i];
 
         // The frame's draw data, built from the world rather than by the
         // renderer: it owns no game logic, so anything that can fill a
@@ -441,8 +510,10 @@ int app::run()
         // not a multiple of the fixed step.
         const float alpha         = accumulator / FIXED_DELTA_SECONDS;
         const auto  extract_start = bench_clock::now();
+        m_profiler.begin_zone("Extract");
         lumi::extract_render_list(m_world.registry, m_world.bounds,
                                   m_world.environment, alpha, m_render_list);
+        m_profiler.end_zone();
 
         m_renderer.begin_frame(m_backend, m_overlay, m_render_list.focus,
                                m_input, frame_delta_seconds);
@@ -451,6 +522,7 @@ int app::run()
         // The in-scene overlays come first because they validate the
         // selections the tools window then shows. Lighting is extracted again
         // afterwards to pick up the editors' changes in this same frame.
+        m_profiler.begin_zone("Editor UI");
         lumi::camera& cam        = m_renderer.view_camera();
         const bool    tools_open = m_overlay.tools_visible();
         // The toolbar may switch mode, so it runs before anything reads it
@@ -463,6 +535,9 @@ int app::run()
         m_scene_editor.draw(m_world, cam, m_light_editor.hovering());
         m_prefab_browser.draw(m_world, cam, tools_open);
         draw_tools(cam);
+        m_profiler_panel.draw_window(m_profiler, gpu_info());
+        m_profiler.end_zone();
+        m_profiler.begin_zone("Extract lights + particles");
         lumi::extract_lighting(m_world.registry, m_world.environment, alpha,
                                m_render_list);
 
@@ -483,6 +558,7 @@ int app::run()
         // What the volumetric smoke reacts to: obstacles, blasts, shots.
         lumi::extract_smoke(m_world, alpha, m_render_list);
         lumi::clear_smoke_impulses(m_world);
+        m_profiler.end_zone();
 
         const auto render_start = bench_clock::now();
         bench.extract_seconds += seconds_between(extract_start, render_start);
@@ -491,9 +567,18 @@ int app::run()
             last_frame && !m_options.screenshot_path.empty()
                 ? &m_options.screenshot_path
                 : nullptr;
+        m_profiler.begin_zone("Render");
         if (!m_renderer.draw(m_backend, m_overlay, m_resources, m_assets,
-                             m_render_list, screenshot))
+                             m_render_list, m_profiler, screenshot))
             exit_code = 2;
+        m_profiler.end_zone();
+
+        // Timestamps come back a couple of frames late, once the GPU has
+        // finished the frame that recorded them.
+        lumi::profiler_frame gpu_frame;
+        if (m_backend.take_gpu_frame(gpu_frame))
+            m_profiler.add_gpu_frame(gpu_frame);
+        m_profiler.end_frame();
 
         const auto frame_end = bench_clock::now();
         bench.render_seconds += seconds_between(render_start, frame_end);
@@ -515,7 +600,16 @@ int app::run()
     }
 
     if (m_options.bench && frames > 0)
-        print_bench(bench, frames);
+        print_bench(bench, frames, m_profiler);
+
+    // --validate: a run that broke a Vulkan rule fails, even if it drew the
+    // right picture on this GPU.
+    if (m_options.validate && m_backend.validation_error_count() > 0) {
+        SDL_Log("Vulkan validation reported %u error(s)",
+                m_backend.validation_error_count());
+        if (exit_code == 0)
+            exit_code = 4;
+    }
 
     return exit_code;
 }

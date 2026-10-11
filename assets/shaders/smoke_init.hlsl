@@ -7,13 +7,13 @@
 #include "smoke_constants.h"
 
 LUMI_COMPUTE_CONSTANT_BUFFER(smoke_step_constants, Step, 0);
-[[vk::image_format("rgba16f")]] RWTexture3D<float4> Velocity0 : register(u0, space1);
-[[vk::image_format("rgba16f")]] RWTexture3D<float4> Velocity1 : register(u1, space1);
-[[vk::image_format("rgba16f")]] RWTexture3D<float4> Medium0 : register(u2, space1);
-[[vk::image_format("rgba16f")]] RWTexture3D<float4> Medium1 : register(u3, space1);
-[[vk::image_format("r32f")]] RWTexture3D<float> Pressure0 : register(u4, space1);
-[[vk::image_format("r32f")]] RWTexture3D<float> Pressure1 : register(u5, space1);
-LUMI_COMPUTE_RW_BUFFER(uint, Brush, 6);
+LUMI_COMPUTE_RW_TEXTURE3D(float4, "rgba16f", Velocity0, 0);
+LUMI_COMPUTE_RW_TEXTURE3D(float4, "rgba16f", Velocity1, 1);
+LUMI_COMPUTE_RW_TEXTURE3D(float4, "rgba16f", Medium0, 2);
+LUMI_COMPUTE_RW_TEXTURE3D(float4, "rgba16f", Medium1, 3);
+LUMI_COMPUTE_RW_TEXTURE3D(float, "r32f", Pressure0, 4);
+LUMI_COMPUTE_RW_TEXTURE3D(float, "r32f", Pressure1, 5);
+LUMI_COMPUTE_RW_BUFFER(uint, Brush, 0);
 
 [numthreads(4, 4, 4)]
 void main(uint3 id : SV_DispatchThreadID)

@@ -73,7 +73,7 @@ look like separate flat cards.
 |---|---|---|
 | core | `core/smoke_domain.hpp/.cpp` | Domain placement: snap to cells, the shift between two frames' domains, culling boxes against it, the fade time. Pure math, unit-tested, like `core/shadow_cascades.hpp`. |
 | core | `core/particle_effect.hpp` | `particle_blend::volume`, the `volume.*` effect fields (section 10). |
-| shared | `shared/smoke_constants.h` | Every GPU struct: `smoke_step_constants`, `smoke_light_constants`, `smoke_march_constants`, `gpu_smoke_obstacle`, `gpu_smoke_impulse`, `gpu_smoke_carve`. |
+| shared | `shared/smoke_constants.h` | Every GPU struct: `smoke_step_constants`, `smoke_light_constants`, `smoke_march_constants`, `smoke_volume_constants` (how composite and the particle draws see the smoke, its own uniform block in both), `gpu_smoke_obstacle`, `gpu_smoke_impulse`, `gpu_smoke_carve`. |
 | shared | `shared/smoke_math.h` | Dual-lobe Henyey-Greenstein phase, multiple-scattering octaves, beer-powder, density remap, the bounce update. Compiled by C++ **and** HLSL and unit-tested, like `particle_math.h`. |
 | shared | `shared/smoke_volume.h` | HLSL only: sampling the field with erosion and carving, the sun transmittance lookup used by composite and `particle.hlsl`. |
 | shared | `shared/particle_fields.h` | `apply_force_field`, moved out of `particle_simulate.hlsl` so the smoke forces kernel applies the same fields. |

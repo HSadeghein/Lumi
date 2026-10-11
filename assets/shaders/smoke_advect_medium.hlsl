@@ -16,15 +16,13 @@
 #include "smoke_constants.h"
 
 LUMI_COMPUTE_CONSTANT_BUFFER(smoke_step_constants, Step, 0);
-Texture3D<float4> MediumPrevious : register(t0, space0);
-SamplerState LinearSampler : register(s0, space0);
-Texture3D<float4> Velocity : register(t1, space0);
-SamplerState PointSampler : register(s1, space0);
-LUMI_COMPUTE_BUFFER(uint, ObstacleCells, 2);
-LUMI_COMPUTE_BUFFER(gpu_force_field, Fields, 3);
-LUMI_COMPUTE_BUFFER(gpu_smoke_impulse, Impulses, 4);
-[[vk::image_format("rgba16f")]] RWTexture3D<float4> MediumOut : register(u0, space1);
-LUMI_COMPUTE_RW_BUFFER(uint, Brush, 1);
+LUMI_COMPUTE_TEXTURE3D(float4, MediumPrevious, LinearSampler, 0);
+LUMI_COMPUTE_TEXTURE3D(float4, Velocity, PointSampler, 1);
+LUMI_COMPUTE_BUFFER(uint, ObstacleCells, 0);
+LUMI_COMPUTE_BUFFER(gpu_force_field, Fields, 1);
+LUMI_COMPUTE_BUFFER(gpu_smoke_impulse, Impulses, 2);
+LUMI_COMPUTE_RW_TEXTURE3D(float4, "rgba16f", MediumOut, 0);
+LUMI_COMPUTE_RW_BUFFER(uint, Brush, 0);
 
 #define LUMI_SMOKE_SOLID_ONLY
 #define LUMI_SMOKE_BRUSH

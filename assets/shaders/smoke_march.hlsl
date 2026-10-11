@@ -24,25 +24,18 @@
 #include "smoke_constants.h"
 
 LUMI_COMPUTE_CONSTANT_BUFFER(smoke_march_constants, March, 0);
-Texture2D<float> Depth : register(t0, space0);
-SamplerState DepthSampler : register(s0, space0);
-Texture3D<float4> Medium : register(t1, space0);
-SamplerState MediumSampler : register(s1, space0);
-Texture3D<float4> LightEnv : register(t2, space0);
-SamplerState LightEnvSampler : register(s2, space0);
-Texture3D<float4> Bounce : register(t3, space0);
-SamplerState BounceSampler : register(s3, space0);
-Texture3D<float4> Noise : register(t4, space0);
-SamplerState NoiseSampler : register(s4, space0);
-Texture3D<float> Occupancy : register(t5, space0);
-SamplerState OccupancySampler : register(s5, space0);
-Texture3D<float4> Velocity : register(t6, space0);
-SamplerState VelocitySampler : register(s6, space0);
-LUMI_COMPUTE_BUFFER(gpu_smoke_carve, Carves, 7);
-LUMI_COMPUTE_BUFFER(uint, ObstacleCells, 8);
-LUMI_COMPUTE_BUFFER(gpu_smoke_obstacle, Obstacles, 9);
-[[vk::image_format("rgba16f")]] RWTexture2D<float4> MarchOut : register(u0, space1);
-[[vk::image_format("r32f")]] RWTexture2D<float> MarchDepth : register(u1, space1);
+LUMI_COMPUTE_TEXTURE2D(float, Depth, DepthSampler, 0);
+LUMI_COMPUTE_TEXTURE3D(float4, Medium, MediumSampler, 1);
+LUMI_COMPUTE_TEXTURE3D(float4, LightEnv, LightEnvSampler, 2);
+LUMI_COMPUTE_TEXTURE3D(float4, Bounce, BounceSampler, 3);
+LUMI_COMPUTE_TEXTURE3D(float4, Noise, NoiseSampler, 4);
+LUMI_COMPUTE_TEXTURE3D(float, Occupancy, OccupancySampler, 5);
+LUMI_COMPUTE_TEXTURE3D(float4, Velocity, VelocitySampler, 6);
+LUMI_COMPUTE_BUFFER(gpu_smoke_carve, Carves, 0);
+LUMI_COMPUTE_BUFFER(uint, ObstacleCells, 1);
+LUMI_COMPUTE_BUFFER(gpu_smoke_obstacle, Obstacles, 2);
+LUMI_COMPUTE_RW_TEXTURE2D(float4, "rgba16f", MarchOut, 0);
+LUMI_COMPUTE_RW_TEXTURE2D(float, "r32f", MarchDepth, 1);
 
 #include "smoke_sim.h"
 

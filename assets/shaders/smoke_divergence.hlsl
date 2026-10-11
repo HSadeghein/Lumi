@@ -9,11 +9,10 @@
 #include "smoke_constants.h"
 
 LUMI_COMPUTE_CONSTANT_BUFFER(smoke_step_constants, Step, 0);
-Texture3D<float4> Velocity : register(t0, space0);
-SamplerState PointSampler : register(s0, space0);
-LUMI_COMPUTE_BUFFER(uint, ObstacleCells, 1);
-LUMI_COMPUTE_BUFFER(gpu_smoke_obstacle, Obstacles, 2);
-[[vk::image_format("r32f")]] RWTexture3D<float> Divergence : register(u0, space1);
+LUMI_COMPUTE_TEXTURE3D(float4, Velocity, PointSampler, 0);
+LUMI_COMPUTE_BUFFER(uint, ObstacleCells, 0);
+LUMI_COMPUTE_BUFFER(gpu_smoke_obstacle, Obstacles, 1);
+LUMI_COMPUTE_RW_TEXTURE3D(float, "r32f", Divergence, 0);
 
 #define LUMI_SMOKE_OBSTACLES
 #include "smoke_sim.h"

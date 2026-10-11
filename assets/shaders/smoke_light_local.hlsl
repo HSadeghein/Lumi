@@ -16,17 +16,13 @@
 
 LUMI_COMPUTE_CONSTANT_BUFFER(smoke_light_constants, Light, 0);
 LUMI_COMPUTE_CONSTANT_BUFFER(particle_light_constants, ParticleLight, 1);
-Texture3D<float4> Medium : register(t0, space0);
-SamplerState MediumSampler : register(s0, space0);
-Texture2D<float4> ParticleLightR : register(t1, space0);
-SamplerState ParticleLightSamplerR : register(s1, space0);
-Texture2D<float4> ParticleLightG : register(t2, space0);
-SamplerState ParticleLightSamplerG : register(s2, space0);
-Texture2D<float4> ParticleLightB : register(t3, space0);
-SamplerState ParticleLightSamplerB : register(s3, space0);
-LUMI_COMPUTE_BUFFER(gpu_light, Lights, 4);
-[[vk::image_format("rgba16f")]] RWTexture3D<float4> BounceSource : register(u0, space1);
-[[vk::image_format("rgba16f")]] RWTexture3D<float4> Bounce : register(u1, space1);
+LUMI_COMPUTE_TEXTURE3D(float4, Medium, MediumSampler, 0);
+LUMI_COMPUTE_TEXTURE2D(float4, ParticleLightR, ParticleLightSamplerR, 1);
+LUMI_COMPUTE_TEXTURE2D(float4, ParticleLightG, ParticleLightSamplerG, 2);
+LUMI_COMPUTE_TEXTURE2D(float4, ParticleLightB, ParticleLightSamplerB, 3);
+LUMI_COMPUTE_BUFFER(gpu_light, Lights, 0);
+LUMI_COMPUTE_RW_TEXTURE3D(float4, "rgba16f", BounceSource, 0);
+LUMI_COMPUTE_RW_TEXTURE3D(float4, "rgba16f", Bounce, 1);
 
 float4 medium_at(float3 p)
 {

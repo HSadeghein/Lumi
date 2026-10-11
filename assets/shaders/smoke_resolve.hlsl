@@ -17,12 +17,9 @@
 #include "pixel_art.h"
 #include "smoke_constants.h"
 
-Texture2D<float4> MarchTexture : register(t0, space2);
-SamplerState MarchSampler : register(s0, space2);
-Texture2D<float> MarchDepth : register(t1, space2);
-SamplerState MarchDepthSampler : register(s1, space2);
-Texture2D<float> SceneDepth : register(t2, space2);
-SamplerState SceneDepthSampler : register(s2, space2);
+LUMI_FRAGMENT_TEXTURE2D(float4, MarchTexture, MarchSampler, 0);
+LUMI_FRAGMENT_TEXTURE2D(float, MarchDepth, MarchDepthSampler, 1);
+LUMI_FRAGMENT_TEXTURE2D(float, SceneDepth, SceneDepthSampler, 2);
 
 LUMI_FRAGMENT_CONSTANT_BUFFER(smoke_resolve_constants, Resolve, 0);
 

@@ -4,14 +4,12 @@
     every build.
 
 .DESCRIPTION
-    SDL3 and SDL_shadercross (which drags in SPIRV-Cross, SPIRV-Tools and the
-    DirectXShaderCompiler LLVM fork) are configured and built here, in their own
-    CMake tree, and installed into third_party/.
+    SDL3 (with Vulkan support, for the renderer's surface) is configured and
+    built here, in its own CMake tree, and installed into third_party/.
 
-    The main project then finds them with find_package, so its own configure step
-    never walks their CMakeLists. That is the whole point of the split: those
-    CMakeLists run hundreds of compiler probes, and SDL3's CONFIGURE_DEPENDS glob
-    made CMake re-run on essentially every build.
+    The main project then finds it with find_package, so its own configure step
+    never walks SDL's CMakeLists. That is the whole point of the split: SDL3's
+    CONFIGURE_DEPENDS glob made CMake re-run on essentially every build.
 
     Re-run this after editing deps/CMakeLists.txt or bumping a dependency
     version. Rebuilds are incremental, so a second run is cheap.

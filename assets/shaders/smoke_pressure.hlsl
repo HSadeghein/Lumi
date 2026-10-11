@@ -12,12 +12,10 @@
 #include "smoke_constants.h"
 
 LUMI_COMPUTE_CONSTANT_BUFFER(smoke_step_constants, Step, 0);
-Texture3D<float> PressureIn : register(t0, space0);
-SamplerState PressureSampler : register(s0, space0);
-Texture3D<float> Divergence : register(t1, space0);
-SamplerState DivergenceSampler : register(s1, space0);
-LUMI_COMPUTE_BUFFER(uint, ObstacleCells, 2);
-[[vk::image_format("r32f")]] RWTexture3D<float> PressureOut : register(u0, space1);
+LUMI_COMPUTE_TEXTURE3D(float, PressureIn, PressureSampler, 0);
+LUMI_COMPUTE_TEXTURE3D(float, Divergence, DivergenceSampler, 1);
+LUMI_COMPUTE_BUFFER(uint, ObstacleCells, 0);
+LUMI_COMPUTE_RW_TEXTURE3D(float, "r32f", PressureOut, 0);
 
 #define LUMI_SMOKE_SOLID_ONLY
 #include "smoke_sim.h"

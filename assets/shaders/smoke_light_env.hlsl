@@ -16,11 +16,9 @@
 
 LUMI_COMPUTE_CONSTANT_BUFFER(smoke_light_constants, Light, 0);
 LUMI_COMPUTE_CONSTANT_BUFFER(shadow_constants, Shadow, 1);
-Texture3D<float4> Medium : register(t0, space0);
-SamplerState LinearSampler : register(s0, space0);
-Texture2D<float> ShadowTexture : register(t1, space0);
-SamplerComparisonState ShadowSampler : register(s1, space0);
-[[vk::image_format("rgba16f")]] RWTexture3D<float4> LightEnv : register(u0, space1);
+LUMI_COMPUTE_TEXTURE3D(float4, Medium, LinearSampler, 0);
+LUMI_COMPUTE_SHADOW_TEXTURE2D(float, ShadowTexture, ShadowSampler, 1);
+LUMI_COMPUTE_RW_TEXTURE3D(float4, "rgba16f", LightEnv, 0);
 
 // Density at world point p; nothing outside the domain.
 float density_at(float3 p)

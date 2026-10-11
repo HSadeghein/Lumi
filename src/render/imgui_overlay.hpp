@@ -8,27 +8,27 @@
 #include "assets/assets.hpp"
 #include "render/camera.hpp"
 #include "render/particle_settings.hpp"
-#include "render/sdl_backend.hpp"
 #include "render/shadow_settings.hpp"
 #include "render/smoke_settings.hpp"
 #include "render/tonemap_settings.hpp"
+#include "render/vulkan_backend.hpp"
 #include "shared/pixel_art.h"
 
 namespace lumi {
 
 // Dear ImGui wrapping layer, in the same spirit as render_resources.hpp/
-// gpu_upload.hpp (see the note at the top of sdl_backend.hpp): this file is
-// allowed to call ImGui:: and SDL_* directly so renderer.cpp and app.cpp
+// gpu_upload.hpp (see the note at the top of vulkan_backend.hpp): this file
+// is allowed to call ImGui:: and SDL_* directly so renderer.cpp and app.cpp
 // don't have to.
 //
-// RAII: create() makes the ImGui context and starts its SDL3 and SDL_GPU
+// RAII: create() makes the ImGui context and starts its SDL3 and Vulkan
 // backends; the destructor shuts them down. ImGui's context is global, so at
-// most one overlay may exist at a time. Like sdl_backend it owns global
+// most one overlay may exist at a time. Like vulkan_backend it owns global
 // state rather than a handle, so it writes its own destructor and moves.
 class imgui_overlay {
    public:
     [[nodiscard]] static std::optional<imgui_overlay> create(
-        sdl_backend& backend);
+        vulkan_backend& backend);
 
     imgui_overlay(const imgui_overlay&)            = delete;
     imgui_overlay& operator=(const imgui_overlay&) = delete;
@@ -90,13 +90,14 @@ class imgui_overlay {
     // The free camera's input-capture checkbox.
     void draw_camera(camera& cam);
 
-    // Must run OUTSIDE any render/copy pass (uploads ImGui's vertex/index
-    // data), after all of this frame's UI has been built.
-    void prepare(SDL_GPUCommandBuffer* cmd_buf);
+    // Ends this frame's UI: after all of it has been built, before render().
+    // Also needed on frames that show nothing (hidden runs), so ImGui's
+    // frame keeps advancing.
+    void prepare();
 
-    // Records ImGui's draws into `render_pass`. Call last, so the overlay
-    // ends up on top of the scene.
-    void render(SDL_GPUCommandBuffer* cmd_buf, SDL_GPURenderPass* render_pass);
+    // Records ImGui's draws into `render_pass` (a pass on the swapchain
+    // image). Call last, so the overlay ends up on top of the scene.
+    void render(vk_render_pass* render_pass);
 
    private:
     imgui_overlay() = default;
@@ -107,6 +108,10 @@ class imgui_overlay {
     bool m_owns_context     = false;
     bool m_owns_sdl_backend = false;
     bool m_owns_gpu_backend = false;
+    // The backend's device state, which outlives the overlay (app declares
+    // the backend first); a raw handle, as gpu_resource keeps one.
+    gpu_device* m_device = nullptr;
+    // The backend
     // Starts hidden; survives moves.
     bool m_tools_visible = false;
 };

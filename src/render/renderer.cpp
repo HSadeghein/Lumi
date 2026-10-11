@@ -98,7 +98,7 @@ namespace {
 // The colour targets every geometry pipeline writes, in G-buffer slot order.
 // No blending: each target is overwritten by the nearest surface.
 struct gbuffer_color_targets {
-    SDL_GPUColorTargetDescription descs[GBUFFER_COLOR_TARGET_COUNT]{};
+    gpu_color_target_desc descs[GBUFFER_COLOR_TARGET_COUNT]{};
 
     gbuffer_color_targets()
     {
@@ -112,114 +112,89 @@ struct gbuffer_color_targets {
 // The target formats pipelines bake in. Taken from the owners at build time,
 // so a pipeline never needs to see the owners themselves.
 struct target_formats {
-    SDL_GPUTextureFormat gbuffer_depth = SDL_GPU_TEXTUREFORMAT_INVALID;
-    SDL_GPUTextureFormat shadow_depth  = SDL_GPU_TEXTUREFORMAT_INVALID;
+    VkFormat gbuffer_depth = VK_FORMAT_UNDEFINED;
+    VkFormat shadow_depth  = VK_FORMAT_UNDEFINED;
 };
 
 // Points a geometry pipeline at the G-buffer: its colour targets and its depth
 // format, depth-tested and written. `targets` must outlive the create call.
-void target_gbuffer(SDL_GPUGraphicsPipelineCreateInfo& pipeline_info,
-                    const gbuffer_color_targets&       targets,
-                    const target_formats&              formats)
+void target_gbuffer(gpu_graphics_pipeline_desc&  desc,
+                    const gbuffer_color_targets& targets,
+                    const target_formats&        formats)
 {
-    pipeline_info.target_info.color_target_descriptions = targets.descs;
-    pipeline_info.target_info.num_color_targets    = GBUFFER_COLOR_TARGET_COUNT;
-    pipeline_info.target_info.depth_stencil_format = formats.gbuffer_depth;
-    pipeline_info.target_info.has_depth_stencil_target   = true;
-    pipeline_info.depth_stencil_state.enable_depth_test  = true;
-    pipeline_info.depth_stencil_state.enable_depth_write = true;
-    pipeline_info.depth_stencil_state.compare_op =
-        SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+    desc.color_targets      = targets.descs;
+    desc.color_target_count = GBUFFER_COLOR_TARGET_COUNT;
+    desc.depth_format       = formats.gbuffer_depth;
+    desc.enable_depth_test  = true;
+    desc.enable_depth_write = true;
+    desc.compare_op         = VK_COMPARE_OP_LESS_OR_EQUAL;
 }
 
 // Points a pipeline at the shadow atlas: depth only, tested and written, with
-// the caster bias. Depth clip is off (the struct's default) on purpose: a
+// the caster bias. Depth clip is off (the desc's default) on purpose: a
 // caster nearer the sun than the cascade's near plane is clamped onto it -
 // "pancaked" - and still casts, instead of being cut away.
-void target_shadow_map(SDL_GPUGraphicsPipelineCreateInfo& pipeline_info,
-                       const target_formats&              formats)
+void target_shadow_map(gpu_graphics_pipeline_desc& desc,
+                       const target_formats&       formats)
 {
-    pipeline_info.target_info.num_color_targets          = 0;
-    pipeline_info.target_info.depth_stencil_format       = formats.shadow_depth;
-    pipeline_info.target_info.has_depth_stencil_target   = true;
-    pipeline_info.depth_stencil_state.enable_depth_test  = true;
-    pipeline_info.depth_stencil_state.enable_depth_write = true;
-    pipeline_info.depth_stencil_state.compare_op =
-        SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
-    pipeline_info.rasterizer_state.cull_mode         = SDL_GPU_CULLMODE_NONE;
-    pipeline_info.rasterizer_state.enable_depth_bias = true;
-    pipeline_info.rasterizer_state.depth_bias_constant_factor =
-        SHADOW_CASTER_BIAS_CONSTANT;
-    pipeline_info.rasterizer_state.depth_bias_slope_factor =
-        SHADOW_CASTER_BIAS_SLOPE;
-    pipeline_info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    desc.color_target_count         = 0;
+    desc.depth_format               = formats.shadow_depth;
+    desc.enable_depth_test          = true;
+    desc.enable_depth_write         = true;
+    desc.compare_op                 = VK_COMPARE_OP_LESS_OR_EQUAL;
+    desc.cull_mode                  = VK_CULL_MODE_NONE;
+    desc.enable_depth_bias          = true;
+    desc.depth_bias_constant_factor = SHADOW_CASTER_BIAS_CONSTANT;
+    desc.depth_bias_slope_factor    = SHADOW_CASTER_BIAS_SLOPE;
 }
+
+// The mesh vertex layout plus the instance-rate draw id, shared by the mesh
+// and shadow pipelines. Mirrors mesh_vertex field for field; the loader
+// converts every source file to that layout so this never has to vary per
+// mesh.
+struct mesh_vertex_input {
+    gpu_vertex_buffer_desc buffers[2]{
+        {0, sizeof(mesh_vertex), false},
+        // Draw id: one uint per indirect draw command, stepped once per
+        // instance rather than per vertex so every vertex of a given draw
+        // reads the same id - vertex fetch for instance-rate data is offset
+        // by a draw's first_instance, unlike SV_InstanceID on every backend.
+        {1, sizeof(uint32_t), true},
+    };
+    gpu_vertex_attribute attributes[5]{
+        {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(mesh_vertex, position)},
+        {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(mesh_vertex, normal)},
+        {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(mesh_vertex, uv)},
+        {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(mesh_vertex, color)},
+        {4, 1, VK_FORMAT_R32_UINT, 0},
+    };
+};
 
 // Builds the scene pipeline from stages the caller already compiled. Split out
 // of renderer::create so a shader reload can rebuild it on its own, leaving the
 // buffers and G-buffer alone; the shaders stay owned by the caller, which
 // reuses them across reloads.
-SDL_GPUGraphicsPipeline* create_mesh_pipeline(sdl_backend&          backend,
-                                              const target_formats& targets,
-                                              SDL_GPUShader* vertex_shader,
-                                              SDL_GPUShader* fragment_shader)
+vk_graphics_pipeline* create_mesh_pipeline(vulkan_backend&       backend,
+                                           const target_formats& targets,
+                                           vk_shader*            vertex_shader,
+                                           vk_shader* fragment_shader)
 {
-    SDL_GPUVertexBufferDescription vertex_buffer_descs[2]{};
-    vertex_buffer_descs[0].slot       = 0;
-    vertex_buffer_descs[0].pitch      = sizeof(mesh_vertex);
-    vertex_buffer_descs[0].input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
-    // Draw id: one uint per indirect draw command, stepped once per instance
-    // rather than per vertex so every vertex of a given draw reads the same
-    // id — vertex fetch for instance-rate data is offset by a draw's
-    // first_instance uniformly across backends, unlike SV_InstanceID.
-    vertex_buffer_descs[1].slot       = 1;
-    vertex_buffer_descs[1].pitch      = sizeof(uint32_t);
-    vertex_buffer_descs[1].input_rate = SDL_GPU_VERTEXINPUTRATE_INSTANCE;
-    // instance_step_rate is reserved by SDL and must stay 0; instance-rate
-    // buffers already step once per instance.
-    vertex_buffer_descs[1].instance_step_rate = 0;
-
-    // Mirrors mesh_vertex field for field; the loader converts every source
-    // file to that layout so this never has to vary per mesh.
-    SDL_GPUVertexAttribute attributes[5]{};
-    attributes[0].location    = 0;
-    attributes[0].buffer_slot = 0;
-    attributes[0].format      = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
-    attributes[0].offset      = offsetof(mesh_vertex, position);
-    attributes[1].location    = 1;
-    attributes[1].buffer_slot = 0;
-    attributes[1].format      = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
-    attributes[1].offset      = offsetof(mesh_vertex, normal);
-    attributes[2].location    = 2;
-    attributes[2].buffer_slot = 0;
-    attributes[2].format      = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
-    attributes[2].offset      = offsetof(mesh_vertex, uv);
-    attributes[3].location    = 3;
-    attributes[3].buffer_slot = 0;
-    attributes[3].format      = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4;
-    attributes[3].offset      = offsetof(mesh_vertex, color);
-    attributes[4].location    = 4;
-    attributes[4].buffer_slot = 1;
-    attributes[4].format      = SDL_GPU_VERTEXELEMENTFORMAT_UINT;
-    attributes[4].offset      = 0;
-
+    const mesh_vertex_input     input;
     const gbuffer_color_targets color_targets;
 
-    SDL_GPUGraphicsPipelineCreateInfo pipeline_info{};
-    pipeline_info.vertex_shader   = vertex_shader;
-    pipeline_info.fragment_shader = fragment_shader;
-    pipeline_info.vertex_input_state.vertex_buffer_descriptions =
-        vertex_buffer_descs;
-    pipeline_info.vertex_input_state.num_vertex_buffers    = 2;
-    pipeline_info.vertex_input_state.vertex_attributes     = attributes;
-    pipeline_info.vertex_input_state.num_vertex_attributes = 5;
-    pipeline_info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    gpu_graphics_pipeline_desc desc{};
+    desc.vertex_shader          = vertex_shader;
+    desc.fragment_shader        = fragment_shader;
+    desc.vertex_buffers         = input.buffers;
+    desc.vertex_buffer_count    = 2;
+    desc.vertex_attributes      = input.attributes;
+    desc.vertex_attribute_count = 5;
     // Nothing here depends on winding, and culling would hide geometry from any
     // mesh authored with the other one.
-    pipeline_info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-    target_gbuffer(pipeline_info, color_targets, targets);
-
-    return backend.create_graphics_pipeline(pipeline_info);
+    desc.cull_mode = VK_CULL_MODE_NONE;
+    desc.name      = "mesh";
+    target_gbuffer(desc, color_targets, targets);
+    return backend.create_graphics_pipeline(desc);
 }
 
 // Builds the sprite pipeline. There is no vertex input at all - the quad is
@@ -227,217 +202,185 @@ SDL_GPUGraphicsPipeline* create_mesh_pipeline(sdl_backend&          backend,
 // storage buffer - and no blending, since the fragment stage discards
 // transparent texels. Depth is tested and written like the meshes, so sprites
 // and 3D geometry occlude each other correctly in either draw order.
-SDL_GPUGraphicsPipeline* create_sprite_pipeline(sdl_backend&          backend,
-                                                const target_formats& targets,
-                                                SDL_GPUShader* vertex_shader,
-                                                SDL_GPUShader* fragment_shader)
+vk_graphics_pipeline* create_sprite_pipeline(vulkan_backend&       backend,
+                                             const target_formats& targets,
+                                             vk_shader* vertex_shader,
+                                             vk_shader* fragment_shader)
 {
     const gbuffer_color_targets color_targets;
 
-    SDL_GPUGraphicsPipelineCreateInfo pipeline_info{};
-    pipeline_info.vertex_shader   = vertex_shader;
-    pipeline_info.fragment_shader = fragment_shader;
-    pipeline_info.primitive_type  = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    pipeline_info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-    target_gbuffer(pipeline_info, color_targets, targets);
-
-    return backend.create_graphics_pipeline(pipeline_info);
+    gpu_graphics_pipeline_desc desc{};
+    desc.vertex_shader   = vertex_shader;
+    desc.fragment_shader = fragment_shader;
+    desc.name            = "sprite";
+    target_gbuffer(desc, color_targets, targets);
+    return backend.create_graphics_pipeline(desc);
 }
 
 // A full-screen triangle with no vertex input writing one colour target of
-// `format`, with no depth. Every pixel is overwritten, so there is nothing to
-// test or blend against. The composite and post passes are both this shape.
-SDL_GPUGraphicsPipeline* create_fullscreen_pipeline(
-    sdl_backend& backend, SDL_GPUTextureFormat format,
-    SDL_GPUShader* vertex_shader, SDL_GPUShader* fragment_shader)
+// `format`, with no depth, blended by `blend`. The composite, post, particle
+// and smoke resolve passes are all this shape.
+vk_graphics_pipeline* create_fullscreen_pipeline(
+    vulkan_backend& backend, VkFormat format, const gpu_blend_state& blend,
+    vk_shader* vertex_shader, vk_shader* fragment_shader, const char* name)
 {
-    SDL_GPUColorTargetDescription color_target_desc{};
-    color_target_desc.format = format;
+    const gpu_color_target_desc color_target{format, blend};
 
-    SDL_GPUGraphicsPipelineCreateInfo pipeline_info{};
-    pipeline_info.vertex_shader   = vertex_shader;
-    pipeline_info.fragment_shader = fragment_shader;
-    pipeline_info.primitive_type  = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    pipeline_info.rasterizer_state.cull_mode            = SDL_GPU_CULLMODE_NONE;
-    pipeline_info.target_info.color_target_descriptions = &color_target_desc;
-    pipeline_info.target_info.num_color_targets         = 1;
-
-    return backend.create_graphics_pipeline(pipeline_info);
+    gpu_graphics_pipeline_desc desc{};
+    desc.vertex_shader      = vertex_shader;
+    desc.fragment_shader    = fragment_shader;
+    desc.color_targets      = &color_target;
+    desc.color_target_count = 1;
+    desc.name               = name;
+    return backend.create_graphics_pipeline(desc);
 }
 
-// The composite pass lights the G-buffer into the HDR scene target.
-SDL_GPUGraphicsPipeline* create_composite_pipeline(
-    sdl_backend&   backend, const target_formats& /*targets*/,
-    SDL_GPUShader* vertex_shader, SDL_GPUShader* fragment_shader)
+// The composite pass lights the G-buffer into the HDR scene target. Every
+// pixel is overwritten, so there is nothing to test or blend against.
+vk_graphics_pipeline* create_composite_pipeline(
+    vulkan_backend& backend, const target_formats& /*targets*/,
+    vk_shader* vertex_shader, vk_shader* fragment_shader)
 {
-    return create_fullscreen_pipeline(backend, SCENE_COLOR_FORMAT,
-                                      vertex_shader, fragment_shader);
+    return create_fullscreen_pipeline(backend, SCENE_COLOR_FORMAT, {},
+                                      vertex_shader, fragment_shader,
+                                      "composite");
 }
 
 // The post pass tonemaps the scene target into the swapchain.
-SDL_GPUGraphicsPipeline* create_post_pipeline(sdl_backend& backend,
-                                              const target_formats& /*targets*/,
-                                              SDL_GPUShader* vertex_shader,
-                                              SDL_GPUShader* fragment_shader)
+vk_graphics_pipeline* create_post_pipeline(vulkan_backend& backend,
+                                           const target_formats& /*targets*/,
+                                           vk_shader* vertex_shader,
+                                           vk_shader* fragment_shader)
 {
-    return create_fullscreen_pipeline(backend,
-                                      backend.get_swapchain_texture_format(),
-                                      vertex_shader, fragment_shader);
+    return create_fullscreen_pipeline(
+        backend, backend.get_swapchain_texture_format(), {}, vertex_shader,
+        fragment_shader, "post");
 }
 
 // Shadow casters from the frame's own vertex arena and draw ids: the mesh
-// pipeline's vertex layout, but only the position and the draw id are read.
-SDL_GPUGraphicsPipeline* create_shadow_pipeline(sdl_backend&          backend,
-                                                const target_formats& targets,
-                                                SDL_GPUShader* vertex_shader,
-                                                SDL_GPUShader* fragment_shader)
+// pipeline's vertex layout, of which the shader reads the position and the
+// draw id.
+vk_graphics_pipeline* create_shadow_pipeline(vulkan_backend&       backend,
+                                             const target_formats& targets,
+                                             vk_shader* vertex_shader,
+                                             vk_shader* fragment_shader)
 {
-    SDL_GPUVertexBufferDescription vertex_buffer_descs[2]{};
-    vertex_buffer_descs[0].slot       = 0;
-    vertex_buffer_descs[0].pitch      = sizeof(mesh_vertex);
-    vertex_buffer_descs[0].input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
-    // Instance-rate draw id, as in create_mesh_pipeline.
-    vertex_buffer_descs[1].slot       = 1;
-    vertex_buffer_descs[1].pitch      = sizeof(uint32_t);
-    vertex_buffer_descs[1].input_rate = SDL_GPU_VERTEXINPUTRATE_INSTANCE;
+    const gpu_vertex_buffer_desc buffers[2] = {
+        {0, sizeof(mesh_vertex), false},
+        // Instance-rate draw id, as in create_mesh_pipeline.
+        {1, sizeof(uint32_t), true},
+    };
+    const gpu_vertex_attribute attributes[2] = {
+        {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(mesh_vertex, position)},
+        {1, 1, VK_FORMAT_R32_UINT, 0},
+    };
 
-    SDL_GPUVertexAttribute attributes[2]{};
-    attributes[0].location    = 0;
-    attributes[0].buffer_slot = 0;
-    attributes[0].format      = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
-    attributes[0].offset      = offsetof(mesh_vertex, position);
-    attributes[1].location    = 1;
-    attributes[1].buffer_slot = 1;
-    attributes[1].format      = SDL_GPU_VERTEXELEMENTFORMAT_UINT;
-    attributes[1].offset      = 0;
-
-    SDL_GPUGraphicsPipelineCreateInfo pipeline_info{};
-    pipeline_info.vertex_shader   = vertex_shader;
-    pipeline_info.fragment_shader = fragment_shader;
-    pipeline_info.vertex_input_state.vertex_buffer_descriptions =
-        vertex_buffer_descs;
-    pipeline_info.vertex_input_state.num_vertex_buffers    = 2;
-    pipeline_info.vertex_input_state.vertex_attributes     = attributes;
-    pipeline_info.vertex_input_state.num_vertex_attributes = 2;
-    target_shadow_map(pipeline_info, targets);
-
-    return backend.create_graphics_pipeline(pipeline_info);
+    gpu_graphics_pipeline_desc desc{};
+    desc.vertex_shader          = vertex_shader;
+    desc.fragment_shader        = fragment_shader;
+    desc.vertex_buffers         = buffers;
+    desc.vertex_buffer_count    = 2;
+    desc.vertex_attributes      = attributes;
+    desc.vertex_attribute_count = 2;
+    desc.name                   = "shadow";
+    target_shadow_map(desc, targets);
+    return backend.create_graphics_pipeline(desc);
 }
 
 // Sprites into the shadow atlas: no vertex input, like create_sprite_pipeline.
-SDL_GPUGraphicsPipeline* create_shadow_sprite_pipeline(
-    sdl_backend& backend, const target_formats& targets,
-    SDL_GPUShader* vertex_shader, SDL_GPUShader* fragment_shader)
+vk_graphics_pipeline* create_shadow_sprite_pipeline(
+    vulkan_backend& backend, const target_formats& targets,
+    vk_shader* vertex_shader, vk_shader* fragment_shader)
 {
-    SDL_GPUGraphicsPipelineCreateInfo pipeline_info{};
-    pipeline_info.vertex_shader   = vertex_shader;
-    pipeline_info.fragment_shader = fragment_shader;
-    target_shadow_map(pipeline_info, targets);
-
-    return backend.create_graphics_pipeline(pipeline_info);
+    gpu_graphics_pipeline_desc desc{};
+    desc.vertex_shader   = vertex_shader;
+    desc.fragment_shader = fragment_shader;
+    desc.name            = "shadow sprite";
+    target_shadow_map(desc, targets);
+    return backend.create_graphics_pipeline(desc);
 }
 
 // Particles into the HDR scene target after composite: no vertex input, no
 // depth target (soft particles read depth as a texture instead), and
 // premultiplied-alpha blending, which is also additive blending for a
 // fragment that writes alpha 0 - so one pipeline draws both.
-SDL_GPUGraphicsPipeline* create_particle_pipeline(
-    sdl_backend&   backend, const target_formats& /*targets*/,
-    SDL_GPUShader* vertex_shader, SDL_GPUShader* fragment_shader)
+vk_graphics_pipeline* create_particle_pipeline(
+    vulkan_backend& backend, const target_formats& /*targets*/,
+    vk_shader* vertex_shader, vk_shader* fragment_shader)
 {
-    SDL_GPUColorTargetDescription color_target_desc{};
-    color_target_desc.format            = SCENE_COLOR_FORMAT;
-    SDL_GPUColorTargetBlendState& blend = color_target_desc.blend_state;
-    blend.enable_blend                  = true;
-    blend.src_color_blendfactor         = SDL_GPU_BLENDFACTOR_ONE;
-    blend.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-    blend.color_blend_op        = SDL_GPU_BLENDOP_ADD;
-    blend.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-    blend.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-    blend.alpha_blend_op        = SDL_GPU_BLENDOP_ADD;
-
-    SDL_GPUGraphicsPipelineCreateInfo pipeline_info{};
-    pipeline_info.vertex_shader   = vertex_shader;
-    pipeline_info.fragment_shader = fragment_shader;
-    pipeline_info.primitive_type  = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    pipeline_info.rasterizer_state.cull_mode            = SDL_GPU_CULLMODE_NONE;
-    pipeline_info.target_info.color_target_descriptions = &color_target_desc;
-    pipeline_info.target_info.num_color_targets         = 1;
-
-    return backend.create_graphics_pipeline(pipeline_info);
+    gpu_blend_state blend{};
+    blend.enable_blend          = true;
+    blend.src_color_blendfactor = VK_BLEND_FACTOR_ONE;
+    blend.dst_color_blendfactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    blend.color_blend_op        = VK_BLEND_OP_ADD;
+    blend.src_alpha_blendfactor = VK_BLEND_FACTOR_ONE;
+    blend.dst_alpha_blendfactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    blend.alpha_blend_op        = VK_BLEND_OP_ADD;
+    return create_fullscreen_pipeline(backend, SCENE_COLOR_FORMAT, blend,
+                                      vertex_shader, fragment_shader,
+                                      "particle");
 }
 
 // The smoke's march target over the HDR scene target: the fragment writes
 // (scattered light, transmittance), and the blend makes that
 // light + scene x transmittance. Full screen, no vertex input, no depth.
-SDL_GPUGraphicsPipeline* create_smoke_resolve_pipeline(
-    sdl_backend&   backend, const target_formats& /*targets*/,
-    SDL_GPUShader* vertex_shader, SDL_GPUShader* fragment_shader)
+vk_graphics_pipeline* create_smoke_resolve_pipeline(
+    vulkan_backend& backend, const target_formats& /*targets*/,
+    vk_shader* vertex_shader, vk_shader* fragment_shader)
 {
-    SDL_GPUColorTargetDescription color_target_desc{};
-    color_target_desc.format            = SCENE_COLOR_FORMAT;
-    SDL_GPUColorTargetBlendState& blend = color_target_desc.blend_state;
-    blend.enable_blend                  = true;
-    blend.src_color_blendfactor         = SDL_GPU_BLENDFACTOR_ONE;
-    blend.dst_color_blendfactor         = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
-    blend.color_blend_op                = SDL_GPU_BLENDOP_ADD;
-    blend.src_alpha_blendfactor         = SDL_GPU_BLENDFACTOR_ZERO;
-    blend.dst_alpha_blendfactor         = SDL_GPU_BLENDFACTOR_ONE;
-    blend.alpha_blend_op                = SDL_GPU_BLENDOP_ADD;
-
-    SDL_GPUGraphicsPipelineCreateInfo pipeline_info{};
-    pipeline_info.vertex_shader   = vertex_shader;
-    pipeline_info.fragment_shader = fragment_shader;
-    pipeline_info.primitive_type  = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    pipeline_info.rasterizer_state.cull_mode            = SDL_GPU_CULLMODE_NONE;
-    pipeline_info.target_info.color_target_descriptions = &color_target_desc;
-    pipeline_info.target_info.num_color_targets         = 1;
-
-    return backend.create_graphics_pipeline(pipeline_info);
+    gpu_blend_state blend{};
+    blend.enable_blend          = true;
+    blend.src_color_blendfactor = VK_BLEND_FACTOR_ONE;
+    blend.dst_color_blendfactor = VK_BLEND_FACTOR_SRC_ALPHA;
+    blend.color_blend_op        = VK_BLEND_OP_ADD;
+    blend.src_alpha_blendfactor = VK_BLEND_FACTOR_ZERO;
+    blend.dst_alpha_blendfactor = VK_BLEND_FACTOR_ONE;
+    blend.alpha_blend_op        = VK_BLEND_OP_ADD;
+    return create_fullscreen_pipeline(backend, SCENE_COLOR_FORMAT, blend,
+                                      vertex_shader, fragment_shader,
+                                      "smoke resolve");
 }
 
 // Solid particles into the G-buffer, depth-tested and written like sprites.
-SDL_GPUGraphicsPipeline* create_particle_gbuffer_pipeline(
-    sdl_backend& backend, const target_formats& targets,
-    SDL_GPUShader* vertex_shader, SDL_GPUShader* fragment_shader)
+vk_graphics_pipeline* create_particle_gbuffer_pipeline(
+    vulkan_backend& backend, const target_formats& targets,
+    vk_shader* vertex_shader, vk_shader* fragment_shader)
 {
     const gbuffer_color_targets color_targets;
 
-    SDL_GPUGraphicsPipelineCreateInfo pipeline_info{};
-    pipeline_info.vertex_shader   = vertex_shader;
-    pipeline_info.fragment_shader = fragment_shader;
-    pipeline_info.primitive_type  = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    pipeline_info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-    target_gbuffer(pipeline_info, color_targets, targets);
-
-    return backend.create_graphics_pipeline(pipeline_info);
+    gpu_graphics_pipeline_desc desc{};
+    desc.vertex_shader   = vertex_shader;
+    desc.fragment_shader = fragment_shader;
+    desc.name            = "particle gbuffer";
+    target_gbuffer(desc, color_targets, targets);
+    return backend.create_graphics_pipeline(desc);
 }
 
 // Particles into the shadow atlas: no vertex input, like the sprites.
-SDL_GPUGraphicsPipeline* create_particle_shadow_pipeline(
-    sdl_backend& backend, const target_formats& targets,
-    SDL_GPUShader* vertex_shader, SDL_GPUShader* fragment_shader)
+vk_graphics_pipeline* create_particle_shadow_pipeline(
+    vulkan_backend& backend, const target_formats& targets,
+    vk_shader* vertex_shader, vk_shader* fragment_shader)
 {
-    SDL_GPUGraphicsPipelineCreateInfo pipeline_info{};
-    pipeline_info.vertex_shader   = vertex_shader;
-    pipeline_info.fragment_shader = fragment_shader;
-    target_shadow_map(pipeline_info, targets);
-
-    return backend.create_graphics_pipeline(pipeline_info);
+    gpu_graphics_pipeline_desc desc{};
+    desc.vertex_shader   = vertex_shader;
+    desc.fragment_shader = fragment_shader;
+    desc.name            = "particle shadow";
+    target_shadow_map(desc, targets);
+    return backend.create_graphics_pipeline(desc);
 }
 
 // Nearest-neighbour and clamped. Pixel art stays crisp at any scale and a
 // sprite frame never samples its neighbour on the sheet; a G-buffer read gets
 // exactly the texel it asked for.
-gpu_sampler create_point_sampler(sdl_backend& backend)
+gpu_sampler create_point_sampler(vulkan_backend& backend)
 {
-    SDL_GPUSamplerCreateInfo info{};
-    info.min_filter     = SDL_GPU_FILTER_NEAREST;
-    info.mag_filter     = SDL_GPU_FILTER_NEAREST;
-    info.mipmap_mode    = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
-    info.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    info.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    info.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    gpu_sampler_desc info{};
+    info.min_filter     = VK_FILTER_NEAREST;
+    info.mag_filter     = VK_FILTER_NEAREST;
+    info.mipmap_mode    = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    info.address_mode_u = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    info.address_mode_v = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    info.address_mode_w = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     return {backend.device(), backend.create_sampler(info)};
 }
 
@@ -736,22 +679,18 @@ gpu_light make_gpu_light(const light_draw& light)
     return packed;
 }
 
-// What one shader stage is compiled from. The uniform/storage-buffer counts
-// are part of the stage rather than the pipeline because SDL_shadercross
-// needs them when it turns the SPIR-V into a shader object.
+// What one shader stage is compiled from. Its resources are not listed here:
+// the pipeline layout is reflected from the compiled SPIR-V, so a shader can
+// declare whatever it reads and the binding calls below fill it in.
 struct stage_source {
-    const char*                 file;
-    const char*                 entry_point;
-    SDL_ShaderCross_ShaderStage stage;
-    uint32_t                    num_uniform_buffers;
-    uint32_t                    num_storage_buffers = 0;
-    uint32_t                    num_samplers        = 0;
+    const char*      file;
+    const char*      entry_point;
+    gpu_shader_stage stage;
 };
 
-using create_pipeline_fn = SDL_GPUGraphicsPipeline* (*)(sdl_backend&,
-                                                        const target_formats&,
-                                                        SDL_GPUShader*,
-                                                        SDL_GPUShader*);
+using create_pipeline_fn = vk_graphics_pipeline* (*)(vulkan_backend&,
+                                                     const target_formats&,
+                                                     vk_shader*, vk_shader*);
 
 // Everything needed to build one pipeline from source: its two stages and the
 // function that bakes them into pipeline state. Adding a pipeline means one
@@ -764,129 +703,82 @@ struct pipeline_recipe {
     create_pipeline_fn create;
 };
 
-// Vertex stage: one uniform buffer (slot 0, the per-frame camera) and one
-// storage buffer (slot 0, per-draw object constants indexed by DrawID).
-// Fragment stage: one uniform buffer, the pixel-art style.
-constexpr pipeline_recipe MESH_PIPELINE{
-    "mesh",
-    {MESH_SHADER_FILE, VERTEX_ENTRY_POINT, SDL_SHADERCROSS_SHADERSTAGE_VERTEX,
-     1, 1},
-    {MESH_SHADER_FILE, FRAGMENT_ENTRY_POINT,
-     SDL_SHADERCROSS_SHADERSTAGE_FRAGMENT, 1},
-    &create_mesh_pipeline,
-};
+constexpr stage_source vertex_stage(const char* file)
+{
+    return {file, VERTEX_ENTRY_POINT, gpu_shader_stage::vertex};
+}
+constexpr stage_source fragment_stage(const char* file,
+                                      const char* entry = FRAGMENT_ENTRY_POINT)
+{
+    return {file, entry, gpu_shader_stage::fragment};
+}
 
-// Vertex stage: two uniform buffers (slot 0 the per-frame camera, slot 1 the
-// draw's first sprite) and one storage buffer (the sprite instances).
-// Fragment stage: one texture/sampler pair, the sprite sheet.
+// Vertex: the per-frame camera (b0) and the per-draw object constants
+// indexed by DrawID. Fragment: the pixel-art style.
+constexpr pipeline_recipe MESH_PIPELINE{"mesh", vertex_stage(MESH_SHADER_FILE),
+                                        fragment_stage(MESH_SHADER_FILE),
+                                        &create_mesh_pipeline};
+
+// Vertex: the camera, the draw's first sprite and the sprite instances.
+// Fragment: the sprite sheet.
 constexpr pipeline_recipe SPRITE_PIPELINE{
-    "sprite",
-    {SPRITE_SHADER_FILE, VERTEX_ENTRY_POINT, SDL_SHADERCROSS_SHADERSTAGE_VERTEX,
-     2, 1},
-    {SPRITE_SHADER_FILE, FRAGMENT_ENTRY_POINT,
-     SDL_SHADERCROSS_SHADERSTAGE_FRAGMENT, 0, 0, 1},
-    &create_sprite_pipeline,
-};
+    "sprite", vertex_stage(SPRITE_SHADER_FILE),
+    fragment_stage(SPRITE_SHADER_FILE), &create_sprite_pipeline};
 
-// Vertex stage: nothing bound. Fragment stage: four uniform buffers (the
-// composite constants, the pixel-art style, the shadow constants and the
-// particle light volume), one texture/sampler pair per G-buffer target -
-// albedo, emissive, material id, normal and depth - plus the shadow atlas,
-// the three particle light atlases and the smoke's light environment, and
-// one storage buffer, the frame's lights.
+// Fragment: the composite constants, the pixel-art style, the shadow
+// constants, the particle light volume and the smoke volume; every G-buffer
+// target, the shadow
+// atlas, the particle light atlases and the smoke's light environment; the
+// frame's lights.
 constexpr pipeline_recipe COMPOSITE_PIPELINE{
-    "composite",
-    {COMPOSITE_SHADER_FILE, VERTEX_ENTRY_POINT,
-     SDL_SHADERCROSS_SHADERSTAGE_VERTEX, 0},
-    {COMPOSITE_SHADER_FILE, FRAGMENT_ENTRY_POINT,
-     SDL_SHADERCROSS_SHADERSTAGE_FRAGMENT, 4, 1, 10},
-    &create_composite_pipeline,
-};
+    "composite", vertex_stage(COMPOSITE_SHADER_FILE),
+    fragment_stage(COMPOSITE_SHADER_FILE), &create_composite_pipeline};
 
-// Vertex stage: nothing bound. Fragment stage: two uniform buffers (the post
-// constants and the snap palette) and four texture/sampler pairs - the scene,
-// plus depth, normal and material for the world-anchored palette dither.
-constexpr pipeline_recipe POST_PIPELINE{
-    "post",
-    {POST_SHADER_FILE, VERTEX_ENTRY_POINT, SDL_SHADERCROSS_SHADERSTAGE_VERTEX,
-     0},
-    {POST_SHADER_FILE, FRAGMENT_ENTRY_POINT,
-     SDL_SHADERCROSS_SHADERSTAGE_FRAGMENT, 2, 0, 4},
-    &create_post_pipeline,
-};
+// Fragment: the post constants and the snap palette; the scene, plus depth,
+// normal and material for the world-anchored palette dither.
+constexpr pipeline_recipe POST_PIPELINE{"post", vertex_stage(POST_SHADER_FILE),
+                                        fragment_stage(POST_SHADER_FILE),
+                                        &create_post_pipeline};
 
-// Vertex stage: one uniform buffer (the cascade's shadow_pass_constants) and
-// one storage buffer (the frame's object constants). Fragment stage: nothing.
+// Vertex: the cascade's shadow_pass_constants and the frame's object
+// constants.
 constexpr pipeline_recipe SHADOW_PIPELINE{
-    "shadow",
-    {SHADOW_SHADER_FILE, VERTEX_ENTRY_POINT, SDL_SHADERCROSS_SHADERSTAGE_VERTEX,
-     1, 1},
-    {SHADOW_SHADER_FILE, FRAGMENT_ENTRY_POINT,
-     SDL_SHADERCROSS_SHADERSTAGE_FRAGMENT, 0},
-    &create_shadow_pipeline,
-};
+    "shadow", vertex_stage(SHADOW_SHADER_FILE),
+    fragment_stage(SHADOW_SHADER_FILE), &create_shadow_pipeline};
 
-// Vertex stage: two uniform buffers (the cascade's shadow_pass_constants and
-// the draw's first sprite) and one storage buffer (the sprite instances).
-// Fragment stage: one texture/sampler pair, the sprite sheet.
+// Vertex: the cascade's constants, the draw's first sprite and the sprite
+// instances. Fragment: the sprite sheet.
 constexpr pipeline_recipe SHADOW_SPRITE_PIPELINE{
-    "shadow sprite",
-    {SHADOW_SPRITE_SHADER_FILE, VERTEX_ENTRY_POINT,
-     SDL_SHADERCROSS_SHADERSTAGE_VERTEX, 2, 1},
-    {SHADOW_SPRITE_SHADER_FILE, FRAGMENT_ENTRY_POINT,
-     SDL_SHADERCROSS_SHADERSTAGE_FRAGMENT, 0, 0, 1},
-    &create_shadow_sprite_pipeline,
-};
+    "shadow sprite", vertex_stage(SHADOW_SPRITE_SHADER_FILE),
+    fragment_stage(SHADOW_SPRITE_SHADER_FILE), &create_shadow_sprite_pipeline};
 
-// Vertex stage (shared with the G-buffer pipeline below): three uniform
-// buffers (the camera, the particle draw constants, the light volume), the
-// three light-volume atlases and the smoke's medium and light environment,
-// and five storage buffers (render data, effects, draw lists, sort keys,
-// lights). Fragment stage: one uniform buffer (the draw constants) and three
-// texture/sampler pairs: the particle atlas filtered and nearest, and the
-// G-buffer depth.
+// Vertex (shared with the G-buffer pipeline below): the camera, the particle
+// draw constants and the light volume; the light-volume atlases and the
+// smoke's medium and light environment; render data, effects, draw lists,
+// sort keys and lights. Fragment: the draw constants, the particle atlas
+// filtered and nearest, and the G-buffer depth.
 constexpr pipeline_recipe PARTICLE_PIPELINE{
-    "particle",
-    {PARTICLE_SHADER_FILE, VERTEX_ENTRY_POINT,
-     SDL_SHADERCROSS_SHADERSTAGE_VERTEX, 3, 5, 5},
-    {PARTICLE_SHADER_FILE, FRAGMENT_ENTRY_POINT,
-     SDL_SHADERCROSS_SHADERSTAGE_FRAGMENT, 1, 0, 3},
-    &create_particle_pipeline,
-};
+    "particle", vertex_stage(PARTICLE_SHADER_FILE),
+    fragment_stage(PARTICLE_SHADER_FILE), &create_particle_pipeline};
 
-// Fragment stage: the particle atlas, filtered and nearest.
+// Fragment: the particle atlas, filtered and nearest.
 constexpr pipeline_recipe PARTICLE_GBUFFER_PIPELINE{
-    "particle gbuffer",
-    {PARTICLE_SHADER_FILE, VERTEX_ENTRY_POINT,
-     SDL_SHADERCROSS_SHADERSTAGE_VERTEX, 3, 5, 5},
-    {PARTICLE_SHADER_FILE, GBUFFER_FRAGMENT_ENTRY_POINT,
-     SDL_SHADERCROSS_SHADERSTAGE_FRAGMENT, 0, 0, 2},
-    &create_particle_gbuffer_pipeline,
-};
+    "particle gbuffer", vertex_stage(PARTICLE_SHADER_FILE),
+    fragment_stage(PARTICLE_SHADER_FILE, GBUFFER_FRAGMENT_ENTRY_POINT),
+    &create_particle_gbuffer_pipeline};
 
-// Vertex stage: two uniform buffers (the cascade's shadow_pass_constants and
-// the particle draw constants) and three storage buffers (render data,
-// effects, draw lists). Fragment stage: the particle atlas.
+// Vertex: the cascade's constants, the particle draw constants, render data,
+// effects and draw lists. Fragment: the particle atlas.
 constexpr pipeline_recipe PARTICLE_SHADOW_PIPELINE{
-    "particle shadow",
-    {PARTICLE_SHADOW_SHADER_FILE, VERTEX_ENTRY_POINT,
-     SDL_SHADERCROSS_SHADERSTAGE_VERTEX, 2, 3},
-    {PARTICLE_SHADOW_SHADER_FILE, FRAGMENT_ENTRY_POINT,
-     SDL_SHADERCROSS_SHADERSTAGE_FRAGMENT, 0, 0, 1},
-    &create_particle_shadow_pipeline,
-};
+    "particle shadow", vertex_stage(PARTICLE_SHADOW_SHADER_FILE),
+    fragment_stage(PARTICLE_SHADOW_SHADER_FILE),
+    &create_particle_shadow_pipeline};
 
-// Vertex stage: nothing bound. Fragment stage: one uniform buffer (the
-// resolve constants) and three texture/sampler pairs: the march target, the
-// depth it marched to, and the scene depth.
+// Fragment: the resolve constants, the march target, the depth it marched
+// to, and the scene depth.
 constexpr pipeline_recipe SMOKE_RESOLVE_PIPELINE{
-    "smoke resolve",
-    {SMOKE_RESOLVE_SHADER_FILE, VERTEX_ENTRY_POINT,
-     SDL_SHADERCROSS_SHADERSTAGE_VERTEX, 0},
-    {SMOKE_RESOLVE_SHADER_FILE, FRAGMENT_ENTRY_POINT,
-     SDL_SHADERCROSS_SHADERSTAGE_FRAGMENT, 1, 0, 3},
-    &create_smoke_resolve_pipeline,
-};
+    "smoke resolve", vertex_stage(SMOKE_RESOLVE_SHADER_FILE),
+    fragment_stage(SMOKE_RESOLVE_SHADER_FILE), &create_smoke_resolve_pipeline};
 
 enum class refresh_result { unchanged, rebuilt, failed };
 
@@ -903,10 +795,12 @@ struct refresh_options {
 // when `force` says a shared header did. An unchanged stage is left alone, so
 // editing one .hlsl costs one compile rather than one per stage. The previous
 // shader is released only once its replacement exists, so a file that fails to
-// compile leaves the pipeline's current stage in place.
-refresh_result refresh_stage(sdl_backend& backend, const stage_source& source,
-                             gpu_shader& shader, int64_t& stamp,
-                             refresh_options options)
+// compile leaves the pipeline's current stage in place. The shader cache
+// (vk_shader_compiler.cpp) makes a forced refresh of an unchanged file cheap:
+// it loads the SPIR-V instead of compiling.
+refresh_result refresh_stage(vulkan_backend&     backend,
+                             const stage_source& source, gpu_shader& shader,
+                             int64_t& stamp, refresh_options options)
 {
     const int64_t current = get_shader_write_time(source.file);
     const bool    changed = current != stamp;
@@ -928,10 +822,8 @@ refresh_result refresh_stage(sdl_backend& backend, const stage_source& source,
     if (shader && !changed && !options.force)
         return refresh_result::unchanged;
 
-    SDL_GPUShader* compiled = backend.compile_graphics_shader_hlsl_file(
-        source.file, source.entry_point, source.stage,
-        source.num_uniform_buffers, source.num_storage_buffers,
-        source.num_samplers);
+    vk_shader* compiled =
+        backend.compile_shader(source.file, source.entry_point, source.stage);
     if (!compiled)
         return refresh_result::failed;
 
@@ -940,13 +832,13 @@ refresh_result refresh_stage(sdl_backend& backend, const stage_source& source,
 }
 
 // Refreshes both stages of a pipeline and rebuilds it if either was recompiled.
-// The pipeline is only replaced once its successor exists: SDL bakes both
-// stages in at creation, so a single changed shader still means a new pipeline,
-// but a failed compile costs nothing but the log line.
+// The pipeline is only replaced once its successor exists: both stages are
+// baked in at creation, so a single changed shader still means a new
+// pipeline, but a failed compile costs nothing but the log line.
 //
 // `targets` are the formats geometry and shadow pipelines render into; they
 // are part of the pipeline.
-refresh_result refresh_pipeline(sdl_backend&           backend,
+refresh_result refresh_pipeline(vulkan_backend&        backend,
                                 const target_formats&  targets,
                                 const pipeline_recipe& recipe,
                                 pipeline_shaders&      shaders,
@@ -966,31 +858,30 @@ refresh_result refresh_pipeline(sdl_backend&           backend,
         return refresh_result::failed;
     }
     if (vertex == refresh_result::unchanged &&
-        fragment == refresh_result::unchanged)
+        fragment == refresh_result::unchanged && pipeline)
         return refresh_result::unchanged;
 
-    SDL_GPUGraphicsPipeline* rebuilt = recipe.create(
+    vk_graphics_pipeline* rebuilt = recipe.create(
         backend, targets, shaders.vertex.get(), shaders.fragment.get());
     if (!rebuilt) {
-        SDL_Log("Failed to create %s pipeline: %s", recipe.name,
-                SDL_GetError());
+        SDL_Log("Failed to create %s pipeline", recipe.name);
         return refresh_result::failed;
     }
 
     // Assigning releases the old pipeline. Safe while a previous frame is
-    // still in flight: SDL defers the destruction until no command buffer
-    // references it.
+    // still in flight: the backend defers the destruction until the GPU has
+    // finished with it.
     pipeline = gpu_graphics_pipeline(backend.device(), rebuilt);
     return refresh_result::rebuilt;
 }
 
 // The static draw-id buffer: 0..count-1, one uint per possible draw.
-gpu_buffer create_draw_id_buffer(sdl_backend& backend, uint32_t count)
+gpu_buffer create_draw_id_buffer(vulkan_backend& backend, uint32_t count)
 {
-    const Uint32 bytes = static_cast<Uint32>(count * sizeof(uint32_t));
+    const uint32_t bytes = static_cast<uint32_t>(count * sizeof(uint32_t));
 
-    SDL_GPUBufferCreateInfo info{};
-    info.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+    gpu_buffer_desc info{};
+    info.usage = GPU_BUFFERUSAGE_VERTEX;
     info.size  = bytes;
     gpu_buffer buffer(backend.device(), backend.create_buffer(info));
     if (!buffer)
@@ -1034,7 +925,7 @@ void renderer::for_each_pipeline(F&& f)
       m_smoke_resolve_pipeline);
 }
 
-std::optional<renderer> renderer::create(sdl_backend&        backend,
+std::optional<renderer> renderer::create(vulkan_backend&     backend,
                                          const frame_config& config)
 {
     // First: the geometry pipelines are built against the depth format the
@@ -1042,8 +933,8 @@ std::optional<renderer> renderer::create(sdl_backend&        backend,
     int window_width = 0, window_height = 0;
     backend.get_window_size_in_pixels(&window_width, &window_height);
     std::optional<gbuffer> targets =
-        gbuffer::create(backend, static_cast<Uint32>(window_width),
-                        static_cast<Uint32>(window_height));
+        gbuffer::create(backend, static_cast<uint32_t>(window_width),
+                        static_cast<uint32_t>(window_height));
     if (!targets)
         return std::nullopt;
 
@@ -1070,16 +961,8 @@ std::optional<renderer> renderer::create(sdl_backend&        backend,
     if (!smoke)
         return std::nullopt;
 
-    // The composite pass encodes to sRGB itself, which is only right on a
-    // plain UNORM swapchain - SDL's default. An _SRGB one would encode again.
-    const SDL_GPUTextureFormat swapchain =
-        backend.get_swapchain_texture_format();
-    if (swapchain == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB ||
-        swapchain == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB)
-        SDL_LogWarn(
-            SDL_LOG_CATEGORY_APPLICATION,
-            "renderer: swapchain is sRGB; output will be encoded twice");
-
+    // The post pass encodes to sRGB itself, which is only right on a plain
+    // UNORM swapchain - the backend picks one (and warns when it cannot).
     renderer r(std::move(*targets), std::move(*shadows), std::move(*frame),
                std::move(*particles), std::move(*smoke));
     r.m_shared_header_stamp = get_shared_header_write_time();
@@ -1103,15 +986,14 @@ std::optional<renderer> renderer::create(sdl_backend&        backend,
     r.m_gbuffer_sampler = create_point_sampler(backend);
     if (!r.m_sprite_sampler || !r.m_gbuffer_sampler) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "renderer: failed to create samplers: %s", SDL_GetError());
+                     "renderer: failed to create samplers");
         return std::nullopt;
     }
 
     r.m_draw_id_buffer = create_draw_id_buffer(backend, r.m_frame.max_draws());
     if (!r.m_draw_id_buffer) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "renderer: failed to create draw-id buffer: %s",
-                     SDL_GetError());
+                     "renderer: failed to create draw-id buffer");
         return std::nullopt;
     }
     r.m_sprite_runs.reserve(r.m_frame.max_sprites());
@@ -1120,7 +1002,7 @@ std::optional<renderer> renderer::create(sdl_backend&        backend,
     return r;
 }
 
-bool renderer::reload_shaders(sdl_backend& backend)
+bool renderer::reload_shaders(vulkan_backend& backend)
 {
     // A changed shared header invalidates every stage, since any shader may
     // #include it, so it is checked up front and forces a full recompile.
@@ -1165,7 +1047,7 @@ bool renderer::reload_shaders(sdl_backend& backend)
     return any_rebuilt;
 }
 
-void renderer::begin_frame(sdl_backend& backend, imgui_overlay& overlay,
+void renderer::begin_frame(vulkan_backend& backend, imgui_overlay& overlay,
                            const camera_focus& focus, const input_state& input,
                            float delta_seconds)
 {
@@ -1180,13 +1062,13 @@ void renderer::begin_frame(sdl_backend& backend, imgui_overlay& overlay,
                   static_cast<float>(window_height));
 }
 
-void renderer::draw_post(sdl_backend& backend, SDL_GPURenderPass* pass) const
+void renderer::draw_post(vulkan_backend& backend, vk_render_pass* pass) const
 {
     backend.bind_graphics_pipeline(pass, m_post_pipeline.get());
 
     // Slot order matches the registers declared in post.hlsl.
-    SDL_GPUSampler* const              sampler    = m_gbuffer_sampler.get();
-    const SDL_GPUTextureSamplerBinding bindings[] = {
+    vk_sampler* const                 sampler    = m_gbuffer_sampler.get();
+    const gpu_texture_sampler_binding bindings[] = {
         {m_gbuffer.scene(), sampler},
         {m_gbuffer.depth(), sampler},
         {m_gbuffer.normal(), sampler},
@@ -1218,16 +1100,16 @@ uint32_t renderer::pack_palette(const assets& asset_store)
     return palette->count();
 }
 
-void renderer::draw_composite(sdl_backend&       backend,
-                              SDL_GPURenderPass* pass) const
+void renderer::draw_composite(vulkan_backend& backend,
+                              vk_render_pass* pass) const
 {
     backend.bind_graphics_pipeline(pass, m_composite_pipeline.get());
 
     // Slot order matches the registers declared in composite.hlsl. The atlas
     // is bound even when no cascade was drawn this frame: the shader declares
     // it, and a cascade count of 0 keeps it from being read.
-    SDL_GPUSampler* const              sampler = m_gbuffer_sampler.get();
-    const SDL_GPUTextureSamplerBinding gbuffer_bindings[] = {
+    vk_sampler* const                 sampler = m_gbuffer_sampler.get();
+    const gpu_texture_sampler_binding gbuffer_bindings[] = {
         {m_gbuffer.albedo(), sampler},
         {m_gbuffer.emissive(), sampler},
         {m_gbuffer.material(), sampler},
@@ -1244,7 +1126,7 @@ void renderer::draw_composite(sdl_backend&       backend,
 
     // Bound even with no lights this frame: the shader declares the buffer,
     // and light_count keeps it from reading any of it.
-    SDL_GPUBuffer* const light_buffers[] = {m_frame.light_buffer()};
+    vk_buffer* const light_buffers[] = {m_frame.light_buffer()};
     backend.bind_fragment_storage_buffers(pass, 0, light_buffers, 1);
 
     backend.draw_primitives(pass, FULLSCREEN_TRIANGLE_VERTEX_COUNT, 1, 0, 0);
@@ -1267,22 +1149,29 @@ particle_draw_constants renderer::particle_constants(
     constants.list         = {
         sorted ? 1u : 0u, light_count, list_offset,
         m_gbuffer_view == GBUFFER_VIEW_PARTICLE_OVERDRAW ? 1u : 0u};
-    constants.smoke_origin       = m_smoke.volume_origin();
-    constants.smoke_inv_extent   = m_smoke.volume_inv_extent();
-    constants.smoke_inv_extent.w = m_smoke.extinction();
-    // Towards the camera: one direction for the orthographic game camera,
-    // the eye for the perspective free camera.
-    constants.smoke_view =
-        float4::from((m_camera.eye - m_camera.target).normalized(),
-                     m_camera.free_mode ? 1.0f : 0.0f);
     return constants;
 }
 
-void renderer::bind_particle_vertex_inputs(sdl_backend&       backend,
-                                           SDL_GPURenderPass* pass) const
+smoke_volume_constants renderer::smoke_volume() const
 {
-    SDL_GPUSampler* const              linear   = m_particles.linear_sampler();
-    const SDL_GPUTextureSamplerBinding volume[] = {
+    smoke_volume_constants constants{};
+    constants.origin     = m_smoke.volume_origin();
+    constants.inv_extent = m_smoke.volume_inv_extent();
+    constants.medium     = {
+        m_smoke.extinction(),
+        std::clamp(m_smoke_settings.scene_occlusion, 0.0f, 1.0f), 0.0f, 0.0f};
+    // Towards the camera: one direction for the orthographic game camera,
+    // the eye for the perspective free camera.
+    constants.view = float4::from((m_camera.eye - m_camera.target).normalized(),
+                                  m_camera.free_mode ? 1.0f : 0.0f);
+    return constants;
+}
+
+void renderer::bind_particle_vertex_inputs(vulkan_backend& backend,
+                                           vk_render_pass* pass) const
+{
+    vk_sampler* const                 linear   = m_particles.linear_sampler();
+    const gpu_texture_sampler_binding volume[] = {
         {m_particles.light_texture(0), linear},
         {m_particles.light_texture(1), linear},
         {m_particles.light_texture(2), linear},
@@ -1292,7 +1181,7 @@ void renderer::bind_particle_vertex_inputs(sdl_backend&       backend,
     backend.bind_vertex_samplers(pass, 0, volume, SDL_arraysize(volume));
 
     // Slot order matches particle.hlsl's vertex storage buffers.
-    SDL_GPUBuffer* const buffers[] = {
+    vk_buffer* const buffers[] = {
         m_particles.render_buffer(), m_particles.effect_buffer(),
         m_particles.draw_lists(), m_particles.sort_keys(),
         m_frame.light_buffer()};
@@ -1301,27 +1190,29 @@ void renderer::bind_particle_vertex_inputs(sdl_backend&       backend,
 }
 
 void renderer::draw_solid_particles(
-    sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf,
-    SDL_GPURenderPass* pass, const particle_draw_constants& constants) const
+    vulkan_backend& backend, vk_command_buffer* cmd_buf, vk_render_pass* pass,
+    const particle_draw_constants& constants) const
 {
     backend.bind_graphics_pipeline(pass, m_particle_gbuffer_pipeline.get());
     bind_particle_vertex_inputs(backend, pass);
-    const SDL_GPUTextureSamplerBinding atlas[] = {
+    const gpu_texture_sampler_binding atlas[] = {
         {m_particles.atlas(), m_particles.linear_sampler()},
         {m_particles.atlas(), m_particles.point_sampler()},
     };
     backend.bind_fragment_samplers(pass, 0, atlas, SDL_arraysize(atlas));
 
     const particle_light_constants& volume = m_particles.light_constants();
+    const smoke_volume_constants    smoke  = smoke_volume();
     backend.push_vertex_uniform_data(cmd_buf, 1, &constants, sizeof(constants));
     backend.push_vertex_uniform_data(cmd_buf, 2, &volume, sizeof(volume));
+    backend.push_vertex_uniform_data(cmd_buf, 3, &smoke, sizeof(smoke));
     backend.draw_primitives_indirect(
         pass, m_particles.args(), PARTICLE_ARGS_DRAW_SOLID * PARTICLE_ARG_BYTES,
         1);
 }
 
-void renderer::draw_particles(sdl_backend&               backend,
-                              SDL_GPUCommandBuffer*      cmd_buf,
+void renderer::draw_particles(vulkan_backend&            backend,
+                              vk_command_buffer*         cmd_buf,
                               const composite_constants& composite,
                               uint32_t                   light_count) const
 {
@@ -1332,23 +1223,25 @@ void renderer::draw_particles(sdl_backend&               backend,
          m_gbuffer_view != GBUFFER_VIEW_PARTICLE_OVERDRAW))
         return;
 
-    SDL_GPUColorTargetInfo scene_target{};
+    gpu_color_target scene_target{};
     scene_target.texture  = m_gbuffer.scene();
-    scene_target.load_op  = SDL_GPU_LOADOP_LOAD;
-    scene_target.store_op = SDL_GPU_STOREOP_STORE;
-    SDL_GPURenderPass* pass =
+    scene_target.load_op  = gpu_load_op::load;
+    scene_target.store_op = gpu_store_op::store;
+    vk_render_pass* pass =
         backend.begin_render_pass(cmd_buf, &scene_target, 1, nullptr);
 
     backend.bind_graphics_pipeline(pass, m_particle_pipeline.get());
     bind_particle_vertex_inputs(backend, pass);
-    const SDL_GPUTextureSamplerBinding fragment[] = {
+    const gpu_texture_sampler_binding fragment[] = {
         {m_particles.atlas(), m_particles.linear_sampler()},
         {m_particles.atlas(), m_particles.point_sampler()},
         {m_gbuffer.depth(), m_gbuffer_sampler.get()},
     };
     backend.bind_fragment_samplers(pass, 0, fragment, SDL_arraysize(fragment));
     const particle_light_constants& volume = m_particles.light_constants();
+    const smoke_volume_constants    smoke  = smoke_volume();
     backend.push_vertex_uniform_data(cmd_buf, 2, &volume, sizeof(volume));
+    backend.push_vertex_uniform_data(cmd_buf, 3, &smoke, sizeof(smoke));
 
     // Alpha first, back to front over the scene, then the additive glow on
     // top of everything.
@@ -1368,8 +1261,8 @@ void renderer::draw_particles(sdl_backend&               backend,
     backend.end_render_pass(pass);
 }
 
-void renderer::draw_smoke(sdl_backend&          backend,
-                          SDL_GPUCommandBuffer* cmd_buf) const
+void renderer::draw_smoke(vulkan_backend&    backend,
+                          vk_command_buffer* cmd_buf) const
 {
     // Over the final image and in the smoke's own views; the other views
     // show one target as it is.
@@ -1392,15 +1285,15 @@ void renderer::draw_smoke(sdl_backend&          backend,
     backend.push_fragment_uniform_data(cmd_buf, 0, &constants,
                                        sizeof(constants));
 
-    SDL_GPUColorTargetInfo scene_target{};
+    gpu_color_target scene_target{};
     scene_target.texture  = m_gbuffer.scene();
-    scene_target.load_op  = SDL_GPU_LOADOP_LOAD;
-    scene_target.store_op = SDL_GPU_STOREOP_STORE;
-    SDL_GPURenderPass* pass =
+    scene_target.load_op  = gpu_load_op::load;
+    scene_target.store_op = gpu_store_op::store;
+    vk_render_pass* pass =
         backend.begin_render_pass(cmd_buf, &scene_target, 1, nullptr);
     backend.bind_graphics_pipeline(pass, m_smoke_resolve_pipeline.get());
-    SDL_GPUSampler* const              point      = m_smoke.point_sampler();
-    const SDL_GPUTextureSamplerBinding bindings[] = {
+    vk_sampler* const                 point      = m_smoke.point_sampler();
+    const gpu_texture_sampler_binding bindings[] = {
         {m_smoke.march_texture(), point},
         {m_smoke.march_depth_texture(), point},
         {m_gbuffer.depth(), m_gbuffer_sampler.get()},
@@ -1448,7 +1341,7 @@ void renderer::build_shadow_draws(const light_environment& environment,
     }
 }
 
-void renderer::draw_shadows(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf,
+void renderer::draw_shadows(vulkan_backend& backend, vk_command_buffer* cmd_buf,
                             const render_resources&  resources,
                             const shadow_draw_list&  shadow_draws,
                             const light_environment& environment) const
@@ -1459,14 +1352,13 @@ void renderer::draw_shadows(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf,
 
     // One pass for every cascade: one clear of the whole atlas, then each
     // cascade's draws confined to its tile by viewport and scissor.
-    SDL_GPUDepthStencilTargetInfo atlas{};
-    atlas.texture          = m_shadow_map.atlas();
-    atlas.clear_depth      = 1.0f;
-    atlas.load_op          = SDL_GPU_LOADOP_CLEAR;
-    atlas.store_op         = SDL_GPU_STOREOP_STORE;
-    atlas.stencil_load_op  = SDL_GPU_LOADOP_DONT_CARE;
-    atlas.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-    SDL_GPURenderPass* pass =
+    const gpu_zone   zone(backend, cmd_buf, "Shadows");
+    gpu_depth_target atlas{};
+    atlas.texture     = m_shadow_map.atlas();
+    atlas.clear_depth = 1.0f;
+    atlas.load_op     = gpu_load_op::clear;
+    atlas.store_op    = gpu_store_op::store;
+    vk_render_pass* pass =
         backend.begin_render_pass(cmd_buf, nullptr, 0, &atlas);
 
     const uint32_t tile          = m_shadow_map.tile_size();
@@ -1488,19 +1380,19 @@ void renderer::draw_shadows(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf,
     // Meshes and boxes first, then sprites: two pipeline binds in all, with
     // each cascade's tile and matrix switched in between.
     if (shadow_draws.count > 0) {
+        const gpu_zone mesh_zone(backend, cmd_buf, "Shadow meshes");
         backend.bind_graphics_pipeline(pass, m_shadow_pipeline.get());
 
-        SDL_GPUBufferBinding vertex_bindings[2]{};
+        gpu_buffer_binding vertex_bindings[2]{};
         vertex_bindings[0].buffer = resources.vertex_arena();
         vertex_bindings[1].buffer = m_draw_id_buffer.get();
         backend.bind_vertex_buffers(pass, 0, vertex_bindings, 2);
 
-        SDL_GPUBufferBinding index_binding{};
+        gpu_buffer_binding index_binding{};
         index_binding.buffer = resources.index_arena();
-        backend.bind_index_buffer(pass, index_binding,
-                                  SDL_GPU_INDEXELEMENTSIZE_32BIT);
+        backend.bind_index_buffer(pass, index_binding);
 
-        SDL_GPUBuffer* const object_buffers[] = {m_frame.object_buffer()};
+        vk_buffer* const object_buffers[] = {m_frame.object_buffer()};
         backend.bind_vertex_storage_buffers(pass, 0, object_buffers, 1);
 
         for (uint32_t c = 0; c < set.count; ++c) {
@@ -1509,22 +1401,23 @@ void renderer::draw_shadows(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf,
             enter_cascade(c);
             backend.draw_indexed_primitives_indirect(
                 pass, m_frame.shadow_indirect_buffer(),
-                static_cast<Uint32>(shadow_draws.first[c] *
-                                    sizeof(SDL_GPUIndexedIndirectDrawCommand)),
+                static_cast<uint32_t>(shadow_draws.first[c] *
+                                      sizeof(gpu_indexed_indirect_command)),
                 shadow_draws.size[c]);
         }
     }
 
     if (!m_sprite_runs.empty()) {
+        const gpu_zone sprite_zone(backend, cmd_buf, "Shadow sprites");
         backend.bind_graphics_pipeline(pass, m_shadow_sprite_pipeline.get());
 
-        SDL_GPUBuffer* const sprite_buffers[] = {m_frame.sprite_buffer()};
+        vk_buffer* const sprite_buffers[] = {m_frame.sprite_buffer()};
         backend.bind_vertex_storage_buffers(pass, 0, sprite_buffers, 1);
 
         for (uint32_t c = 0; c < set.count; ++c) {
             enter_cascade(c);
             for (const sprite_run& run : m_sprite_runs) {
-                SDL_GPUTextureSamplerBinding sampler_binding{};
+                gpu_texture_sampler_binding sampler_binding{};
                 sampler_binding.texture = run.texture;
                 sampler_binding.sampler = m_sprite_sampler.get();
                 backend.bind_fragment_samplers(pass, 0, &sampler_binding, 1);
@@ -1541,14 +1434,15 @@ void renderer::draw_shadows(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf,
     // Particles that cast shadows: the whole shadow list into every
     // cascade; the viewport and scissor keep each to its tile.
     if (m_particles.active()) {
+        const gpu_zone particle_zone(backend, cmd_buf, "Shadow particles");
         backend.bind_graphics_pipeline(pass, m_particle_shadow_pipeline.get());
-        SDL_GPUBuffer* const buffers[] = {m_particles.render_buffer(),
-                                          m_particles.effect_buffer(),
-                                          m_particles.draw_lists()};
+        vk_buffer* const buffers[] = {m_particles.render_buffer(),
+                                      m_particles.effect_buffer(),
+                                      m_particles.draw_lists()};
         backend.bind_vertex_storage_buffers(pass, 0, buffers,
                                             SDL_arraysize(buffers));
-        const SDL_GPUTextureSamplerBinding atlas{m_particles.atlas(),
-                                                 m_particles.linear_sampler()};
+        const gpu_texture_sampler_binding atlas{m_particles.atlas(),
+                                                m_particles.linear_sampler()};
         backend.bind_fragment_samplers(pass, 0, &atlas, 1);
 
         particle_draw_constants constants{};
@@ -1566,41 +1460,47 @@ void renderer::draw_shadows(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf,
     backend.end_render_pass(pass);
 }
 
-bool renderer::draw(sdl_backend& backend, imgui_overlay& overlay,
+bool renderer::draw(vulkan_backend& backend, imgui_overlay& overlay,
                     render_resources& resources, assets& asset_store,
-                    const render_list& list, const std::string* screenshot_path)
+                    const render_list& list, profiler& prof,
+                    const std::string* screenshot_path)
 {
-    SDL_GPUCommandBuffer* cmd_buf = backend.acquire_command_buffer();
-    if (!cmd_buf)
+    vk_command_buffer* cmd_buf = nullptr;
+    {
+        // Waits for the GPU to finish the frame that last used this slot:
+        // how long the CPU sits idle because the GPU is behind.
+        const profiler_scope wait(prof, "Wait for GPU");
+        cmd_buf = backend.acquire_command_buffer();
+    }
+    if (!cmd_buf) {
+        overlay.prepare();
         return screenshot_path == nullptr;
+    }
 
-    SDL_GPUTexture* swapchain_texture = nullptr;
-    Uint32          window_width = 0, window_height = 0;
-    if (!backend.wait_and_acquire_swapchain_texture(
-            cmd_buf, &swapchain_texture, &window_width, &window_height)) {
+    vk_texture* swapchain_texture = nullptr;
+    uint32_t    window_width = 0, window_height = 0;
+    bool        acquired = false;
+    {
+        const profiler_scope acquire(prof, "Acquire swapchain");
+        acquired = backend.wait_and_acquire_swapchain_texture(
+            cmd_buf, &swapchain_texture, &window_width, &window_height);
+    }
+    // Without a swapchain image (a hidden run, or a swapchain being rebuilt)
+    // the frame still renders, into the offscreen targets, so the GPU
+    // particles and smoke keep advancing and a screenshot can be taken; it
+    // just is not shown. A minimized window has no size to render at.
+    if (!acquired || window_width == 0 || window_height == 0 ||
+        !m_gbuffer.resize(backend, window_width, window_height)) {
+        overlay.prepare();
         backend.cancel_command_buffer(cmd_buf);
         return screenshot_path == nullptr;
     }
 
-    if (!swapchain_texture) {
-        // Window is minimized, hidden, or too many frames are in flight:
-        // nothing to show. A screenshot is still taken, at the window's size,
-        // since it renders into its own target.
-        if (!screenshot_path) {
-            backend.submit_command_buffer(cmd_buf);
-            return true;
-        }
-        int width = 0, height = 0;
-        backend.get_window_size_in_pixels(&width, &height);
-        window_width  = static_cast<Uint32>(width);
-        window_height = static_cast<Uint32>(height);
-    }
-
-    if (!m_gbuffer.resize(backend, window_width, window_height)) {
-        // Nothing to draw into; try again next frame.
-        backend.submit_command_buffer(cmd_buf);
-        return screenshot_path == nullptr;
-    }
+    const profiler_scope record(prof, "Record frame");
+    // Closed by hand before the submit: a zone must end inside its command
+    // buffer.
+    std::optional<gpu_zone> frame_zone;
+    frame_zone.emplace(backend, cmd_buf, "Frame");
     // A resolution the device cannot allocate falls back to the one in use.
     if (!m_shadow_map.resize(backend, m_shadow_settings.resolution))
         m_shadow_settings.resolution = m_shadow_map.tile_size();
@@ -1651,7 +1551,7 @@ bool renderer::draw(sdl_backend& backend, imgui_overlay& overlay,
     uint32_t dropped_sprites = 0;
     m_sprite_runs.clear();
     for (const sprite_draw& draw : list.sprites) {
-        SDL_GPUTexture* texture =
+        vk_texture* texture =
             draw.texture.valid()
                 ? resources.get_or_upload_texture(asset_store, draw.texture)
                 : nullptr;
@@ -1740,8 +1640,11 @@ bool renderer::draw(sdl_backend& backend, imgui_overlay& overlay,
     smoke.focus     = game_camera_target(m_camera, list.focus,
                                          static_cast<float>(window_width));
     particles.smoke = m_smoke.place(m_smoke_settings, smoke.focus);
-    m_particles.prepare(backend, asset_store, list, m_particle_settings,
-                        particles);
+    {
+        const profiler_scope zone(prof, "Prepare particles");
+        m_particles.prepare(backend, asset_store, list, m_particle_settings,
+                            particles);
+    }
 
     smoke.inverse_view_projection = m_camera.view_projection.inverse();
     smoke.width                   = window_width;
@@ -1753,18 +1656,23 @@ bool renderer::draw(sdl_backend& backend, imgui_overlay& overlay,
         srgb_to_linear(env.sun_color) * std::max(env.sun_intensity, 0.0f);
     smoke.ambient_sky    = srgb_to_linear(env.ambient_sky);
     smoke.ambient_ground = srgb_to_linear(env.ambient_ground);
-    m_smoke.prepare(backend, list, m_smoke_settings,
-                    m_particles.smoke_seconds_left(), smoke);
+    {
+        const profiler_scope zone(prof, "Prepare smoke");
+        m_smoke.prepare(backend, list, m_smoke_settings,
+                        m_particles.smoke_seconds_left(), smoke);
+    }
 
-    SDL_GPUCopyPass* copy_pass = backend.begin_copy_pass(cmd_buf);
-    m_frame.flush(backend, copy_pass);
-    m_particles.upload(backend, copy_pass);
-    m_smoke.upload(backend, copy_pass);
-    backend.end_copy_pass(copy_pass);
+    {
+        const gpu_zone upload_zone(backend, cmd_buf, "Upload");
+        vk_copy_pass*  copy_pass = backend.begin_copy_pass(cmd_buf);
+        m_frame.flush(backend, copy_pass);
+        m_particles.upload(backend, copy_pass);
+        m_smoke.upload(backend, copy_pass);
+        backend.end_copy_pass(copy_pass);
+    }
 
-    // Uploads ImGui's vertex/index data; must run outside any render/copy
-    // pass, which is exactly the gap between the two passes here.
-    overlay.prepare(cmd_buf);
+    // Ends ImGui's frame: all of this frame's UI has been built by now.
+    overlay.prepare();
 
     // ---- Particles: emit, simulate, light, sort - all on the GPU. ---------
     // Before the shadow and geometry passes, which draw particle shadows and
@@ -1773,9 +1681,18 @@ bool renderer::draw(sdl_backend& backend, imgui_overlay& overlay,
     // The smoke's fields are cleared first when it starts, so this frame's
     // volume particles splat into a clean accumulator; its step runs on what
     // they splatted.
-    m_smoke.begin(backend, cmd_buf);
-    m_particles.simulate(backend, cmd_buf);
-    m_smoke.simulate(backend, cmd_buf);
+    {
+        const gpu_zone zone(backend, cmd_buf, "Smoke clear");
+        m_smoke.begin(backend, cmd_buf);
+    }
+    {
+        const gpu_zone zone(backend, cmd_buf, "Particles");
+        m_particles.simulate(backend, cmd_buf);
+    }
+    {
+        const gpu_zone zone(backend, cmd_buf, "Smoke simulate");
+        m_smoke.simulate(backend, cmd_buf);
+    }
 
     update_pixel_art_stretch(m_pixel_art, m_camera);
 
@@ -1798,7 +1715,10 @@ bool renderer::draw(sdl_backend& backend, imgui_overlay& overlay,
                                     m_particles.light_texture(2)};
     smoke_light.particle_sampler = m_particles.linear_sampler();
     smoke_light.particle_volume  = &m_particles.light_constants();
-    m_smoke.light(backend, cmd_buf, smoke_light);
+    {
+        const gpu_zone zone(backend, cmd_buf, "Smoke light");
+        m_smoke.light(backend, cmd_buf, smoke_light);
+    }
 
     const camera_constants camera_gpu = camera_gpu_constants(m_camera);
     backend.push_vertex_uniform_data(cmd_buf, 0, &camera_gpu,
@@ -1807,45 +1727,44 @@ bool renderer::draw(sdl_backend& backend, imgui_overlay& overlay,
     // ---- Geometry pass: meshes, boxes and sprites into the G-buffer. -------
     // Every target clears to zero, which for the material id is
     // MATERIAL_ID_NONE: the composite pass reads that as background.
-    SDL_GPUColorTargetInfo gbuffer_targets[GBUFFER_COLOR_TARGET_COUNT]{};
+    gpu_color_target gbuffer_targets[GBUFFER_COLOR_TARGET_COUNT]{};
     gbuffer_targets[GBUFFER_ALBEDO_TARGET].texture   = m_gbuffer.albedo();
     gbuffer_targets[GBUFFER_EMISSIVE_TARGET].texture = m_gbuffer.emissive();
     gbuffer_targets[GBUFFER_MATERIAL_TARGET].texture = m_gbuffer.material();
     gbuffer_targets[GBUFFER_NORMAL_TARGET].texture   = m_gbuffer.normal();
-    for (SDL_GPUColorTargetInfo& target : gbuffer_targets) {
-        target.clear_color = SDL_FColor{0.0f, 0.0f, 0.0f, 0.0f};
-        target.load_op     = SDL_GPU_LOADOP_CLEAR;
-        target.store_op    = SDL_GPU_STOREOP_STORE;
+    for (gpu_color_target& target : gbuffer_targets) {
+        target.load_op  = gpu_load_op::clear;  // clear_color is zero
+        target.store_op = gpu_store_op::store;
     }
 
     // Stored, unlike before the G-buffer: later passes read depth back.
-    SDL_GPUDepthStencilTargetInfo depth_target{};
-    depth_target.texture          = m_gbuffer.depth();
-    depth_target.clear_depth      = 1.0f;
-    depth_target.load_op          = SDL_GPU_LOADOP_CLEAR;
-    depth_target.store_op         = SDL_GPU_STOREOP_STORE;
-    depth_target.stencil_load_op  = SDL_GPU_LOADOP_DONT_CARE;
-    depth_target.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+    gpu_depth_target depth_target{};
+    depth_target.texture     = m_gbuffer.depth();
+    depth_target.clear_depth = 1.0f;
+    depth_target.load_op     = gpu_load_op::clear;
+    depth_target.store_op    = gpu_store_op::store;
 
-    SDL_GPURenderPass* render_pass = backend.begin_render_pass(
+    std::optional<gpu_zone> geometry_zone;
+    geometry_zone.emplace(backend, cmd_buf, "Geometry");
+    vk_render_pass* render_pass = backend.begin_render_pass(
         cmd_buf, gbuffer_targets, GBUFFER_COLOR_TARGET_COUNT, &depth_target);
 
     if (draws.count > 0) {
+        const gpu_zone zone(backend, cmd_buf, "Meshes");
         backend.bind_graphics_pipeline(render_pass, m_mesh_pipeline.get());
         backend.push_fragment_uniform_data(cmd_buf, 0, &m_pixel_art,
                                            sizeof(m_pixel_art));
 
-        SDL_GPUBufferBinding vertex_bindings[2]{};
+        gpu_buffer_binding vertex_bindings[2]{};
         vertex_bindings[0].buffer = resources.vertex_arena();
         vertex_bindings[1].buffer = m_draw_id_buffer.get();
         backend.bind_vertex_buffers(render_pass, 0, vertex_bindings, 2);
 
-        SDL_GPUBufferBinding index_binding{};
+        gpu_buffer_binding index_binding{};
         index_binding.buffer = resources.index_arena();
-        backend.bind_index_buffer(render_pass, index_binding,
-                                  SDL_GPU_INDEXELEMENTSIZE_32BIT);
+        backend.bind_index_buffer(render_pass, index_binding);
 
-        SDL_GPUBuffer* const object_buffers[] = {m_frame.object_buffer()};
+        vk_buffer* const object_buffers[] = {m_frame.object_buffer()};
         backend.bind_vertex_storage_buffers(render_pass, 0, object_buffers, 1);
 
         backend.draw_indexed_primitives_indirect(
@@ -1853,13 +1772,14 @@ bool renderer::draw(sdl_backend& backend, imgui_overlay& overlay,
     }
 
     if (!m_sprite_runs.empty()) {
+        const gpu_zone zone(backend, cmd_buf, "Sprites");
         backend.bind_graphics_pipeline(render_pass, m_sprite_pipeline.get());
 
-        SDL_GPUBuffer* const sprite_buffers[] = {m_frame.sprite_buffer()};
+        vk_buffer* const sprite_buffers[] = {m_frame.sprite_buffer()};
         backend.bind_vertex_storage_buffers(render_pass, 0, sprite_buffers, 1);
 
         for (const sprite_run& run : m_sprite_runs) {
-            SDL_GPUTextureSamplerBinding sampler_binding{};
+            gpu_texture_sampler_binding sampler_binding{};
             sampler_binding.texture = run.texture;
             sampler_binding.sampler = m_sprite_sampler.get();
             backend.bind_fragment_samplers(render_pass, 0, &sampler_binding, 1);
@@ -1871,12 +1791,15 @@ bool renderer::draw(sdl_backend& backend, imgui_overlay& overlay,
         }
     }
 
-    if (m_particles.active())
+    if (m_particles.active()) {
+        const gpu_zone zone(backend, cmd_buf, "Solid particles");
         draw_solid_particles(
             backend, cmd_buf, render_pass,
             particle_constants({}, 0, false, m_particles.pool_size()));
+    }
 
     backend.end_render_pass(render_pass);
+    geometry_zone.reset();
 
     // ---- Composite pass: lights the G-buffer into the HDR scene target. -----
     const light_environment& environment = list.environment;
@@ -1888,12 +1811,8 @@ bool renderer::draw(sdl_backend& backend, imgui_overlay& overlay,
     composite.ambient_ground =
         float4::from(srgb_to_linear(environment.ambient_ground), 0.0f);
     pack_sun_and_sky(composite, environment, m_camera);
-    composite.view             = m_gbuffer_view;
-    composite.light_count      = lights.count;
-    composite.smoke_origin     = m_smoke.volume_origin();
-    composite.smoke_inv_extent = m_smoke.volume_inv_extent();
-    composite.smoke_inv_extent.w =
-        std::clamp(m_smoke_settings.scene_occlusion, 0.0f, 1.0f);
+    composite.view        = m_gbuffer_view;
+    composite.light_count = lights.count;
     backend.push_fragment_uniform_data(cmd_buf, 0, &composite,
                                        sizeof(composite));
     backend.push_fragment_uniform_data(cmd_buf, 1, &m_pixel_art,
@@ -1903,24 +1822,40 @@ bool renderer::draw(sdl_backend& backend, imgui_overlay& overlay,
         m_particles.light_constants();
     backend.push_fragment_uniform_data(cmd_buf, 3, &particle_light,
                                        sizeof(particle_light));
+    const smoke_volume_constants smoke_volume_gpu = smoke_volume();
+    backend.push_fragment_uniform_data(cmd_buf, 4, &smoke_volume_gpu,
+                                       sizeof(smoke_volume_gpu));
 
     // The full-screen triangle overwrites every pixel, so no target's old
     // contents are ever loaded, here or in the post pass.
-    SDL_GPUColorTargetInfo scene_target{};
-    scene_target.texture  = m_gbuffer.scene();
-    scene_target.load_op  = SDL_GPU_LOADOP_DONT_CARE;
-    scene_target.store_op = SDL_GPU_STOREOP_STORE;
-    SDL_GPURenderPass* composite_pass =
-        backend.begin_render_pass(cmd_buf, &scene_target, 1, nullptr);
-    draw_composite(backend, composite_pass);
-    backend.end_render_pass(composite_pass);
+    {
+        const gpu_zone   zone(backend, cmd_buf, "Composite");
+        gpu_color_target scene_target{};
+        scene_target.texture  = m_gbuffer.scene();
+        scene_target.load_op  = gpu_load_op::dont_care;
+        scene_target.store_op = gpu_store_op::store;
+        vk_render_pass* composite_pass =
+            backend.begin_render_pass(cmd_buf, &scene_target, 1, nullptr);
+        draw_composite(backend, composite_pass);
+        backend.end_render_pass(composite_pass);
+    }
 
     // ---- Smoke: marched, then laid over the lit scene. ---------------------
-    m_smoke.march(backend, cmd_buf, m_gbuffer.depth(), m_gbuffer_sampler.get());
-    draw_smoke(backend, cmd_buf);
+    {
+        const gpu_zone zone(backend, cmd_buf, "Smoke march");
+        m_smoke.march(backend, cmd_buf, m_gbuffer.depth(),
+                      m_gbuffer_sampler.get());
+    }
+    {
+        const gpu_zone zone(backend, cmd_buf, "Smoke resolve");
+        draw_smoke(backend, cmd_buf);
+    }
 
     // ---- Particles: additive and alpha over the lit scene. ---------------
-    draw_particles(backend, cmd_buf, composite, lights.count);
+    {
+        const gpu_zone zone(backend, cmd_buf, "Particle draw");
+        draw_particles(backend, cmd_buf, composite, lights.count);
+    }
 
     // ---- Post pass: tonemaps the scene into the swapchain, then the overlay.
     post_constants post{};
@@ -1941,16 +1876,17 @@ bool renderer::draw(sdl_backend& backend, imgui_overlay& overlay,
                                        sizeof(m_palette_constants));
 
     if (swapchain_texture) {
-        SDL_GPUColorTargetInfo swapchain_target{};
+        const gpu_zone   zone(backend, cmd_buf, "Post + UI");
+        gpu_color_target swapchain_target{};
         swapchain_target.texture  = swapchain_texture;
-        swapchain_target.load_op  = SDL_GPU_LOADOP_DONT_CARE;
-        swapchain_target.store_op = SDL_GPU_STOREOP_STORE;
+        swapchain_target.load_op  = gpu_load_op::dont_care;
+        swapchain_target.store_op = gpu_store_op::store;
 
-        SDL_GPURenderPass* post_pass =
+        vk_render_pass* post_pass =
             backend.begin_render_pass(cmd_buf, &swapchain_target, 1, nullptr);
         draw_post(backend, post_pass);
         // Drawn last so the overlay always ends up on top of the scene.
-        overlay.render(cmd_buf, post_pass);
+        overlay.render(post_pass);
         backend.end_render_pass(post_pass);
     }
 
@@ -1961,7 +1897,9 @@ bool renderer::draw(sdl_backend& backend, imgui_overlay& overlay,
     m_previous_width           = window_width;
     m_previous_height          = window_height;
 
+    frame_zone.reset();
     if (!screenshot_path) {
+        const profiler_scope submit(prof, "Submit + present");
         backend.submit_command_buffer(cmd_buf);
         return true;
     }
@@ -1969,37 +1907,36 @@ bool renderer::draw(sdl_backend& backend, imgui_overlay& overlay,
     // The screenshot gets its own post pass into an offscreen target of the
     // swapchain's format (the pipeline is built for it), without the
     // overlay: the FPS counter would make every capture differ.
-    const SDL_GPUTextureFormat format = backend.get_swapchain_texture_format();
-    SDL_GPUTextureCreateInfo   capture_info{};
-    capture_info.type   = SDL_GPU_TEXTURETYPE_2D;
+    const VkFormat   format = backend.get_swapchain_texture_format();
+    gpu_texture_desc capture_info{};
+    capture_info.type   = gpu_texture_type::tex2d;
     capture_info.format = format;
     capture_info.usage =
-        SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    capture_info.width                = window_width;
-    capture_info.height               = window_height;
-    capture_info.layer_count_or_depth = 1;
-    capture_info.num_levels           = 1;
+        GPU_TEXTUREUSAGE_COLOR_TARGET | GPU_TEXTUREUSAGE_SAMPLER;
+    capture_info.width  = window_width;
+    capture_info.height = window_height;
+    capture_info.name   = "screenshot";
     const gpu_texture capture(backend.device(),
                               backend.create_texture(capture_info));
     if (!capture) {
-        SDL_Log("screenshot: create target failed: %s", SDL_GetError());
+        SDL_Log("screenshot: create target failed");
         backend.submit_command_buffer(cmd_buf);
         return false;
     }
 
-    SDL_GPUColorTargetInfo capture_target{};
+    gpu_color_target capture_target{};
     capture_target.texture  = capture.get();
-    capture_target.load_op  = SDL_GPU_LOADOP_DONT_CARE;
-    capture_target.store_op = SDL_GPU_STOREOP_STORE;
-    SDL_GPURenderPass* capture_pass =
+    capture_target.load_op  = gpu_load_op::dont_care;
+    capture_target.store_op = gpu_store_op::store;
+    vk_render_pass* capture_pass =
         backend.begin_render_pass(cmd_buf, &capture_target, 1, nullptr);
     draw_post(backend, capture_pass);
+    if (m_screenshot_overlay)
+        overlay.render(capture_pass);
     backend.end_render_pass(capture_pass);
 
-    const bool saved =
-        submit_and_save_png(backend.device(), cmd_buf, capture.get(), format,
-                            window_width, window_height, *screenshot_path);
-    return saved;
+    return submit_and_save_png(backend, cmd_buf, capture.get(), format,
+                               window_width, window_height, *screenshot_path);
 }
 
 }  // namespace lumi

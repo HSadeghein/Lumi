@@ -101,7 +101,7 @@ static const uint PARTICLE_COUNTER_CPU_SPAWNED = 10;
 static const uint PARTICLE_COUNTER_COUNT       = 16;
 
 // ---- The indirect-arguments buffer (uint[PARTICLE_ARGS_COUNT]) --------------
-// Dispatches are 3 uints, draws 4 (SDL_GPUIndirectDrawCommand).
+// Dispatches are 3 uints, draws 4 (VkDrawIndirectCommand).
 static const uint PARTICLE_ARGS_SIMULATE      = 0;
 static const uint PARTICLE_ARGS_EMIT_EVENTS   = 4;
 static const uint PARTICLE_ARGS_DRAW_ADDITIVE = 8;
@@ -322,15 +322,6 @@ struct particle_draw_constants {
     // light buffer. z = where the index list starts. w = 1 draws the
     // overdraw view instead.
     uint4 list;
-    // The volumetric smoke a particle is seen through and shaded by (see
-    // shared/smoke_volume.h): xyz = domain min corner, w = 1 when there is
-    // smoke this frame.
-    float4 smoke_origin;
-    // xyz = 1 / domain extent, w = extinction per world unit.
-    float4 smoke_inv_extent;
-    // xyz = unit direction towards the camera for the orthographic camera;
-    // w = 1 for the perspective camera, which uses the eye position instead.
-    float4 smoke_view;
 };
 
 #endif  // LUMI_PARTICLE_CONSTANTS_H

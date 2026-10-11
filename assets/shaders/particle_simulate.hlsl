@@ -21,21 +21,17 @@
 #include "smoke_constants.h"
 #include "smoke_math.h"
 
-Texture2D<float> DepthTexture : register(t0, space0);
-SamplerState DepthSampler : register(s0, space0);
-Texture2D<float4> NormalTexture : register(t1, space0);
-SamplerState NormalSampler : register(s1, space0);
-Texture2D<float> MaterialTexture : register(t2, space0);
-SamplerState MaterialSampler : register(s2, space0);
-Texture3D<float4> SmokeFlow : register(t3, space0);
-SamplerState SmokeFlowSampler : register(s3, space0);
+LUMI_COMPUTE_TEXTURE2D(float, DepthTexture, DepthSampler, 0);
+LUMI_COMPUTE_TEXTURE2D(float4, NormalTexture, NormalSampler, 1);
+LUMI_COMPUTE_TEXTURE2D(float, MaterialTexture, MaterialSampler, 2);
+LUMI_COMPUTE_TEXTURE3D(float4, SmokeFlow, SmokeFlowSampler, 3);
 
 LUMI_COMPUTE_CONSTANT_BUFFER(particle_frame_constants, Frame, 0);
-LUMI_COMPUTE_BUFFER(gpu_effect_params, Effects, 4);
-LUMI_COMPUTE_BUFFER(float4, Curves, 5);
-LUMI_COMPUTE_BUFFER(gpu_force_field, Fields, 6);
-LUMI_COMPUTE_BUFFER(uint, AliveList, 7);
-LUMI_COMPUTE_BUFFER(uint, Counters, 8);
+LUMI_COMPUTE_BUFFER(gpu_effect_params, Effects, 0);
+LUMI_COMPUTE_BUFFER(float4, Curves, 1);
+LUMI_COMPUTE_BUFFER(gpu_force_field, Fields, 2);
+LUMI_COMPUTE_BUFFER(uint, AliveList, 3);
+LUMI_COMPUTE_BUFFER(uint, Counters, 4);
 LUMI_COMPUTE_RW_BUFFER(gpu_particle, Particles, 0);
 LUMI_COMPUTE_RW_BUFFER(gpu_particle_render, Render, 1);
 LUMI_COMPUTE_RW_BUFFER(uint, Flags, 2);

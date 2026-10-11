@@ -18,10 +18,10 @@
 #include "particle_math.h"
 
 LUMI_COMPUTE_CONSTANT_BUFFER(particle_resolve_constants, Resolve, 0);
-[[vk::image_format("rgba16f")]] RWTexture2D<float4> LightR : register(u0, space1);
-[[vk::image_format("rgba16f")]] RWTexture2D<float4> LightG : register(u1, space1);
-[[vk::image_format("rgba16f")]] RWTexture2D<float4> LightB : register(u2, space1);
-LUMI_COMPUTE_RW_BUFFER(uint, LightAccum, 3);
+LUMI_COMPUTE_RW_TEXTURE2D(float4, "rgba16f", LightR, 0);
+LUMI_COMPUTE_RW_TEXTURE2D(float4, "rgba16f", LightG, 1);
+LUMI_COMPUTE_RW_TEXTURE2D(float4, "rgba16f", LightB, 2);
+LUMI_COMPUTE_RW_BUFFER(uint, LightAccum, 0);
 
 // Matches range_falloff in lighting.h.
 float falloff(float distance, float range)

@@ -67,10 +67,10 @@ constexpr uint32_t SKY_STEPS = 8;
 // Fewest cells per axis: the border alone takes two.
 constexpr uint32_t MIN_CELLS = 16;
 
-gpu_buffer make_buffer(sdl_backend& backend, SDL_GPUBufferUsageFlags usage,
+gpu_buffer make_buffer(vulkan_backend& backend, gpu_buffer_usage usage,
                        uint32_t bytes)
 {
-    SDL_GPUBufferCreateInfo info{};
+    gpu_buffer_desc info{};
     info.usage = usage;
     info.size  = std::max(bytes, 16u);
     return {backend.device(), backend.create_buffer(info)};
@@ -78,39 +78,37 @@ gpu_buffer make_buffer(sdl_backend& backend, SDL_GPUBufferUsageFlags usage,
 
 // A texture the kernels write and later passes sample, or nothing (after
 // logging) when the device cannot make one of this format.
-gpu_texture make_texture(sdl_backend& backend, SDL_GPUTextureType type,
-                         SDL_GPUTextureFormat format, uint32_t width,
-                         uint32_t height, uint32_t depth, const char* what)
+gpu_texture make_texture(vulkan_backend& backend, gpu_texture_type type,
+                         VkFormat format, uint32_t width, uint32_t height,
+                         uint32_t depth, const char* what)
 {
-    const SDL_GPUTextureUsageFlags usage =
-        SDL_GPU_TEXTUREUSAGE_SAMPLER |
-        SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+    const gpu_texture_usage usage =
+        GPU_TEXTUREUSAGE_SAMPLER | GPU_TEXTUREUSAGE_STORAGE;
     if (!backend.texture_supports_format(format, type, usage)) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "smoke: the device cannot write the %s texture format",
                      what);
         return {};
     }
-    SDL_GPUTextureCreateInfo info{};
-    info.type                 = type;
-    info.format               = format;
-    info.usage                = usage;
-    info.width                = width;
-    info.height               = height;
-    info.layer_count_or_depth = depth;
-    info.num_levels           = 1;
+    gpu_texture_desc info{};
+    info.type   = type;
+    info.format = format;
+    info.usage  = usage;
+    info.width  = width;
+    info.height = height;
+    info.depth  = depth;
+    info.name   = what;
     gpu_texture texture(backend.device(), backend.create_texture(info));
     if (!texture)
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "smoke: failed to create the %s texture: %s", what,
-                     SDL_GetError());
+                     "smoke: failed to create the %s texture", what);
     return texture;
 }
 
-gpu_texture make_volume(sdl_backend& backend, SDL_GPUTextureFormat format,
+gpu_texture make_volume(vulkan_backend& backend, VkFormat format,
                         const uint32_t dims[3], const char* what)
 {
-    return make_texture(backend, SDL_GPU_TEXTURETYPE_3D, format, dims[0],
+    return make_texture(backend, gpu_texture_type::tex3d, format, dims[0],
                         dims[1], dims[2], what);
 }
 
@@ -121,35 +119,27 @@ uint32_t groups(uint32_t count, uint32_t threads)
 
 // Begins a compute pass writing these textures and then these buffers, in
 // register order.
-SDL_GPUComputePass* begin_pass(
-    sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf,
-    std::initializer_list<SDL_GPUTexture*> textures,
-    std::initializer_list<SDL_GPUBuffer*>  buffers = {})
+vk_compute_pass* begin_pass(vulkan_backend& backend, vk_command_buffer* cmd_buf,
+                            std::initializer_list<vk_texture*> textures,
+                            std::initializer_list<vk_buffer*>  buffers = {})
 {
-    SDL_GPUStorageTextureReadWriteBinding texture_bindings[8]{};
-    SDL_GPUStorageBufferReadWriteBinding  buffer_bindings[8]{};
-    Uint32                                texture_count = 0;
-    Uint32                                buffer_count  = 0;
-    for (SDL_GPUTexture* texture : textures)
-        texture_bindings[texture_count++].texture = texture;
-    for (SDL_GPUBuffer* buffer : buffers)
-        buffer_bindings[buffer_count++].buffer = buffer;
-    return backend.begin_compute_pass(cmd_buf, texture_bindings, texture_count,
-                                      buffer_bindings, buffer_count);
+    return backend.begin_compute_pass(
+        cmd_buf, std::data(textures), static_cast<uint32_t>(textures.size()),
+        std::data(buffers), static_cast<uint32_t>(buffers.size()));
 }
 
-void bind_samplers(sdl_backend& backend, SDL_GPUComputePass* pass,
-                   std::initializer_list<SDL_GPUTextureSamplerBinding> samplers)
+void bind_samplers(vulkan_backend& backend, vk_compute_pass* pass,
+                   std::initializer_list<gpu_texture_sampler_binding> samplers)
 {
     backend.bind_compute_samplers(pass, 0, std::data(samplers),
-                                  static_cast<Uint32>(samplers.size()));
+                                  static_cast<uint32_t>(samplers.size()));
 }
 
-void bind_read(sdl_backend& backend, SDL_GPUComputePass* pass,
-               std::initializer_list<SDL_GPUBuffer*> buffers)
+void bind_read(vulkan_backend& backend, vk_compute_pass* pass,
+               std::initializer_list<vk_buffer*> buffers)
 {
     backend.bind_compute_storage_buffers(pass, 0, std::data(buffers),
-                                         static_cast<Uint32>(buffers.size()));
+                                         static_cast<uint32_t>(buffers.size()));
 }
 
 uint32_t round_to_bricks(uint32_t cells)
@@ -160,7 +150,7 @@ uint32_t round_to_bricks(uint32_t cells)
 
 }  // namespace
 
-std::optional<smoke_system> smoke_system::create(sdl_backend&        backend,
+std::optional<smoke_system> smoke_system::create(vulkan_backend&     backend,
                                                  const frame_config& config)
 {
     const uint32_t dims[3]    = {round_to_bricks(config.smoke_cells_x),
@@ -195,9 +185,8 @@ std::optional<smoke_system> smoke_system::create(sdl_backend&        backend,
     s.m_max_carves   = carves;
     s.m_max_fields   = fields;
 
-    constexpr SDL_GPUTextureFormat RGBA16F =
-        SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-    constexpr SDL_GPUTextureFormat R32F = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+    constexpr VkFormat RGBA16F = VK_FORMAT_R16G16B16A16_SFLOAT;
+    constexpr VkFormat R32F    = VK_FORMAT_R32_SFLOAT;
     for (uint32_t i = 0; i < 2; ++i) {
         s.m_velocity[i] = make_volume(backend, RGBA16F, dims, "velocity");
         s.m_medium[i]   = make_volume(backend, RGBA16F, dims, "medium");
@@ -208,11 +197,10 @@ std::optional<smoke_system> smoke_system::create(sdl_backend&        backend,
     s.m_curl          = make_volume(backend, RGBA16F, dims, "curl");
     s.m_light_env     = make_volume(backend, RGBA16F, dims, "light env");
     s.m_bounce_source = make_volume(backend, RGBA16F, half, "bounce source");
-    s.m_occupancy     = make_volume(backend, SDL_GPU_TEXTUREFORMAT_R16_FLOAT,
-                                    bricks, "occupancy");
+    s.m_occupancy =
+        make_volume(backend, VK_FORMAT_R16_SFLOAT, bricks, "occupancy");
     const uint32_t noise[3] = {NOISE_SIZE, NOISE_SIZE, NOISE_SIZE};
-    s.m_noise = make_volume(backend, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
-                            noise, "noise");
+    s.m_noise = make_volume(backend, VK_FORMAT_R8G8B8A8_UNORM, noise, "noise");
     const gpu_texture* all_textures[] = {
         &s.m_velocity[0], &s.m_velocity[1], &s.m_medium[0], &s.m_medium[1],
         &s.m_pressure[0], &s.m_pressure[1], &s.m_bounce[0], &s.m_bounce[1],
@@ -222,11 +210,9 @@ std::optional<smoke_system> smoke_system::create(sdl_backend&        backend,
         if (!*texture)
             return std::nullopt;
 
-    constexpr SDL_GPUBufferUsageFlags RW =
-        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
-        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
-    constexpr SDL_GPUBufferUsageFlags READ =
-        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ;
+    constexpr gpu_buffer_usage RW =
+        GPU_BUFFERUSAGE_STORAGE | GPU_BUFFERUSAGE_STORAGE;
+    constexpr gpu_buffer_usage READ = GPU_BUFFERUSAGE_STORAGE;
     s.m_obstacle_cells = make_buffer(backend, RW, cells * sizeof(uint32_t));
     s.m_obstacles      = make_buffer(backend, READ, obstacle_bytes);
     s.m_impulses       = make_buffer(backend, READ, impulse_bytes);
@@ -240,35 +226,35 @@ std::optional<smoke_system> smoke_system::create(sdl_backend&        backend,
     for (const gpu_buffer* buffer : all_buffers) {
         if (!*buffer) {
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                         "smoke: failed to create buffers: %s", SDL_GetError());
+                         "smoke: failed to create buffers");
             return std::nullopt;
         }
     }
 
-    SDL_GPUSamplerCreateInfo sampler{};
-    sampler.min_filter     = SDL_GPU_FILTER_LINEAR;
-    sampler.mag_filter     = SDL_GPU_FILTER_LINEAR;
-    sampler.mipmap_mode    = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
-    sampler.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    gpu_sampler_desc sampler{};
+    sampler.min_filter     = VK_FILTER_LINEAR;
+    sampler.mag_filter     = VK_FILTER_LINEAR;
+    sampler.mipmap_mode    = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    sampler.address_mode_u = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sampler.address_mode_v = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sampler.address_mode_w = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     s.m_linear_sampler =
         gpu_sampler(backend.device(), backend.create_sampler(sampler));
-    sampler.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
-    sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
-    sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+    sampler.address_mode_u = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    sampler.address_mode_v = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    sampler.address_mode_w = VK_SAMPLER_ADDRESS_MODE_REPEAT;
     s.m_wrap_sampler =
         gpu_sampler(backend.device(), backend.create_sampler(sampler));
-    sampler.min_filter     = SDL_GPU_FILTER_NEAREST;
-    sampler.mag_filter     = SDL_GPU_FILTER_NEAREST;
-    sampler.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    sampler.min_filter     = VK_FILTER_NEAREST;
+    sampler.mag_filter     = VK_FILTER_NEAREST;
+    sampler.address_mode_u = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sampler.address_mode_v = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sampler.address_mode_w = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     s.m_point_sampler =
         gpu_sampler(backend.device(), backend.create_sampler(sampler));
     if (!s.m_linear_sampler || !s.m_wrap_sampler || !s.m_point_sampler) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "smoke: failed to create samplers: %s", SDL_GetError());
+                     "smoke: failed to create samplers");
         return std::nullopt;
     }
 
@@ -281,7 +267,7 @@ std::optional<smoke_system> smoke_system::create(sdl_backend&        backend,
     return s;
 }
 
-bool smoke_system::reload_shaders(sdl_backend& backend, bool force)
+bool smoke_system::reload_shaders(vulkan_backend& backend, bool force)
 {
     static_assert(KERNEL_ID_COUNT == KERNEL_COUNT);
     bool rebuilt = false;
@@ -292,9 +278,8 @@ bool smoke_system::reload_shaders(sdl_backend& backend, bool force)
             continue;
         kernel.stamp = stamp;
 
-        SDL_GPUComputePipeline* pipeline =
-            backend.compile_compute_pipeline_hlsl_file(KERNEL_FILES[i],
-                                                       KERNEL_ENTRY_POINT);
+        vk_compute_pipeline* pipeline = backend.compile_compute_pipeline(
+            KERNEL_FILES[i], KERNEL_ENTRY_POINT);
         if (!pipeline) {
             SDL_Log("Shader reload failed for %s; keeping the previous kernel",
                     KERNEL_FILES[i]);
@@ -340,7 +325,7 @@ smoke_brush_target smoke_system::place(const smoke_settings& settings,
     return target;
 }
 
-void smoke_system::prepare(sdl_backend& backend, const render_list& list,
+void smoke_system::prepare(vulkan_backend& backend, const render_list& list,
                            const smoke_settings& settings, float seconds_left,
                            const smoke_view& view)
 {
@@ -444,15 +429,15 @@ void smoke_system::prepare(sdl_backend& backend, const render_list& list,
         m_active = false;
 }
 
-bool smoke_system::resize_march(sdl_backend& backend, uint32_t width,
+bool smoke_system::resize_march(vulkan_backend& backend, uint32_t width,
                                 uint32_t height)
 {
-    gpu_texture color = make_texture(backend, SDL_GPU_TEXTURETYPE_2D,
-                                     SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
-                                     width, height, 1, "march");
-    gpu_texture depth = make_texture(backend, SDL_GPU_TEXTURETYPE_2D,
-                                     SDL_GPU_TEXTUREFORMAT_R32_FLOAT, width,
-                                     height, 1, "march depth");
+    gpu_texture color =
+        make_texture(backend, gpu_texture_type::tex2d,
+                     VK_FORMAT_R16G16B16A16_SFLOAT, width, height, 1, "march");
+    gpu_texture depth =
+        make_texture(backend, gpu_texture_type::tex2d, VK_FORMAT_R32_SFLOAT,
+                     width, height, 1, "march depth");
     if (!color || !depth) {
         m_march_width  = 0;
         m_march_height = 0;
@@ -465,7 +450,7 @@ bool smoke_system::resize_march(sdl_backend& backend, uint32_t width,
     return true;
 }
 
-void smoke_system::upload(sdl_backend& backend, SDL_GPUCopyPass* pass)
+void smoke_system::upload(vulkan_backend& backend, vk_copy_pass* pass)
 {
     if (m_active) {
         m_uploads.copy(m_obstacle_span, m_obstacle_count, m_obstacles.get());
@@ -476,7 +461,7 @@ void smoke_system::upload(sdl_backend& backend, SDL_GPUCopyPass* pass)
     m_uploads.flush(backend, pass);
 }
 
-void smoke_system::begin(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf)
+void smoke_system::begin(vulkan_backend& backend, vk_command_buffer* cmd_buf)
 {
     if (!m_active)
         return;
@@ -485,8 +470,7 @@ void smoke_system::begin(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf)
     };
 
     if (!m_noise_baked) {
-        SDL_GPUComputePass* pass =
-            begin_pass(backend, cmd_buf, {m_noise.get()});
+        vk_compute_pass* pass = begin_pass(backend, cmd_buf, {m_noise.get()});
         backend.bind_compute_pipeline(pass, kernel(kernel_id::noise));
         const uint32_t g = groups(NOISE_SIZE, SMOKE_GROUP);
         backend.dispatch_compute(pass, g, g, g);
@@ -503,7 +487,7 @@ void smoke_system::begin(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf)
     step.half_dims = {m_half_dims[0], m_half_dims[1], m_half_dims[2],
                       m_half_dims[0] * m_half_dims[1] * m_half_dims[2]};
     backend.push_compute_uniform_data(cmd_buf, 0, &step, sizeof(step));
-    SDL_GPUComputePass* pass = begin_pass(
+    vk_compute_pass* pass = begin_pass(
         backend, cmd_buf,
         {m_velocity[0].get(), m_velocity[1].get(), m_medium[0].get(),
          m_medium[1].get(), m_pressure[0].get(), m_pressure[1].get()},
@@ -521,7 +505,7 @@ void smoke_system::begin(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf)
     m_pressure_at     = 0;
 }
 
-void smoke_system::simulate(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf)
+void smoke_system::simulate(vulkan_backend& backend, vk_command_buffer* cmd_buf)
 {
     if (!m_active)
         return;
@@ -556,21 +540,21 @@ void smoke_system::simulate(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf)
     const uint32_t gy     = groups(m_dims[1], SMOKE_GROUP);
     const uint32_t gz     = groups(m_dims[2], SMOKE_GROUP);
     uint32_t&      passes = m_stats.compute_passes;
-    const auto     run    = [&](SDL_GPUComputePass* pass, kernel_id id) {
+    const auto     run    = [&](vk_compute_pass* pass, kernel_id id) {
         backend.bind_compute_pipeline(pass, kernel(id));
         backend.dispatch_compute(pass, gx, gy, gz);
         backend.end_compute_pass(pass);
         ++passes;
     };
 
-    SDL_GPUSampler* const point  = m_point_sampler.get();
-    SDL_GPUSampler* const linear = m_linear_sampler.get();
-    const uint32_t        now    = m_field;
-    const uint32_t        next   = 1u - m_field;
+    vk_sampler* const point  = m_point_sampler.get();
+    vk_sampler* const linear = m_linear_sampler.get();
+    const uint32_t    now    = m_field;
+    const uint32_t    next   = 1u - m_field;
 
     // ---- Obstacles. ---------------------------------------------------------
     {
-        SDL_GPUComputePass* pass =
+        vk_compute_pass* pass =
             begin_pass(backend, cmd_buf, {}, {m_obstacle_cells.get()});
         bind_read(backend, pass, {m_obstacles.get()});
         run(pass, kernel_id::voxelize);
@@ -578,12 +562,12 @@ void smoke_system::simulate(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf)
 
     // ---- Velocity: curl, forces, advection. ----------------------------------
     {
-        SDL_GPUComputePass* pass = begin_pass(backend, cmd_buf, {m_curl.get()});
+        vk_compute_pass* pass = begin_pass(backend, cmd_buf, {m_curl.get()});
         bind_samplers(backend, pass, {{m_velocity[now].get(), point}});
         run(pass, kernel_id::curl);
     }
     {
-        SDL_GPUComputePass* pass =
+        vk_compute_pass* pass =
             begin_pass(backend, cmd_buf, {m_velocity[next].get()});
         bind_samplers(backend, pass,
                       {{m_velocity[now].get(), point},
@@ -595,7 +579,7 @@ void smoke_system::simulate(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf)
         run(pass, kernel_id::forces);
     }
     {
-        SDL_GPUComputePass* pass =
+        vk_compute_pass* pass =
             begin_pass(backend, cmd_buf, {m_velocity[now].get()});
         bind_samplers(backend, pass, {{m_velocity[next].get(), linear}});
         bind_read(backend, pass, {m_obstacle_cells.get(), m_obstacles.get()});
@@ -604,7 +588,7 @@ void smoke_system::simulate(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf)
 
     // ---- Pressure: divergence, Jacobi, projection. ---------------------------
     {
-        SDL_GPUComputePass* pass =
+        vk_compute_pass* pass =
             begin_pass(backend, cmd_buf, {m_divergence.get()});
         bind_samplers(backend, pass, {{m_velocity[now].get(), point}});
         bind_read(backend, pass, {m_obstacle_cells.get(), m_obstacles.get()});
@@ -618,8 +602,8 @@ void smoke_system::simulate(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf)
         step.pass.z = i == 0 ? 1u : 0u;
         if (i <= 1)
             backend.push_compute_uniform_data(cmd_buf, 0, &step, sizeof(step));
-        const uint32_t      out = 1u - m_pressure_at;
-        SDL_GPUComputePass* pass =
+        const uint32_t   out = 1u - m_pressure_at;
+        vk_compute_pass* pass =
             begin_pass(backend, cmd_buf, {m_pressure[out].get()});
         bind_samplers(backend, pass,
                       {{m_pressure[m_pressure_at].get(), point},
@@ -629,7 +613,7 @@ void smoke_system::simulate(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf)
         m_pressure_at = out;
     }
     {
-        SDL_GPUComputePass* pass =
+        vk_compute_pass* pass =
             begin_pass(backend, cmd_buf, {m_velocity[next].get()});
         bind_samplers(backend, pass,
                       {{m_velocity[now].get(), point},
@@ -640,7 +624,7 @@ void smoke_system::simulate(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf)
 
     // ---- Medium, then the bricks the march skips. ------------------------------
     {
-        SDL_GPUComputePass* pass = begin_pass(
+        vk_compute_pass* pass = begin_pass(
             backend, cmd_buf, {m_medium[next].get()}, {m_brush.get()});
         bind_samplers(
             backend, pass,
@@ -650,7 +634,7 @@ void smoke_system::simulate(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf)
         run(pass, kernel_id::advect_medium);
     }
     {
-        SDL_GPUComputePass* pass =
+        vk_compute_pass* pass =
             begin_pass(backend, cmd_buf, {m_occupancy.get()});
         bind_samplers(backend, pass, {{m_medium[next].get(), point}});
         backend.bind_compute_pipeline(pass, kernel(kernel_id::occupancy));
@@ -667,7 +651,7 @@ void smoke_system::simulate(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf)
     m_brush_half ^= 1u;
 }
 
-void smoke_system::light(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf,
+void smoke_system::light(vulkan_backend& backend, vk_command_buffer* cmd_buf,
                          const smoke_light_inputs& inputs)
 {
     if (!m_active || !inputs.shadow || !inputs.particle_volume)
@@ -699,12 +683,12 @@ void smoke_system::light(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf,
     backend.push_compute_uniform_data(cmd_buf, 1, inputs.shadow,
                                       sizeof(shadow_constants));
 
-    SDL_GPUSampler* const point  = m_point_sampler.get();
-    SDL_GPUSampler* const linear = m_linear_sampler.get();
-    SDL_GPUTexture* const medium = m_medium[m_field].get();
+    vk_sampler* const point  = m_point_sampler.get();
+    vk_sampler* const linear = m_linear_sampler.get();
+    vk_texture* const medium = m_medium[m_field].get();
 
     {
-        SDL_GPUComputePass* pass =
+        vk_compute_pass* pass =
             begin_pass(backend, cmd_buf, {m_light_env.get()});
         bind_samplers(
             backend, pass,
@@ -723,7 +707,7 @@ void smoke_system::light(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf,
     backend.push_compute_uniform_data(cmd_buf, 1, inputs.particle_volume,
                                       sizeof(particle_light_constants));
     {
-        SDL_GPUComputePass* pass = begin_pass(
+        vk_compute_pass* pass = begin_pass(
             backend, cmd_buf, {m_bounce_source.get(), m_bounce[0].get()});
         bind_samplers(backend, pass,
                       {{medium, linear},
@@ -739,8 +723,8 @@ void smoke_system::light(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf,
 
     m_bounce_at = 0;
     for (uint32_t i = 0; i < std::min(m_settings.bounces, 16u); ++i) {
-        const uint32_t      out = 1u - m_bounce_at;
-        SDL_GPUComputePass* pass =
+        const uint32_t   out = 1u - m_bounce_at;
+        vk_compute_pass* pass =
             begin_pass(backend, cmd_buf, {m_bounce[out].get()});
         bind_samplers(backend, pass,
                       {{m_bounce[m_bounce_at].get(), point},
@@ -754,9 +738,8 @@ void smoke_system::light(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf,
     }
 }
 
-void smoke_system::march(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf,
-                         SDL_GPUTexture* scene_depth,
-                         SDL_GPUSampler* point_sampler)
+void smoke_system::march(vulkan_backend& backend, vk_command_buffer* cmd_buf,
+                         vk_texture* scene_depth, vk_sampler* point_sampler)
 {
     if (!m_active || m_march_width == 0 || m_march_height == 0)
         return;
@@ -795,8 +778,8 @@ void smoke_system::march(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf,
     backend.push_compute_uniform_data(cmd_buf, 0, &constants,
                                       sizeof(constants));
 
-    SDL_GPUSampler* const linear = m_linear_sampler.get();
-    SDL_GPUComputePass*   pass =
+    vk_sampler* const linear = m_linear_sampler.get();
+    vk_compute_pass*  pass =
         begin_pass(backend, cmd_buf, {m_march.get(), m_march_depth.get()});
     bind_samplers(backend, pass,
                   {{scene_depth, point_sampler},

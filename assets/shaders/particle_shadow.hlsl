@@ -16,8 +16,7 @@ LUMI_STRUCTURED_BUFFER(gpu_particle_render, Render, 0);
 LUMI_STRUCTURED_BUFFER(gpu_effect_params, Effects, 1);
 LUMI_STRUCTURED_BUFFER(uint, DrawList, 2);
 
-Texture2D<float4> Atlas : register(t0, space2);
-SamplerState AtlasSampler : register(s0, space2);
+LUMI_FRAGMENT_TEXTURE2D(float4, Atlas, AtlasSampler, 0);
 
 struct VertexOutput
 {

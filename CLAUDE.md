@@ -1,8 +1,9 @@
 # Lumi engine
 
-C++20 engine for a 2.5D depth-lane side-scroller: SDL3 GPU (deferred G-buffer
-renderer, HLSL compiled at runtime through SDL_shadercross), EnTT for entities,
-Dear ImGui for tools. Two goals rule every change: **fast to run** (nothing
+C++23 engine for a 2.5D depth-lane side-scroller: a Vulkan 1.3 deferred
+G-buffer renderer on vulkan-hpp RAII + VMA (HLSL compiled to SPIR-V at runtime
+by the Vulkan SDK's DXC, cached on disk), SDL3 for the window, input and the
+Vulkan surface, EnTT for entities, Dear ImGui for tools. Two goals rule every change: **fast to run** (nothing
 allocates per frame, no virtual calls on the hot path) and **fast to edit**
 (one obvious place for each kind of change, a check that proves it works).
 
@@ -11,7 +12,10 @@ Roadmap: `ENGINE_PLAN.md`. Step-by-step "how do I add X": `docs/recipes.md`.
 ## Commands
 
 ```
-pwsh scripts/check.ps1           # build, tests, layer check, lint, format, smoke run
+pwsh scripts/check.ps1           # build, tests, layer check, lint, format,
+                                 # validated smoke run, reference images
+pwsh scripts/golden.ps1 -Save    # save this machine's reference images (once)
+pwsh scripts/golden.ps1          # compare a build against them
 pwsh scripts/check.ps1 -Fast     # build + tests + layer check only
 pwsh scripts/check.ps1 -Fix      # clang-format everything, then check
 ```
@@ -19,6 +23,8 @@ pwsh scripts/check.ps1 -Fix      # clang-format everything, then check
 developer shell: `cmake --build build`, `ctest --test-dir build`,
 `build/lumi_tests.exe -tc="*jump*"` for one test. First-time setup of the
 prebuilt SDL deps: `pwsh scripts/build_deps.ps1` (see `good-to-know.txt`).
+Needs the Vulkan SDK (`VULKAN_SDK`; 1.4.341 here) for the headers, VMA and
+DXC.
 
 ### Running the game unattended
 
@@ -28,10 +34,14 @@ prebuilt SDL deps: `pwsh scripts/build_deps.ps1` (see `good-to-know.txt`).
 |---|---|
 | `--frames N` | exit after N frames, exit code 0 on success |
 | `--fixed-frame` | one simulation step per frame: identical output every run |
-| `--hidden` | no visible window |
+| `--hidden` | no visible window and no swapchain: frames render offscreen |
 | `--screenshot F.png` | write the last frame (scene only, no ImGui) - needs `--frames` |
+| `--screenshot-ui` | include the ImGui overlay in that screenshot |
+| `--validate` | Vulkan validation + synchronization validation; any error exits 4 |
+| `--profiler` | open the profiler window (F2) from the first frame |
+| `--present vsync\|mailbox\|immediate` | swapchain present mode |
 | `--replay F` / `--record F` | drive the sim from / save per-step input |
-| `--bench` | print one JSON line of average ms per frame, pass and system |
+| `--bench` | print one JSON line of average ms per frame, system and GPU pass (`gpu_ms`) |
 | `--tonemap none\|agx`, `--look base\|golden\|punchy`, `--exposure EV` | tonemap choices |
 | `--palette NAME` | snap to `art/palettes/NAME.hex` |
 | `--cascades N` | sun shadow cascades, 0 (off) to 4 |
@@ -42,7 +52,8 @@ Scripted input: `python scripts/make_input_recording.py jump.lumiinput
 "right:60 jump right:30"`, then `--replay jump.lumiinput`. Typical visual
 check: `TestSDL --frames 120 --fixed-frame --hidden --screenshot out.png`,
 then open the PNG. Exit codes: 1 init/replay failure, 2 screenshot failed,
-3 recording not written, 64 bad command line.
+3 recording not written, 4 Vulkan validation error (`--validate`), 64 bad
+command line.
 
 ## Layout and layers
 
@@ -54,7 +65,7 @@ Each directory is a CMake library and may only use the layers listed for it.
 | `core/` `shared/` `input/` | lumi_core | - | math, handles, enums, CPU/GPU shared structs, `input_state` |
 | `assets/` | lumi_assets | core | CPU-side asset pools (textures, meshes, ...) |
 | `sim/` | lumi_sim | core, EnTT, `render/render_list.hpp` | components, systems, schedule, render-list extraction. **No SDL.** |
-| `render/` `platform/` | lumi_render | core, assets, SDL | GPU owners, renderer, ImGui overlay, SDL input/paths |
+| `render/` `platform/` | lumi_render | core, assets, SDL, Vulkan | GPU owners, renderer, ImGui overlay, SDL input/paths; `vk_*.cpp` + `vk_internal.hpp` are the Vulkan backend |
 | `editor/` | lumi_editor | sim, render, assets, ImGui | in-game tools |
 | `app/` | TestSDL | everything | `app` class (frame loop), `demo_level.cpp` (content), options |
 | `tests/` | lumi_tests | core, assets, sim | doctest; headless, < 1 s |
@@ -63,8 +74,12 @@ The renderer never sees the world. `sim/extract_render_list.cpp` turns the
 world into a `render_list` (pure data) and that is all `render/` receives.
 
 In-game tools: **F1** toggles one tabbed Tools window (View, Look, Scene,
-Prefabs, Particles; hidden by default). New panels are a tab in
-`app::draw_tools`.
+Prefabs, Particles, Profiler; hidden by default). New panels are a tab in
+`app::draw_tools`. **F2** toggles the profiler as its own window
+(`editor/profiler_panel.cpp`): CPU/GPU frame graphs, a flame chart of each
+pass, per-zone last/avg/max with history, and the Vulkan counters and memory.
+A new GPU pass gets a zone with `gpu_zone zone(backend, cmd, "Name");`, a CPU
+phase with `profiler_scope zone(prof, "Name");` (`core/profiler.hpp`).
 
 Frame (`app::run`): `pump_events` -> `simulate()` x N fixed 60 Hz steps ->
 `extract_render_list` -> `renderer::begin_frame` -> editor UI ->
@@ -111,10 +126,10 @@ Every type is exactly one of these kinds. The kind decides how it is written.
 class gbuffer {
    public:
     // Fallible construction without exceptions: logs why, returns empty.
-    [[nodiscard]] static std::optional<gbuffer> create(sdl_backend& backend,
-                                                       Uint32 width, Uint32 height);
-    [[nodiscard]] bool resize(sdl_backend& backend, Uint32 width, Uint32 height);
-    SDL_GPUTexture*    albedo() const { return m_albedo.get(); }
+    [[nodiscard]] static std::optional<gbuffer> create(vulkan_backend& backend,
+                                                       uint32_t width, uint32_t height);
+    [[nodiscard]] bool resize(vulkan_backend& backend, uint32_t width, uint32_t height);
+    vk_texture*        albedo() const { return m_albedo.get(); }
 
    private:
     gbuffer() = default;
@@ -128,11 +143,14 @@ class gbuffer {
   from `render/gpu_resource.hpp`, `std::vector`, other owners), so the class
   writes no destructor, copy or move. Copy is implicitly deleted, move works.
   Only classes wrapping process-wide state write their own destructor and
-  moves: `gpu_resource`, `sdl_backend`, `imgui_overlay`.
+  moves: `gpu_resource`, `vulkan_backend`, `imgui_overlay`.
 - **Owners never store a reference or pointer to another owner.** Pass
-  `sdl_backend&` (and the like) into each call that needs it. Raw SDL handles
-  of longer-lived objects (`SDL_GPUDevice*`) are fine to keep. This is what
-  lets every owner be moved.
+  `vulkan_backend&` (and the like) into each call that needs it. Raw handles
+  of longer-lived objects (`gpu_device*`, the backend's heap-allocated device
+  state) are fine to keep. This is what lets every owner be moved.
+- Releasing a GPU object (a `gpu_resource` going out of scope) is safe with
+  frames in flight: the backend keeps it until the GPU timeline passes the
+  last frame that could use it (`retire_raw` in `render/vk_device.cpp`).
 - Members are declared in dependency order: C++ destroys in reverse, so the
   device (`app::m_backend`, declared first) outlives everything made from it.
 - No `virtual` unless two real implementations exist today.
@@ -172,9 +190,38 @@ class gbuffer {
 
 ## Gotchas
 
-- Shaders compile at runtime from `assets/shaders/*.hlsl`; **Y** hot-reloads
-  them, **F** toggles the free camera. A shader that fails at startup makes
-  `renderer::create` fail (exit code 1, error in the log).
+- Shaders compile at runtime from `assets/shaders/*.hlsl` (DXC to SPIR-V,
+  `render/vk_shader_compiler.cpp`); **Y** hot-reloads them, **F** toggles the
+  free camera. A shader that fails at startup makes `renderer::create` fail
+  (exit code 1, error in the log). Compiled SPIR-V is cached in
+  `build/shader_cache/` (outside the repo), one file per entry point, keyed
+  by the hash of the shader and every header it includes, so a start only
+  compiles what changed; deleting the folder just costs one cold start. The
+  Vulkan pipeline cache is saved there too.
+- Binding model: bindless. Every texture, sampler and storage buffer is
+  written into one global descriptor set when it is created; all pipelines
+  share one layout. Shaders declare resources by slot with the `LUMI_*`
+  macros (`LUMI_FRAGMENT_TEXTURE2D(float4, Albedo, AlbedoSampler, 0)`,
+  `LUMI_COMPUTE_RW_BUFFER(uint, Counters, 0)`, ... in
+  `src/shared/shader_shared.h`), never with `register()` - a stray one fails
+  shader creation. Slots are what the `bind_*` / `push_*_uniform_data` calls
+  take, from 0 per kind and per stage; up to `GPU_MAX_UNIFORM_SLOTS` (16)
+  uniform blocks per stage. Binding records heap indices; a draw whose
+  bindings changed writes a small table into the frame's uniform ring.
+  Shaders that carry their own indices use `LUMI_TEXTURE2D_HEAP` and
+  `vulkan_backend::texture_index`.
+- Synchronization is per resource (`barrier_batch` in
+  `render/vk_commands.cpp`): each texture and buffer remembers its last use,
+  a pass's writes (targets, compute storage textures/buffers, copy
+  destinations) get a barrier only when needed, and go back to rest at pass
+  end - readable everywhere, sampleable textures in `READ_ONLY_OPTIMAL` - so
+  reads need none. Dispatches inside one compute pass are NOT ordered: a
+  kernel that reads what another wrote gets its own pass. `--validate` (in
+  `check.ps1`) turns on synchronization validation and fails the run on any
+  error.
+- Vulkan's clip space is y-down; `set_viewport` flips it with a negative
+  height, so the matrices and shaders keep the D3D/SDL_GPU y-up convention.
+  The swapchain is UNORM: `post.hlsl` encodes sRGB itself.
 - `src/shared/*.h` is also read by DXC: no C++-only syntax outside
   `#ifdef __cplusplus`.
 - Colours authored in code or picked in the editor are sRGB; never feed them
@@ -194,8 +241,9 @@ class gbuffer {
   quality and look are `smoke_settings`, edited in the Look tab. HLSL
   reserved words bit us here: `point`, `sampler_state`, and the intrinsics
   `step` / `length` cannot be variable names.
-- Shader pitfalls on the D3D12 path: every fragment stage must read every
-  vertex output, never bit-cast a small integer into a float (denormals are
-  flushed to zero), and sample depth textures rather than `Load()` them.
+- Shader habits from the old SDL_GPU D3D12 path, still worth keeping: every
+  fragment stage reads every vertex output, never bit-cast a small integer
+  into a float (denormals may be flushed to zero), and sample depth textures
+  rather than `Load()` them.
 - Logs go to stderr; `--bench` JSON goes to stdout.
 - Toolchain and dependency notes: `good-to-know.txt`.

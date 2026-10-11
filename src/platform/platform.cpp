@@ -68,6 +68,11 @@ std::string get_particle_dir()
 #endif
 }
 
+std::string get_shader_cache_dir()
+{
+    return get_base_path() + "shader_cache";
+}
+
 int64_t get_shader_write_time(const char* file)
 {
     std::error_code error;

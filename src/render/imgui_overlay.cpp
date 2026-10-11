@@ -2,10 +2,12 @@
 
 #include <imgui.h>
 #include <imgui_impl_sdl3.h>
-#include <imgui_impl_sdlgpu3.h>
+#include <imgui_impl_vulkan.h>
 
+#include <algorithm>
 #include <utility>
 
+#include "render/vk_internal.hpp"
 #include "shared/composite_constants.h"
 
 namespace lumi {
@@ -16,9 +18,22 @@ namespace {
 // destroy it out from under the first.
 bool g_overlay_alive = false;
 
+// The colour format ImGui's pipeline renders into. ImGui keeps a pointer to
+// it in its pipeline description, so it must outlive ImGui_ImplVulkan_Init.
+VkFormat g_overlay_format = VK_FORMAT_B8G8R8A8_UNORM;
+
+// ImGui's Vulkan backend loads its entry points through this (nothing here
+// links the Vulkan loader; see CMakeLists.txt).
+PFN_vkVoidFunction load_vulkan_function(const char* name, void* user)
+{
+    const gpu_device& device = *static_cast<const gpu_device*>(user);
+    return device.instance.getDispatcher()->vkGetInstanceProcAddr(
+        *device.instance, name);
+}
+
 }  // namespace
 
-std::optional<imgui_overlay> imgui_overlay::create(sdl_backend& backend)
+std::optional<imgui_overlay> imgui_overlay::create(vulkan_backend& backend)
 {
     SDL_assert(!g_overlay_alive && "only one imgui_overlay may exist");
 
@@ -32,19 +47,44 @@ std::optional<imgui_overlay> imgui_overlay::create(sdl_backend& backend)
     // persisting across runs.
     ImGui::GetIO().IniFilename = nullptr;
 
-    if (!ImGui_ImplSDL3_InitForSDLGPU(backend.window())) {
-        SDL_Log("ImGui_ImplSDL3_InitForSDLGPU failed");
+    if (!ImGui_ImplSDL3_InitForVulkan(backend.window())) {
+        SDL_Log("ImGui_ImplSDL3_InitForVulkan failed");
         return std::nullopt;
     }
     overlay.m_owns_sdl_backend = true;
 
-    ImGui_ImplSDLGPU3_InitInfo init_info{};
-    init_info.Device            = backend.device();
-    init_info.ColorTargetFormat = backend.get_swapchain_texture_format();
-    init_info.MSAASamples       = SDL_GPU_SAMPLECOUNT_1;
+    gpu_device& device = *backend.device();
+    overlay.m_device   = &device;
+    if (!ImGui_ImplVulkan_LoadFunctions(VK_API_VERSION_1_3,
+                                        load_vulkan_function, &device)) {
+        SDL_Log("ImGui_ImplVulkan_LoadFunctions failed");
+        return std::nullopt;
+    }
 
-    if (!ImGui_ImplSDLGPU3_Init(&init_info)) {
-        SDL_Log("ImGui_ImplSDLGPU3_Init failed");
+    // Drawn last into the swapchain image, inside the post pass's dynamic
+    // rendering.
+    g_overlay_format = backend.get_swapchain_texture_format();
+    ImGui_ImplVulkan_InitInfo init_info{};
+    init_info.ApiVersion     = VK_API_VERSION_1_3;
+    init_info.Instance       = *device.instance;
+    init_info.PhysicalDevice = *device.physical;
+    init_info.Device         = *device.device;
+    init_info.QueueFamily    = device.queue_family;
+    init_info.Queue          = *device.queue;
+    // ImGui's own pool, for the font atlas and any texture the UI shows.
+    init_info.DescriptorPoolSize = 64;
+    init_info.MinImageCount      = 2;
+    init_info.ImageCount    = std::max(backend.swapchain_image_count(), 2u);
+    init_info.PipelineCache = *device.pipeline_cache;
+    init_info.UseDynamicRendering          = true;
+    init_info.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
+    init_info.PipelineInfoMain.PipelineRenderingCreateInfo = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
+        .colorAttachmentCount    = 1,
+        .pColorAttachmentFormats = &g_overlay_format,
+    };
+    if (!ImGui_ImplVulkan_Init(&init_info)) {
+        SDL_Log("ImGui_ImplVulkan_Init failed");
         return std::nullopt;
     }
     overlay.m_owns_gpu_backend = true;
@@ -56,6 +96,7 @@ imgui_overlay::imgui_overlay(imgui_overlay&& other) noexcept
     : m_owns_context(std::exchange(other.m_owns_context, false)),
       m_owns_sdl_backend(std::exchange(other.m_owns_sdl_backend, false)),
       m_owns_gpu_backend(std::exchange(other.m_owns_gpu_backend, false)),
+      m_device(other.m_device),
       m_tools_visible(other.m_tools_visible)
 {}
 
@@ -66,6 +107,7 @@ imgui_overlay& imgui_overlay::operator=(imgui_overlay&& other) noexcept
         m_owns_context     = std::exchange(other.m_owns_context, false);
         m_owns_sdl_backend = std::exchange(other.m_owns_sdl_backend, false);
         m_owns_gpu_backend = std::exchange(other.m_owns_gpu_backend, false);
+        m_device           = other.m_device;
         m_tools_visible    = other.m_tools_visible;
     }
     return *this;
@@ -78,8 +120,12 @@ imgui_overlay::~imgui_overlay()
 
 void imgui_overlay::release()
 {
-    if (m_owns_gpu_backend)
-        ImGui_ImplSDLGPU3_Shutdown();
+    if (m_owns_gpu_backend) {
+        // ImGui destroys its buffers and pipeline immediately; the frames
+        // in flight may still be drawing with them.
+        gpu_wait_idle(m_device);
+        ImGui_ImplVulkan_Shutdown();
+    }
     if (m_owns_sdl_backend)
         ImGui_ImplSDL3_Shutdown();
     if (m_owns_context) {
@@ -98,7 +144,7 @@ void imgui_overlay::process_event(const SDL_Event& event)
 
 void imgui_overlay::new_frame()
 {
-    ImGui_ImplSDLGPU3_NewFrame();
+    ImGui_ImplVulkan_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
 }
@@ -418,17 +464,17 @@ void imgui_overlay::draw_tonemap(tonemap_settings& settings,
                            2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 }
 
-void imgui_overlay::prepare(SDL_GPUCommandBuffer* cmd_buf)
+void imgui_overlay::prepare()
 {
     ImGui::Render();
-    ImGui_ImplSDLGPU3_PrepareDrawData(ImGui::GetDrawData(), cmd_buf);
 }
 
-void imgui_overlay::render(SDL_GPUCommandBuffer* cmd_buf,
-                           SDL_GPURenderPass*    render_pass)
+void imgui_overlay::render(vk_render_pass* render_pass)
 {
-    ImGui_ImplSDLGPU3_RenderDrawData(ImGui::GetDrawData(), cmd_buf,
-                                     render_pass);
+    vk_command_buffer& cmd = *render_pass->cmd;
+    ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmd.cmd);
+    // ImGui bound its own pipeline and descriptors.
+    invalidate_bindings(cmd);
 }
 
 }  // namespace lumi

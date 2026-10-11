@@ -120,26 +120,41 @@ listed in the tools window's Look tab, and selectable with
    `static_assert(GPU_LAYOUT_OK<your_constants>)`.
 3. The `.hlsl` that reads it: `#include "your_constants.h"` (no `shared/`
    prefix; the directory is the shader include path).
-4. `src/render/renderer.cpp` - push it (`push_*_uniform_data`) or upload it
-   through `frame_state`. Update the stage's buffer counts in its
-   `pipeline_recipe`, or creating the shader fails.
+4. `src/render/renderer.cpp` - push it (`push_*_uniform_data`, the slot is
+   the one its `LUMI_*_CONSTANT_BUFFER` declares; up to
+   `GPU_MAX_UNIFORM_SLOTS` per stage) or upload it through `frame_state`.
+   Nothing else to update: the binding model is bindless, every pipeline
+   shares one layout.
 
 ## Add a render pipeline
 
 1. `assets/shaders/name.hlsl` with `vertex_main` / `fragment_main`.
 2. `src/render/renderer.cpp`:
-   - a `create_name_pipeline(sdl_backend&, const target_formats&,
-     SDL_GPUShader*, SDL_GPUShader*)` building the pipeline state
+   - a `create_name_pipeline(vulkan_backend&, const target_formats&,
+     vk_shader*, vk_shader*)` filling a `gpu_graphics_pipeline_desc`
      (`target_gbuffer` for a geometry pass, `target_shadow_map` for a
-     shadow caster);
-   - a `constexpr pipeline_recipe NAME_PIPELINE{...}` with each stage's
-     uniform/storage/sampler counts;
+     shadow caster, `create_fullscreen_pipeline` for a full-screen pass);
+   - a `constexpr pipeline_recipe NAME_PIPELINE{"name",
+     vertex_stage(FILE), fragment_stage(FILE), &create_name_pipeline}` -
+     no resource counts: the shader declares its resources by slot with
+     the `LUMI_*` macros and every pipeline shares the bindless layout;
    - one line for it in `renderer::for_each_pipeline`, which builds and
      hot-reloads every pipeline;
-   - its binds and draw in `renderer::draw`.
+   - its binds and draw in `renderer::draw`, inside a
+     `gpu_zone zone(backend, cmd_buf, "Name");` so the profiler shows it.
 3. `src/render/renderer.hpp` - `gpu_graphics_pipeline m_name_pipeline;` and
    `pipeline_shaders m_name_shaders;`.
-4. Check: `TestSDL --frames 30 --hidden --screenshot out.png`.
+4. Check: `TestSDL --frames 30 --hidden --validate --screenshot out.png`
+   (exit 0, no validation errors), then `pwsh scripts/golden.ps1`.
+
+## Profile a new pass or phase
+
+- GPU: wrap its commands in `gpu_zone zone(backend, cmd, "Name");`
+  (`render/vulkan_backend.hpp`). Zones nest and may span passes; the name
+  must be a string literal. It shows in the profiler (F2) and in `--bench`'s
+  `gpu_ms`.
+- CPU: `profiler_scope zone(prof, "Name");` (`core/profiler.hpp`) inside
+  `app::run` or anything it passes the `profiler&` to.
 
 ## Add per-frame GPU data (a new stream like sprites or lights)
 
@@ -163,7 +178,7 @@ listed in the tools window's Look tab, and selectable with
 
 Copy the shape from `src/render/gbuffer.hpp` (and CLAUDE.md, "Owner classes"):
 private constructor, `static std::optional<T> create(...)`, RAII members,
-no destructor. Pass `sdl_backend&` into methods instead of storing it. Add
+no destructor. Pass `vulkan_backend&` into methods instead of storing it. Add
 the `.cpp` to its layer's library in `CMakeLists.txt`. If the app owns it,
 add a member to `app` in dependency order and build it in `app::create`.
 
@@ -212,12 +227,13 @@ The checklist lives with the enums, in `src/core/particle_effect.hpp`:
 ## Add a particle compute kernel
 
 1. `assets/shaders/particle_name.hlsl` with a `main` entry: one file per
-   kernel, resources numbered per class with no gaps and every declared one
-   used (see the compute notes in `src/shared/shader_shared.h`).
+   kernel, resources numbered per class with no gaps (see the compute notes
+   in `src/shared/shader_shared.h`).
 2. `src/render/particle_system.cpp` - a `kernel_id` value and its file in
    `KERNEL_FILES` (bump `KERNEL_ID_COUNT` and `KERNEL_COUNT`), and its
    compute pass in `simulate`: a new pass whenever it reads what an earlier
-   dispatch wrote. Press **Y** in game to reload.
+   dispatch wrote (passes are where the barriers go). Press **Y** in game to
+   reload. `--validate` reports a missing pass as a synchronization error.
 
 ## Add volumetric smoke to a level
 

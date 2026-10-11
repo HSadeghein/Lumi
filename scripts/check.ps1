@@ -97,13 +97,23 @@ if (-not $Fast) {
         & $clang_format --dry-run --Werror @sources
     }
 
-    # The real game, headless: proves startup, shader compilation, a frame of
-    # every pass and a clean shutdown. The screenshot is left for inspection.
+    # The real game, headless, under the Vulkan validation layer with
+    # synchronization validation: proves startup, shader compilation, a frame
+    # of every pass, correct barriers and a clean shutdown. Any validation
+    # error makes the run exit with code 4. The screenshot is left for
+    # inspection.
     Step 'smoke run' {
         $shot = Join-Path $build 'smoke.png'
         & (Join-Path $build 'TestSDL.exe') --frames 30 --fixed-frame --hidden `
-            --screenshot $shot 2>&1 | Out-Null
+            --validate --screenshot $shot 2>&1 | Out-Null
         if ($LASTEXITCODE -eq 0) { Write-Host "screenshot: $shot" }
+    }
+
+    # Every scripts/golden.ps1 case against the reference images, when this
+    # machine has saved some (pwsh scripts/golden.ps1 -Save). They depend on
+    # the GPU and driver, so they live in build/, not in the repo.
+    if (Test-Path (Join-Path $build 'golden/reference')) {
+        Step 'golden images' { pwsh -NoProfile -File (Join-Path $PSScriptRoot 'golden.ps1') }
     }
 }
 

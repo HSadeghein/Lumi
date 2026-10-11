@@ -235,7 +235,7 @@ struct float4x4 {
     }
 
     // Right-handed orthographic projection mapping depth to [0, 1], the clip
-    // space every SDL_GPU backend uses (D3D12, Vulkan and Metal all agree here;
+    // space the renderer uses (D3D12, Vulkan and Metal all agree here;
     // only OpenGL's default is [-1, 1]). Emitting the OpenGL range instead puts
     // the whole scene at a negative depth that clamps to 0, which leaves the
     // depth buffer uniform and makes the last primitive drawn win every pixel.

@@ -2,24 +2,25 @@
 
 #include <utility>
 
-#include <SDL3/SDL.h>
+#include "render/gpu.hpp"
 
 namespace lumi {
 
-// Owns one SDL_GPU object and releases it when destroyed: the RAII building
+// Owns one GPU object and releases it when destroyed: the RAII building
 // block every renderer class is made of. Holding these as members is what
 // lets those classes follow the rule of zero (no destructor, no move
 // operations of their own; see CLAUDE.md).
 //
-// Move-only. Keeps the raw SDL_GPUDevice* it was created on, never a pointer
-// to the sdl_backend wrapper, so the owning class can be moved freely.
-// Releasing is safe with a frame still in flight: SDL defers destruction
-// until no command buffer references the object.
-template <typename T, void (*RELEASE)(SDL_GPUDevice*, T*)>
+// Move-only. Keeps the gpu_device it was created on - the backend's
+// heap-allocated device state, which never moves - never a pointer to the
+// vulkan_backend wrapper, so the owning class can be moved freely.
+// Releasing is safe with a frame still in flight: the device keeps the
+// object alive until the GPU has finished every frame that may use it.
+template <typename T, void (*RELEASE)(gpu_device*, T*)>
 class gpu_resource {
    public:
     gpu_resource() = default;
-    gpu_resource(SDL_GPUDevice* device, T* resource)
+    gpu_resource(gpu_device* device, T* resource)
         : m_device(device), m_resource(resource)
     {}
 
@@ -54,19 +55,19 @@ class gpu_resource {
     explicit         operator bool() const { return m_resource != nullptr; }
 
    private:
-    SDL_GPUDevice* m_device   = nullptr;
-    T*             m_resource = nullptr;
+    gpu_device* m_device   = nullptr;
+    T*          m_resource = nullptr;
 };
 
-using gpu_buffer = gpu_resource<SDL_GPUBuffer, SDL_ReleaseGPUBuffer>;
-using gpu_transfer_buffer =
-    gpu_resource<SDL_GPUTransferBuffer, SDL_ReleaseGPUTransferBuffer>;
-using gpu_texture = gpu_resource<SDL_GPUTexture, SDL_ReleaseGPUTexture>;
-using gpu_sampler = gpu_resource<SDL_GPUSampler, SDL_ReleaseGPUSampler>;
-using gpu_shader  = gpu_resource<SDL_GPUShader, SDL_ReleaseGPUShader>;
+using gpu_buffer  = gpu_resource<vk_buffer, gpu_release_buffer>;
+using gpu_texture = gpu_resource<vk_texture, gpu_release_texture>;
+using gpu_sampler = gpu_resource<vk_sampler, gpu_release_sampler>;
+using gpu_shader  = gpu_resource<vk_shader, gpu_release_shader>;
 using gpu_graphics_pipeline =
-    gpu_resource<SDL_GPUGraphicsPipeline, SDL_ReleaseGPUGraphicsPipeline>;
+    gpu_resource<vk_graphics_pipeline, gpu_release_graphics_pipeline>;
 using gpu_compute_pipeline =
-    gpu_resource<SDL_GPUComputePipeline, SDL_ReleaseGPUComputePipeline>;
+    gpu_resource<vk_compute_pipeline, gpu_release_compute_pipeline>;
+// Transfer buffers are vk_buffers too; the alias says what they are for.
+using gpu_transfer_buffer = gpu_buffer;
 
 }  // namespace lumi

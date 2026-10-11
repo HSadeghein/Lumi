@@ -7,7 +7,7 @@
 
 #include "assets/assets.hpp"
 #include "render/gpu_resource.hpp"
-#include "render/sdl_backend.hpp"
+#include "render/vulkan_backend.hpp"
 
 namespace lumi {
 
@@ -33,18 +33,9 @@ struct gpu_mesh {
 
 // GPU copies of the assets the renderer draws, uploaded on first use.
 //
-// RAII: owns every uploaded texture/shader and the mesh arenas. Rule of zero.
+// RAII: owns every uploaded texture and the mesh arenas. Rule of zero.
 class render_resources {
    public:
-    // All GPU-side binding metadata lives here, not in assets.
-    struct shader_upload_desc {
-        SDL_GPUShaderStage  stage           = SDL_GPU_SHADERSTAGE_VERTEX;
-        SDL_GPUShaderFormat format          = SDL_GPU_SHADERFORMAT_SPIRV;
-        const char*         entry_point     = "main";
-        uint32_t            sampler_count   = 0;
-        uint32_t            uniform_buffers = 0;
-    };
-
     // vertex_capacity/index_capacity size the shared arena every uploaded
     // mesh's geometry is bump-allocated from — the caller sums the vertex/
     // index counts of whatever meshes it already knows it will load (static,
@@ -56,24 +47,18 @@ class render_resources {
     //
     // Returns empty if the arenas cannot be created.
     [[nodiscard]] static std::optional<render_resources> create(
-        sdl_backend& backend, uint32_t vertex_capacity,
+        vulkan_backend& backend, uint32_t vertex_capacity,
         uint32_t index_capacity);
 
     // Uploads the texture from assets on first call for this handle; returns
     // the cached GPU texture after that. Same pool slot as assets' texture
     // pool, so the handle from assets::load_texture indexes straight in.
-    SDL_GPUTexture* get_or_upload_texture(assets&        asset_store,
-                                          texture_handle handle);
+    vk_texture* get_or_upload_texture(assets&        asset_store,
+                                      texture_handle handle);
 
     // Uploads the mesh from assets on first call for this handle; returns the
     // cached GPU mesh after that.
     const gpu_mesh* get_or_upload_mesh(assets& asset_store, mesh_handle handle);
-
-    // Uploads the shader from assets on first call for this handle; returns
-    // the cached GPU shader after that.
-    SDL_GPUShader* get_or_upload_shader(assets&                   asset_store,
-                                        shader_handle             handle,
-                                        const shader_upload_desc& desc);
 
     // Built-in unit cube spanning (0,0,0)-(1,1,1), one primitive, uploaded by
     // the constructor. Boxes are drawn as this mesh through the mesh pipeline,
@@ -84,8 +69,8 @@ class render_resources {
 
     // Backs every gpu_mesh's base_vertex/base_index — bind these once and
     // every uploaded mesh's primitives draw out of them.
-    SDL_GPUBuffer* vertex_arena() const { return m_vertex_arena.get(); }
-    SDL_GPUBuffer* index_arena() const { return m_index_arena.get(); }
+    vk_buffer* vertex_arena() const { return m_vertex_arena.get(); }
+    vk_buffer* index_arena() const { return m_index_arena.get(); }
 
    private:
     render_resources() = default;
@@ -94,15 +79,14 @@ class render_resources {
     // Returns false, leaving `out` untouched, when the arenas are full.
     bool upload_mesh(const mesh_data& data, gpu_mesh& out);
 
-    // The device everything here is created on. A raw SDL handle rather
-    // than the sdl_backend, which may move; the device itself never does.
-    SDL_GPUDevice* m_device = nullptr;
+    // The device everything here is created on: the backend's device state,
+    // which never moves, rather than the vulkan_backend wrapper, which may.
+    gpu_device* m_device = nullptr;
 
     // One slot per possible handle, same capacity as the matching assets pool
-    // — get_or_upload_*(handle) is a direct m_*[handle] read. A null texture/
-    // shader (or gpu_mesh.vertex_count == 0) means "not uploaded yet".
+    // — get_or_upload_*(handle) is a direct m_*[handle] read. A null texture
+    // (or gpu_mesh.vertex_count == 0) means "not uploaded yet".
     std::array<gpu_texture, assets::MAX_TEXTURES> m_textures{};
-    std::array<gpu_shader, assets::MAX_SHADERS>   m_shaders{};
     std::array<gpu_mesh, assets::MAX_MESHES>      m_meshes{};
     gpu_mesh                                      m_unit_box;
 

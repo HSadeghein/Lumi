@@ -9,13 +9,11 @@
 #include "smoke_constants.h"
 
 LUMI_COMPUTE_CONSTANT_BUFFER(smoke_step_constants, Step, 0);
-Texture3D<float4> Velocity : register(t0, space0);
-SamplerState VelocitySampler : register(s0, space0);
-Texture3D<float> Pressure : register(t1, space0);
-SamplerState PressureSampler : register(s1, space0);
-LUMI_COMPUTE_BUFFER(uint, ObstacleCells, 2);
-LUMI_COMPUTE_BUFFER(gpu_smoke_obstacle, Obstacles, 3);
-[[vk::image_format("rgba16f")]] RWTexture3D<float4> VelocityOut : register(u0, space1);
+LUMI_COMPUTE_TEXTURE3D(float4, Velocity, VelocitySampler, 0);
+LUMI_COMPUTE_TEXTURE3D(float, Pressure, PressureSampler, 1);
+LUMI_COMPUTE_BUFFER(uint, ObstacleCells, 0);
+LUMI_COMPUTE_BUFFER(gpu_smoke_obstacle, Obstacles, 1);
+LUMI_COMPUTE_RW_TEXTURE3D(float4, "rgba16f", VelocityOut, 0);
 
 #define LUMI_SMOKE_OBSTACLES
 #include "smoke_sim.h"

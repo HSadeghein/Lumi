@@ -29,6 +29,12 @@ constexpr const char* USAGE =
     "  --view N             start in G-buffer view N (0 final, 7 particle\n"
     "                       light, 8 particle overdraw, 9-12 smoke; see the\n"
     "                       View tab)\n"
+    "  --no-smoke           volumetric smoke off\n"
+    "  --validate           Vulkan validation + synchronization validation;\n"
+    "                       a run that logged an error exits with code 4\n"
+    "  --present NAME       swapchain mode: vsync, mailbox, immediate\n"
+    "  --profiler           open the profiler window (F2) at startup\n"
+    "  --screenshot-ui      include the ImGui overlay in --screenshot\n"
     "  --help              show this text\n";
 
 // Index of `name` in `names`, or -1 if it is missing or not there.
@@ -119,6 +125,24 @@ std::optional<app_options> parse_app_options(int argc, char** argv)
             options.exposure_ev = n;
         } else if (std::strcmp(arg, "--no-smoke") == 0) {
             options.no_smoke = true;
+        } else if (std::strcmp(arg, "--screenshot-ui") == 0) {
+            options.screenshot_ui = true;
+        } else if (std::strcmp(arg, "--profiler") == 0) {
+            options.profiler = true;
+        } else if (std::strcmp(arg, "--validate") == 0) {
+            options.validate = true;
+        } else if (std::strcmp(arg, "--present") == 0) {
+            const char* name  = value();
+            const int   index = find_name(name, lumi::PRESENT_MODE_NAMES,
+                                          lumi::PRESENT_MODE_COUNT);
+            if (index < 0) {
+                std::fprintf(stderr, "--present needs one of:");
+                for (const char* known : lumi::PRESENT_MODE_NAMES)
+                    std::fprintf(stderr, " %s", known);
+                std::fprintf(stderr, "\n");
+                return std::nullopt;
+            }
+            options.present = static_cast<lumi::present_mode>(index);
         } else if (std::strcmp(arg, "--cascades") == 0) {
             const char* count = value();
             char*       end   = nullptr;

@@ -7,9 +7,8 @@
 #include "smoke_sim.h"
 
 LUMI_COMPUTE_CONSTANT_BUFFER(smoke_step_constants, Step, 0);
-Texture3D<float4> Medium : register(t0, space0);
-SamplerState PointSampler : register(s0, space0);
-[[vk::image_format("r16f")]] RWTexture3D<float> Occupancy : register(u0, space1);
+LUMI_COMPUTE_TEXTURE3D(float4, Medium, PointSampler, 0);
+LUMI_COMPUTE_RW_TEXTURE3D(float, "r16f", Occupancy, 0);
 
 [numthreads(4, 4, 4)]
 void main(uint3 id : SV_DispatchThreadID)

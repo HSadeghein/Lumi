@@ -6,7 +6,7 @@
 #include <SDL3/SDL.h>
 
 #include "render/gpu_resource.hpp"
-#include "render/sdl_backend.hpp"
+#include "render/vulkan_backend.hpp"
 
 namespace lumi {
 
@@ -24,18 +24,18 @@ class shadow_map {
    public:
     // Picks the depth format and creates the atlas at 2 x tile_size square.
     // Returns empty if no depth format is sampleable or allocation failed.
-    [[nodiscard]] static std::optional<shadow_map> create(sdl_backend& backend,
-                                                          uint32_t tile_size);
+    [[nodiscard]] static std::optional<shadow_map> create(
+        vulkan_backend& backend, uint32_t tile_size);
 
     // Recreates the atlas if `tile_size` differs from the current one; a no-op
     // otherwise. Returns false, keeping the old atlas, if creation failed.
-    [[nodiscard]] bool resize(sdl_backend& backend, uint32_t tile_size);
+    [[nodiscard]] bool resize(vulkan_backend& backend, uint32_t tile_size);
 
-    SDL_GPUTexture*      atlas() const { return m_atlas.get(); }
-    SDL_GPUSampler*      sampler() const { return m_sampler.get(); }
-    SDL_GPUTextureFormat format() const { return m_format; }
-    uint32_t             tile_size() const { return m_tile_size; }
-    uint32_t             atlas_size() const { return m_tile_size * 2; }
+    vk_texture* atlas() const { return m_atlas.get(); }
+    vk_sampler* sampler() const { return m_sampler.get(); }
+    VkFormat    format() const { return m_format; }
+    uint32_t    tile_size() const { return m_tile_size; }
+    uint32_t    atlas_size() const { return m_tile_size * 2; }
 
     // Pixel origin of cascade `index`'s tile: tiles fill the grid row by row.
     uint32_t tile_x(uint32_t index) const { return (index % 2) * m_tile_size; }
@@ -44,10 +44,10 @@ class shadow_map {
    private:
     shadow_map() = default;
 
-    gpu_texture          m_atlas;
-    gpu_sampler          m_sampler;
-    SDL_GPUTextureFormat m_format    = SDL_GPU_TEXTUREFORMAT_INVALID;
-    uint32_t             m_tile_size = 0;
+    gpu_texture m_atlas;
+    gpu_sampler m_sampler;
+    VkFormat    m_format    = VK_FORMAT_UNDEFINED;
+    uint32_t    m_tile_size = 0;
 };
 
 }  // namespace lumi

@@ -33,6 +33,11 @@ namespace lumi {
 // project), else the staged copy next to the executable.
 [[nodiscard]] std::string get_particle_dir();
 
+// Where compiled SPIR-V is cached between runs: shader_cache/ next to the
+// executable, outside the source tree (build/ is not part of the repo).
+// Created on first use; deleting it only costs one cold start.
+[[nodiscard]] std::string get_shader_cache_dir();
+
 // Write time of `file` in get_shader_dir(), as a raw tick count; 0 when it
 // cannot be read, so a deleted-then-restored shader counts as changed.
 [[nodiscard]] int64_t get_shader_write_time(const char* file);

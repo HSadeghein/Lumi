@@ -5,6 +5,7 @@
 #include <charconv>
 #include <cstddef>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 #include <vector>
@@ -647,7 +648,7 @@ std::string write_particle_effect_text(const particle_effect&       effect,
     const char*      group = nullptr;
     const std::byte* base  = reinterpret_cast<const std::byte*>(&effect);
     for (const particle_effect_field& field : FIELDS) {
-        if (group != field.group) {
+        if (!group || std::strcmp(group, field.group) != 0) {
             if (group)
                 out += '\n';
             out += "# ";

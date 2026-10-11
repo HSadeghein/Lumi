@@ -58,8 +58,9 @@ any heap allocation in a simulation step or render-list extraction.
 ### 6. Every change can be verified without a person
 
 Unit tests run headless in under a second. The game runs unattended with
-`--frames`, `--fixed-frame`, `--screenshot`, `--replay` and `--bench`, and is
-deterministic frame for frame. `scripts/check.ps1` runs it all.
+`--frames`, `--fixed-frame`, `--screenshot`, `--replay`, `--bench` and
+`--validate`, and is deterministic frame for frame. `scripts/check.ps1` runs
+it all, including a reference-image comparison (`scripts/golden.ps1`).
 
 ---
 
@@ -70,6 +71,8 @@ deterministic frame for frame. `scripts/check.ps1` runs it all.
 | Fixed 60 Hz timestep, clamped frame time, interpolation | **Done** - `app::run`, `previous_transform` |
 | Renderer decoupled from the simulation | **Done** - `render_list`, `extract_render_list` |
 | ECS | **Done, using EnTT** (replaces the hand-rolled sparse set first planned). Deferred destruction via `queue_destroy` |
+| GPU backend | **Done**: Vulkan 1.3 on vulkan-hpp RAII + VMA, replacing SDL_GPU (see `docs/vulkan_migration.md`): bindless binding model (one global descriptor set, 16 uniform blocks per stage), timeline-based deferred destruction, offscreen hidden runs, validation + sync validation in `check.ps1`, dependency-tracked SPIR-V cache. 6x faster frames than SDL_GPU on `--bench`. Next: Slang |
+| Profiling | **Done**: GPU timestamp zones per pass, CPU zones per frame phase and system, profiler window (F2) with graphs, flame charts and Vulkan counters, `gpu_ms` in `--bench` |
 | Renderer | **Done**: deferred G-buffer, indirect mesh draws, instanced sprites, point lights, sun with cascaded shadow maps, procedural sky, pixel-art material, shader hot reload |
 | Particles | **Done**: GPU compute particles (emit, simulate, collision, sub-emitters, force fields, deterministic scan-built lists, bitonic alpha sort), particle light volume, solid/alpha/additive, `.particle` files and the Particles tab - see `docs/particles.md`. Next: bloom, a GPU stats readback |
 | Volumetric smoke | **Done**: camera-anchored fluid grid (obstacles, movers, expansion, vorticity, force fields), per-cell sun/sky/local light with bounces, raymarched with detail noise, smoke shadows on the scene, blasts and shot tunnels, pixel-art look - see `docs/volumetric_smoke.md`. Next: sparse bricks if `--bench` asks, sim-side concealment if gameplay asks |
@@ -167,7 +170,7 @@ pixel's cost does not depend on particle count.
 
 - [x] Pool, dead/alive lists, emit, simulate, additive indirect draw;
       `particle_emitter` component + `particle_emitter_system`; indirect
-      dispatch/draw wrappers in `sdl_backend`.
+      dispatch/draw wrappers in the GPU backend.
 - [x] Tracks: baked curves, `assets/particles/*.particle`, Particles tab
       with live rebake.
 - [x] Shapes, forces, curl noise, lane lock, pixel snap.
@@ -177,7 +180,7 @@ pixel's cost does not depend on particle count.
 - [x] Depth-buffer collision, sub-emitters, solid G-buffer particles, shadow
       casting.
 - [x] Two `--fixed-frame` screenshots byte-identical; cost measured with
-      `--bench` (see the design doc - SDL_GPU has no per-pass GPU timers).
+      `--bench` (per-pass GPU times now in its `gpu_ms` and the profiler).
 - [ ] Bloom (Colour), so HDR emission reads as glow.
 - [ ] Alive-count readback for the Particles tab.
 

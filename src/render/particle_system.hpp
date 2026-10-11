@@ -13,9 +13,9 @@
 #include "render/gpu_resource.hpp"
 #include "render/particle_settings.hpp"
 #include "render/render_list.hpp"
-#include "render/sdl_backend.hpp"
 #include "render/smoke_system.hpp"
 #include "render/upload_arena.hpp"
+#include "render/vulkan_backend.hpp"
 #include "shared/particle_constants.h"
 
 namespace lumi {
@@ -31,14 +31,14 @@ struct particle_view {
     float4   previous_view_depth{};
     // False on the first frame and after a resize: last frame's G-buffer is
     // then not what the previous matrices saw, so nothing collides.
-    bool            previous_valid = false;
-    SDL_GPUTexture* depth          = nullptr;
-    SDL_GPUTexture* normal         = nullptr;
-    SDL_GPUTexture* material       = nullptr;
+    bool        previous_valid = false;
+    vk_texture* depth          = nullptr;
+    vk_texture* normal         = nullptr;
+    vk_texture* material       = nullptr;
     // Nearest-neighbour, for reading the G-buffer texel for texel.
-    SDL_GPUSampler* point_sampler = nullptr;
-    uint32_t        width         = 0;
-    uint32_t        height        = 0;
+    vk_sampler* point_sampler = nullptr;
+    uint32_t    width         = 0;
+    uint32_t    height        = 0;
     // Where the light volume centres: the camera's target.
     float3 focus{};
     // Where volume particles splat their smoke and what carries them; see
@@ -65,12 +65,12 @@ class particle_system {
     // kernels. Returns empty when a kernel does not compile: there is no
     // previous one to fall back on.
     [[nodiscard]] static std::optional<particle_system> create(
-        sdl_backend& backend, const frame_config& config);
+        vulkan_backend& backend, const frame_config& config);
 
     // Recompiles the kernels whose files changed, or all of them with
     // `force` (a shared header changed). A kernel that fails keeps the one
     // in place. Returns true when any was rebuilt.
-    bool reload_shaders(sdl_backend& backend, bool force);
+    bool reload_shaders(vulkan_backend& backend, bool force);
 
     // Kills every particle: the next frame starts from an empty pool.
     void clear()
@@ -84,18 +84,18 @@ class particle_system {
     // (and the texture atlas) when the asset store's version changed, stages
     // this frame's spawn batches and force fields, and decides whether the
     // passes run at all - they do not once every particle is known dead.
-    void prepare(sdl_backend& backend, const assets& asset_store,
+    void prepare(vulkan_backend& backend, const assets& asset_store,
                  const render_list& list, const particle_settings& settings,
                  const particle_view& view);
 
     // Records the staged copies into the frame's copy pass. Call once for
     // every prepare().
-    void upload(sdl_backend& backend, SDL_GPUCopyPass* pass);
+    void upload(vulkan_backend& backend, vk_copy_pass* pass);
 
     // Records the compute passes: emit, simulate, light resolve, the scan
     // that builds every list, and the alpha sort. After the copy pass and
     // before the shadow pass, which may draw particle shadows.
-    void simulate(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf);
+    void simulate(vulkan_backend& backend, vk_command_buffer* cmd_buf);
 
     // Whether the passes ran this frame, so the particle draws have
     // something to draw.
@@ -108,38 +108,29 @@ class particle_system {
         return m_light;
     }
     // The volume's L1 harmonics for red, green and blue (channel 0..2).
-    [[nodiscard]] SDL_GPUTexture* light_texture(uint32_t channel) const
+    [[nodiscard]] vk_texture* light_texture(uint32_t channel) const
     {
         return m_light_textures[channel].get();
     }
-    [[nodiscard]] SDL_GPUSampler* linear_sampler() const
+    [[nodiscard]] vk_sampler* linear_sampler() const
     {
         return m_linear_sampler.get();
     }
-    [[nodiscard]] SDL_GPUSampler* point_sampler() const
+    [[nodiscard]] vk_sampler* point_sampler() const
     {
         return m_point_sampler.get();
     }
 
     // What the draw passes read.
-    [[nodiscard]] SDL_GPUTexture* atlas() const { return m_atlas.get(); }
-    [[nodiscard]] SDL_GPUBuffer*  render_buffer() const
-    {
-        return m_render.get();
-    }
-    [[nodiscard]] SDL_GPUBuffer* effect_buffer() const
-    {
-        return m_effects.get();
-    }
+    [[nodiscard]] vk_texture* atlas() const { return m_atlas.get(); }
+    [[nodiscard]] vk_buffer*  render_buffer() const { return m_render.get(); }
+    [[nodiscard]] vk_buffer*  effect_buffer() const { return m_effects.get(); }
     // Three lists of pool_size() entries: additive, solid, shadow.
-    [[nodiscard]] SDL_GPUBuffer* draw_lists() const
-    {
-        return m_draw_lists.get();
-    }
-    [[nodiscard]] SDL_GPUBuffer* sort_keys() const { return m_sort_keys.get(); }
+    [[nodiscard]] vk_buffer* draw_lists() const { return m_draw_lists.get(); }
+    [[nodiscard]] vk_buffer* sort_keys() const { return m_sort_keys.get(); }
     // Indirect draw arguments at PARTICLE_ARGS_DRAW_* (uint offsets).
-    [[nodiscard]] SDL_GPUBuffer* args() const { return m_args.get(); }
-    [[nodiscard]] uint32_t       pool_size() const { return m_pool; }
+    [[nodiscard]] vk_buffer* args() const { return m_args.get(); }
+    [[nodiscard]] uint32_t   pool_size() const { return m_pool; }
 
     [[nodiscard]] const particle_stats& stats() const { return m_stats; }
 
@@ -168,8 +159,8 @@ class particle_system {
     void bake_effects(const assets& asset_store);
     // Re-packs the textures the effects use into the atlas when that set
     // changed. Load and edit time only: it uploads synchronously.
-    void rebuild_atlas(sdl_backend& backend, const assets& asset_store);
-    void dispatch_sort(sdl_backend& backend, SDL_GPUCommandBuffer* cmd_buf);
+    void rebuild_atlas(vulkan_backend& backend, const assets& asset_store);
+    void dispatch_sort(vulkan_backend& backend, vk_command_buffer* cmd_buf);
 
     upload_arena m_uploads;
 

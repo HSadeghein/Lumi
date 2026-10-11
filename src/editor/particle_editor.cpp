@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 #include <utility>
@@ -391,7 +392,7 @@ void particle_editor::draw_panel(assets& asset_store, world& w,
     const char*                 group   = nullptr;
     bool                        open    = false;
     for (const particle_effect_field& field : particle_effect_fields()) {
-        if (field.group != group) {
+        if (!group || std::strcmp(field.group, group) != 0) {
             group = field.group;
             ImGui::SetNextItemOpen(group_open_by_default(group),
                                    ImGuiCond_FirstUseEver);
