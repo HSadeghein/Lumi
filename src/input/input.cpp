@@ -8,6 +8,7 @@ void input_begin_frame(input_state& input)
     input.escape_pressed         = false;
     input.reload_shaders_pressed = false;
     input.free_camera_toggled    = false;
+    input.pause_toggled          = false;
     input.mouse_delta_x          = 0.0f;
     input.mouse_delta_y          = 0.0f;
 }

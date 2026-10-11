@@ -979,7 +979,7 @@ bool create_swapchain(gpu_device& d)
         return false;
     }
 
-    // UNORM, never _SRGB: post.hlsl encodes sRGB itself.
+    // UNORM, never _SRGB: post/post.hlsl encodes sRGB itself.
     uint32_t format_count = 0;
     ivk.vkGetPhysicalDeviceSurfaceFormatsKHR(physical, *d.surface,
                                              &format_count, nullptr);

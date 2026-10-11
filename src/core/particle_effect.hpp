@@ -22,11 +22,11 @@ namespace lumi {
 //        particle_shape        -> particle_spawn_shape in shared/particle_sim.h
 //        particle_blend        -> renderer::draw_particles, the scan's draw
 //                                 lists (particle_scan_*.hlsl) and the class
-//                                 flags in particle_simulate.hlsl
+//                                 flags in particles/simulate/simulate.hlsl
 //        particle_orient       -> particle_corner in shared/particle_quad.h
 //        particle_sprite_shape -> particle_sprite_alpha in shared/particle_quad.h
-//        particle_collision    -> particle_collide in particle_simulate.hlsl
-//        force_field_type      -> apply_force_field in particle_simulate.hlsl
+//        particle_collision    -> particle_collide in particles/simulate/simulate.hlsl
+//        force_field_type      -> apply_force_field in particles/simulate/simulate.hlsl
 //   4. the editor picks the name up from the table on its own.
 
 // Most effects the asset pool holds; the GPU effect buffer is sized to match.

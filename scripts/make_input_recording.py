@@ -18,13 +18,14 @@ import struct
 import sys
 
 # input_state's fields, in declaration order: 12 bools, 2 floats (mouse
-# delta), 2 bools (mouse_look_held, fly_fast), 2 bytes of tail padding.
+# delta), 3 bools (mouse_look_held, fly_fast, pause_toggled), 1 byte of tail
+# padding.
 FIELDS = [
     "quit_requested", "move_left", "move_right", "jump_pressed", "jump_held",
     "escape_pressed", "reload_shaders_pressed", "free_camera_toggled",
     "fly_forward", "fly_backward", "fly_up", "fly_down",
 ]
-STEP_FORMAT = "<" + "?" * len(FIELDS) + "ff??2x"
+STEP_FORMAT = "<" + "?" * len(FIELDS) + "ff???x"
 STEP_SIZE = struct.calcsize(STEP_FORMAT)  # 24, matching sizeof(input_state)
 
 ACTIONS = {
@@ -65,7 +66,7 @@ def main():
         out.write(struct.pack("<III", 1, STEP_SIZE, len(steps)))
         for state in steps:
             out.write(struct.pack(STEP_FORMAT, *(state[f] for f in FIELDS),
-                                  0.0, 0.0, False, False))
+                                  0.0, 0.0, False, False, False))
     print(f"wrote {len(steps)} steps to {sys.argv[1]}")
     return 0
 

@@ -320,8 +320,11 @@ add_custom_command(TARGET TestSDL POST_BUILD
 # Shader source is compiled at runtime from assets/shaders, so the .hlsl files
 # are staged where get_shader_dir() (platform/platform.hpp) looks for them.
 # Their compiled SPIR-V is cached in shader_cache/ next to the executable
-# (get_shader_cache_dir), outside the source tree.
+# (get_shader_cache_dir), outside the source tree. The staged folder is cleared
+# first so a moved or deleted shader does not linger there; the shared headers
+# are staged into it again further down.
 add_custom_command(TARGET TestSDL POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:TestSDL>/shaders"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_SOURCE_DIR}/assets/shaders"
         "$<TARGET_FILE_DIR:TestSDL>/shaders"

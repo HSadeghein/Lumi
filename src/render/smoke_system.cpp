@@ -21,8 +21,7 @@ namespace lumi {
 
 namespace {
 
-// One file per kernel, so each has its own gap-free binding set (see the
-// compute notes in shared/shader_shared.h). Indexed by kernel_id.
+// One file per kernel, under assets/shaders/smoke/ Indexed by kernel_id.
 enum class kernel_id : uint32_t {
     init,
     voxelize,
@@ -42,25 +41,25 @@ enum class kernel_id : uint32_t {
 };
 constexpr uint32_t    KERNEL_ID_COUNT               = 15;
 constexpr const char* KERNEL_FILES[KERNEL_ID_COUNT] = {
-    "smoke_init.hlsl",
-    "smoke_voxelize.hlsl",
-    "smoke_curl.hlsl",
-    "smoke_forces.hlsl",
-    "smoke_advect_velocity.hlsl",
-    "smoke_divergence.hlsl",
-    "smoke_pressure.hlsl",
-    "smoke_project.hlsl",
-    "smoke_advect_medium.hlsl",
-    "smoke_occupancy.hlsl",
-    "smoke_light_env.hlsl",
-    "smoke_light_local.hlsl",
-    "smoke_light_bounce.hlsl",
-    "smoke_march.hlsl",
-    "smoke_noise.hlsl",
+    "smoke/simulate/init.hlsl",
+    "smoke/simulate/voxelize.hlsl",
+    "smoke/simulate/curl.hlsl",
+    "smoke/simulate/forces.hlsl",
+    "smoke/simulate/advect_velocity.hlsl",
+    "smoke/simulate/divergence.hlsl",
+    "smoke/simulate/pressure.hlsl",
+    "smoke/simulate/project.hlsl",
+    "smoke/simulate/advect_medium.hlsl",
+    "smoke/simulate/occupancy.hlsl",
+    "smoke/light/env.hlsl",
+    "smoke/light/local.hlsl",
+    "smoke/light/bounce.hlsl",
+    "smoke/render/march.hlsl",
+    "smoke/render/noise.hlsl",
 };
 constexpr const char* KERNEL_ENTRY_POINT = "main";
 
-// Side of the baked detail noise, in texels; smoke_noise.hlsl matches.
+// Side of the baked detail noise, in texels; smoke/render/noise.hlsl matches.
 constexpr uint32_t NOISE_SIZE = 64;
 // Steps up and down for the sky and ground visibility, two cells each.
 constexpr uint32_t SKY_STEPS = 8;

@@ -85,7 +85,7 @@ The checklist lives with the enum, in `src/core/light_type.hpp`:
    looks, and its name in `SURFACE_MATERIAL_NAMES` (bump the count).
 2. `src/shared/material_ids.h` - a `MATERIAL_ID_*` constant.
 3. `src/render/renderer.cpp` - its case in `box_material_id`.
-4. `assets/shaders/mesh.hlsl` (albedo) and `assets/shaders/composite.hlsl`
+4. `assets/shaders/geometry/mesh.hlsl` (albedo) and `assets/shaders/lighting/composite.hlsl`
    (lighting) - the branches on the new id. Press **Y** in game to reload.
 
 ## Add a tonemap operator
@@ -226,9 +226,10 @@ The checklist lives with the enums, in `src/core/particle_effect.hpp`:
 
 ## Add a particle compute kernel
 
-1. `assets/shaders/particle_name.hlsl` with a `main` entry: one file per
-   kernel, resources numbered per class with no gaps (see the compute notes
-   in `src/shared/shader_shared.h`).
+1. `assets/shaders/particles/simulate/name.hlsl` (or `particles/lists/`
+   for list building) with a `main` entry: one file per kernel, resources
+   declared by slot with the `LUMI_COMPUTE_*` macros
+   (`src/shared/shader_shared.h`).
 2. `src/render/particle_system.cpp` - a `kernel_id` value and its file in
    `KERNEL_FILES` (bump `KERNEL_ID_COUNT` and `KERNEL_COUNT`), and its
    compute pass in `simulate`: a new pass whenever it reads what an earlier

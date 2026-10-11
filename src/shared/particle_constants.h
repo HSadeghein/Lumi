@@ -135,7 +135,7 @@ static const uint PARTICLE_LIGHT_CELL_UINTS = 8;
 // emit and simulate, never by the CPU.
 struct gpu_particle {
     // xyz = world position. w = age in seconds; negative for a particle born
-    // later in the frame than its start (see particle_simulate.hlsl).
+    // later in the frame than its start (see particles/simulate/simulate.hlsl).
     float4 position_age;
     // xyz = velocity in units per second, w = 1 / lifetime.
     float4 velocity_inv_life;

@@ -312,7 +312,7 @@ runtime. Nothing here rules one out.
 
 ### 2.8 Swapchain, present, `--hidden` and screenshots
 
-- `post.hlsl` writes into an **offscreen LDR target**
+- `post/post.hlsl` writes into an **offscreen LDR target**
   (`R8G8B8A8_UNORM`, owned by the renderer) instead of straight into the
   swapchain. A blit copies it into the swapchain image, and ImGui draws on
   top of that.
@@ -321,7 +321,7 @@ runtime. Nothing here rules one out.
   - With `--hidden`, **no surface and no swapchain are created**, and the
     frame loop never presents. Some drivers block or fail when acquiring
     from a hidden window, and CI and agents shouldn't need a desktop.
-- The swapchain format is `B8G8R8A8_UNORM` (not `_SRGB`), because `post.hlsl`
+- The swapchain format is `B8G8R8A8_UNORM` (not `_SRGB`), because `post/post.hlsl`
   does the sRGB encode itself. The existing "swapchain is sRGB; output will
   be encoded twice" check moves to swapchain creation.
 - Present mode is FIFO by default, with MAILBOX available behind a flag.
@@ -473,7 +473,7 @@ time.
   runs (texture index in push constants instead of rebinding), the
   full-screen composite into HDR, post into the offscreen LDR target, blit to
   swapchain, ImGui.
-- Draw ids: keep `m_draw_id_buffer` for now so `mesh.hlsl` doesn't change.
+- Draw ids: keep `m_draw_id_buffer` for now so `geometry/mesh.hlsl` doesn't change.
   Later option: `SV_DrawIndex` / `gl_DrawID` from multi-draw indirect, and
   drop the buffer.
 - `screenshot.cpp`: copy the offscreen target to a readback buffer, wait on
@@ -487,7 +487,7 @@ time.
   `depth_read` transition, per-cascade viewport and scissor (negative-height
   rule), depth bias and depth clamp (`depthClampEnable`, which replaces "depth
   clip off").
-- `shadow.hlsl`, `shadow_sprite.hlsl`, `particle_shadow.hlsl`.
+- `shadow/mesh.hlsl`, `shadow/sprite.hlsl`, `shadow/particle.hlsl`.
 - **Done when:** the `--cascades 1..4` goldens and the Shadow cascades view
   match.
 

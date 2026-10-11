@@ -298,9 +298,14 @@ bool compile_hlsl_to_spirv(shader_compiler& compiler, const char* file_name,
     from_cache = false;
     const std::filesystem::path source_path =
         std::filesystem::path(get_shader_dir()) / file_name;
+    // Shaders sit in folders ("smoke/render/march.hlsl"); the cache is one flat
+    // directory, so the folders become part of the name.
     char cache_name[256];
     std::snprintf(cache_name, sizeof(cache_name), "%s.%s.%s.spv", file_name,
                   entry_point, stage_tag(stage));
+    for (char* c = cache_name; *c; ++c)
+        if (*c == '/' || *c == '\\')
+            *c = '.';
     const std::filesystem::path cache_path = compiler.cache_dir / cache_name;
 
     if (load_cached(compiler, cache_path, spirv)) {

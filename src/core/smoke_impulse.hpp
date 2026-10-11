@@ -12,7 +12,7 @@ namespace lumi {
 //   1. the value here, its name in SMOKE_IMPULSE_TYPE_NAMES, the count;
 //   2. the matching SMOKE_IMPULSE_* constant in shared/smoke_constants.h (the
 //      renderer static_asserts the two agree in render/smoke_system.cpp);
-//   3. its case in smoke_forces.hlsl and smoke_advect_medium.hlsl, and in
+//   3. its case in smoke/simulate/forces.hlsl and smoke/simulate/advect_medium.hlsl, and in
 //      smoke_carve_system (sim/systems.cpp) if it leaves a carve.
 enum class smoke_impulse_type : uint32_t {
     // An expansion from a point that also clears density within the

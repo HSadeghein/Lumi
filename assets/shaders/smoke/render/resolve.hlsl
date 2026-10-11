@@ -1,6 +1,6 @@
 // Smoke resolve: lays the march target over the HDR scene.
 //
-// Vertex stage: the full-screen triangle, as composite.hlsl.
+// Vertex stage: the full-screen triangle, as lighting/composite.hlsl.
 //
 // Fragment stage: upsamples the march target to this pixel - bilinear,
 // weighted towards the march texels whose depth matches this pixel's, so

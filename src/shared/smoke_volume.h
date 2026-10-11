@@ -22,7 +22,7 @@ bool smoke_volume_inside(smoke_volume_constants smoke, float3 uvw)
     return smoke.origin.w > 0.0f && all(uvw > 0.0f) && all(uvw < 1.0f);
 }
 
-// The smoke's light environment at p (smoke_light_env.hlsl): x = smoke
+// The smoke's light environment at p (smoke/light/env.hlsl): x = smoke
 // transmittance towards the sun, y = sky visibility, z = ground visibility,
 // w = the scene's sun shadow. Open air (1, 1, 1, 1) outside the smoke.
 float4 smoke_volume_environment(smoke_volume_constants smoke,

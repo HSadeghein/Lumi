@@ -1,5 +1,5 @@
 // Shadow pass, particles: every particle whose effect casts shadows, as an
-// alpha-tested cut-out in the sun's shadow atlas, like shadow_sprite.hlsl.
+// alpha-tested cut-out in the sun's shadow atlas, like shadow/sprite.hlsl.
 //
 // Vertex stage: slot 0 is this cascade's shadow_pass_constants, slot 1 the
 // particle draw constants (where the shadow list starts). The quad faces the

@@ -1,7 +1,7 @@
 #ifndef LUMI_SMOKE_SIM_H
 #define LUMI_SMOKE_SIM_H
 
-// HLSL only: what the smoke simulation kernels share (smoke_*.hlsl; the
+// HLSL only: what the smoke simulation kernels share (smoke/simulate/; the
 // design is section 6 of docs/volumetric_smoke.md).
 //
 // Coordinates: a kernel thread is one local cell; cell i's centre sits at

@@ -20,7 +20,7 @@ void main(uint3 id : SV_DispatchThreadID)
         Flags[i]    = 0u;
     }
 
-    // Both halves of the accumulator: see particle_light_resolve.hlsl.
+    // Both halves of the accumulator: see particles/simulate/light_resolve.hlsl.
     uint cells = Frame.light_dims.x * Frame.light_dims.y * Frame.light_dims.z;
     if (i < cells * PARTICLE_LIGHT_CELL_UINTS * 2u)
         LightAccum[i] = 0u;

@@ -134,7 +134,7 @@ TEST_CASE("shader cache entries round-trip and reject damage")
 {
     shader_cache_entry entry;
     entry.options_hash = hash_string("dxc -spirv");
-    entry.dependencies = {{"composite.hlsl", 11}, {"lighting.h", 22}};
+    entry.dependencies = {{"lighting/composite.hlsl", 11}, {"lighting.h", 22}};
     entry.spirv        = {0x07230203, 1, 2, 3, 4, 5};
 
     const std::vector<uint8_t> bytes = encode_shader_cache_entry(entry);

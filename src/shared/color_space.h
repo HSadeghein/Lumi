@@ -15,7 +15,7 @@
 //   * glTF material and vertex colours are linear by the glTF spec and are
 //     used as they are.
 //   * Lighting runs in linear and the composite pass writes linear HDR into
-//     the scene target. The post pass (post.hlsl) tonemaps it and encodes to
+//     the scene target. The post pass (post/post.hlsl) tonemaps it and encodes to
 //     sRGB (linear_to_srgb) because the swapchain is a plain UNORM format that
 //     stores whatever value it is given.
 

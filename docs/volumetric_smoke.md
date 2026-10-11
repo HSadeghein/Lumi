@@ -75,15 +75,15 @@ look like separate flat cards.
 | core | `core/particle_effect.hpp` | `particle_blend::volume`, the `volume.*` effect fields (section 10). |
 | shared | `shared/smoke_constants.h` | Every GPU struct: `smoke_step_constants`, `smoke_light_constants`, `smoke_march_constants`, `smoke_volume_constants` (how composite and the particle draws see the smoke, its own uniform block in both), `gpu_smoke_obstacle`, `gpu_smoke_impulse`, `gpu_smoke_carve`. |
 | shared | `shared/smoke_math.h` | Dual-lobe Henyey-Greenstein phase, multiple-scattering octaves, beer-powder, density remap, the bounce update. Compiled by C++ **and** HLSL and unit-tested, like `particle_math.h`. |
-| shared | `shared/smoke_volume.h` | HLSL only: sampling the field with erosion and carving, the sun transmittance lookup used by composite and `particle.hlsl`. |
-| shared | `shared/particle_fields.h` | `apply_force_field`, moved out of `particle_simulate.hlsl` so the smoke forces kernel applies the same fields. |
+| shared | `shared/smoke_volume.h` | HLSL only: sampling the field with erosion and carving, the sun transmittance lookup used by composite and `particles/draw.hlsl`. |
+| shared | `shared/particle_fields.h` | `apply_force_field`, moved out of `particles/simulate/simulate.hlsl` so the smoke forces kernel applies the same fields. |
 | sim | `smoke_interaction` component, `world::smoke_impulses`, `world::smoke_carves`, `queue_smoke_impulse`, `smoke_carve_system`, `extract_smoke` | What is solid, what pushes, what blasts or shoots holes. All in fixed-size arrays. |
 | render | `render/smoke_system.hpp/.cpp` | The owner: textures, buffers, kernels, `prepare` / `upload` / `simulate` / `light` / `march`. |
 | render | `render/smoke_settings.hpp` | The quality knobs and medium look, edited in the Look tab. |
 | render | `renderer.cpp` | Pass order, `draw_smoke` (the resolve draw), composite and particle-shader bindings. |
 | editor | `particle_editor.cpp`, Look tab | Volume fields per effect, the Smoke settings section, **Blast here** / **Shoot here** buttons. |
 | content | `assets/particles/smoke_grenade*.particle`, `demo_level.cpp` | The showcase: a smoke chamber (section 13). |
-| shaders | `assets/shaders/smoke_*.hlsl` | One file per kernel (the SDL_GPU binding rule from `docs/particles.md` section 4). |
+| shaders | `assets/shaders/smoke/` | One file per kernel: `simulate/` (the grid step), `light/` (sun, local and bounce light), `render/` (detail noise, march, resolve). |
 
 ## 4. The domain and its data
 
@@ -120,7 +120,7 @@ setting.
 | `bounce_source`, `bounce[2]` | RGBA16F, half grid (96 × 56 × 16) | local in-scatter and its bounces (section 7) |
 | `brush_accum` | uint buffer, half grid × 9 × 2 halves | fixed-point sums of density, heat, soot, decay, expansion, weight·velocity xyz, weight |
 | `occupancy` | R16F, one texel per 8³ brick (24 × 14 × 4) | the brick's maximum density, for skipping empty space |
-| `noise` | RGBA8, 64³, tiling | r Perlin-Worley (billows), g Worley (fine wisps), b value noise. Baked once by `smoke_noise.hlsl` on the first frame with smoke. |
+| `noise` | RGBA8, 64³, tiling | r Perlin-Worley (billows), g Worley (fine wisps), b value noise. Baked once by `smoke/render/noise.hlsl` on the first frame with smoke. |
 | `march`, `march_depth` | RGBA16F and R32F, half screen | rgb in-scattered light (premultiplied), a transmittance; the scene depth it marched to |
 
 About 50 MB at the defaults. Halving the cell counts gives an eighth of that.

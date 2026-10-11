@@ -53,6 +53,7 @@ void play_mode::play(world& w, camera& cam)
         m_has_start = true;
     }
     m_playing = true;
+    m_paused  = false;
     // The game camera follows the player. Mouse stays free for the UI.
     cam.free_mode = false;
 }
@@ -60,6 +61,7 @@ void play_mode::play(world& w, camera& cam)
 void play_mode::stop(camera& cam)
 {
     m_playing = false;
+    m_paused  = false;
     // Leaving the game camera behind: start the editor where it was looking.
     // A camera already in free-fly (F during play) keeps its own position.
     if (!cam.free_mode)
@@ -75,6 +77,12 @@ void play_mode::reset(world& w)
     // start point. While playing, the run restarts from the same start.
     if (!m_playing)
         m_has_start = false;
+}
+
+void play_mode::toggle_pause()
+{
+    if (m_playing)
+        m_paused = !m_paused;
 }
 
 void play_mode::draw_toolbar(world& w, camera& cam)
@@ -102,10 +110,16 @@ void play_mode::draw_toolbar(world& w, camera& cam)
         if (tinted_button("Reset (Shift+F5)", ImVec4(0.3f, 0.35f, 0.5f, 1.0f),
                           m_has_start))
             reset_pressed = true;
+        if (m_playing) {
+            ImGui::SameLine();
+            if (tinted_button(m_paused ? "Resume (Space)" : "Pause (Space)",
+                              ImVec4(0.55f, 0.45f, 0.15f, 1.0f)))
+                toggle_pause();
+        }
         ImGui::SameLine();
-        // Paused: stopped mid-run, so Play resumes and Reset has a start.
-        const char* status = m_playing     ? "Playing"
-                             : m_has_start ? "Paused (edit mode)"
+        // Stopped: halted mid-run, so Play resumes and Reset has a start.
+        const char* status = m_playing     ? (m_paused ? "Paused" : "Playing")
+                             : m_has_start ? "Stopped (edit mode)"
                                            : "Edit mode";
         ImGui::TextUnformatted(status);
     }

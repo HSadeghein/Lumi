@@ -47,11 +47,11 @@ GPU  copy pass       batches, fields (and baked effects + curves on change)
      compute         init (first frame) - kickoff - emit - emit events -
                      simulate - light resolve - scan reduce - scan blocks -
                      scan scatter - sort (alpha effects only)
-     shadow pass     + particles that cast shadows (particle_shadow.hlsl)
+     shadow pass     + particles that cast shadows (shadow/particle.hlsl)
      geometry pass   + solid particles into the G-buffer (fragment_gbuffer)
      composite       + the light volume, inside direct_light
      particle pass   alpha (sorted, back to front) then additive, into the
-                     HDR scene target (particle.hlsl)
+                     HDR scene target (particles/draw.hlsl)
      post
 ```
 
@@ -67,11 +67,10 @@ It is off on the first frame and after a resize.
 
 ## 4. The kernels
 
-One file per kernel (`assets/shaders/particle_*.hlsl`): SDL_GPU numbers a
-compute kernel's resources per class with no gaps, and DXC drops unused
-declarations, so kernels with different bindings cannot share a file. Every
-dependent step is its own compute pass, because SDL_GPU does not order
-dispatches inside one pass.
+One file per kernel: `assets/shaders/particles/simulate/` (init, kickoff,
+emit, emit_events, simulate, light_resolve) and `particles/lists/` (the scan
+and sort); the draw shader is `particles/draw.hlsl`. Every dependent step is
+its own compute pass, because dispatches inside one pass are not ordered.
 
 | Kernel | Threads | Does |
 |---|---|---|

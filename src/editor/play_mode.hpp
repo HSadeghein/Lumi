@@ -17,6 +17,10 @@ namespace lumi {
 // before that first Play are part of the start; edits made while paused
 // mid-run are undone by Reset.
 //
+// Pause (Space) freezes in-game time while staying in Play: the game camera,
+// the HUD and the free camera keep working, but the simulation, GPU particles
+// and smoke stand still until Space is pressed again. Stop and Play clear it.
+//
 // Like the other editors, this file may call ImGui directly.
 class play_mode {
    public:
@@ -34,8 +38,16 @@ class play_mode {
     // window hidden.
     void draw_toolbar(world& w, camera& cam);
 
+    // Pauses or resumes in-game time; ignored outside Play, where the world
+    // is frozen already. Call before draw_toolbar so it shows this frame.
+    void toggle_pause();
+
     // Whether the game is running; the app steps the simulation only then.
     [[nodiscard]] bool playing() const { return m_playing; }
+
+    // Whether in-game time advances: playing and not paused. The app steps
+    // the simulation only then.
+    [[nodiscard]] bool running() const { return m_playing && !m_paused; }
 
     // Edit mode proper: frozen world, free camera, picking and gizmos.
     [[nodiscard]] bool editing() const { return !m_playing; }
@@ -46,6 +58,8 @@ class play_mode {
     void reset(world& w);
 
     bool m_playing;
+    // Paused mid-play (Space). Only meaningful while m_playing.
+    bool m_paused = false;
     // Whether m_snapshot holds the start of the current run, i.e. Reset has
     // somewhere to go back to.
     bool m_has_start = false;

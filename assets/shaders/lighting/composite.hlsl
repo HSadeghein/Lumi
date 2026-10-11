@@ -6,7 +6,7 @@
 // two-triangle quad has along its diagonal.
 //
 // Fragment stage: reads the G-buffer back, lights it, and writes the linear
-// HDR scene target, which the post pass (post.hlsl) tonemaps to the screen.
+// HDR scene target, which the post pass (post/post.hlsl) tonemaps to the screen.
 // Every pixel gets hemisphere ambient, the sun (shadowed through the cascaded
 // shadow atlas and by the volumetric smoke) and each light in the frame's
 // light buffer; pixels with no geometry get the sky (sky.h). The debug views put a single target on screen

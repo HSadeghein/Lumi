@@ -3,8 +3,8 @@
 
 // HLSL only: what the particle draw shaders share - expanding a particle into
 // its quad for each orientation, and the image drawn on it (procedural shape
-// or flipbook texture). Used by particle.hlsl, particle_gbuffer.hlsl and
-// particle_shadow.hlsl.
+// or flipbook texture). Used by particles/draw.hlsl (both fragment stages) and
+// shadow/particle.hlsl.
 #ifndef __cplusplus
 
 #include "camera_constants.h"
@@ -64,7 +64,7 @@ float4 particle_corner_clip(gpu_particle_render r, gpu_effect_params e,
             break;
     }
 
-    // Camera-facing: built in view space, like sprite.hlsl, with y rescaled
+    // Camera-facing: built in view space, like geometry/sprite.hlsl, with y rescaled
     // so a world unit covers as many pixels up as across under the tilted
     // orthographic camera.
     float  pixels_x   = abs(cam.projection[0][0]) * cam.viewport.x;

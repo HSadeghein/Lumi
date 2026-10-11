@@ -42,8 +42,7 @@ namespace lumi {
 
 namespace {
 
-// One file per kernel, so each has its own gap-free binding set (see the
-// compute notes in shared/shader_shared.h). Indexed by kernel_id.
+// One file per kernel, under assets/shaders/particles/ Indexed by kernel_id.
 enum class kernel_id : uint32_t {
     init,
     kickoff,
@@ -59,12 +58,17 @@ enum class kernel_id : uint32_t {
 };
 constexpr uint32_t    KERNEL_ID_COUNT               = 11;
 constexpr const char* KERNEL_FILES[KERNEL_ID_COUNT] = {
-    "particle_init.hlsl",         "particle_kickoff.hlsl",
-    "particle_emit.hlsl",         "particle_emit_events.hlsl",
-    "particle_simulate.hlsl",     "particle_light_resolve.hlsl",
-    "particle_scan_reduce.hlsl",  "particle_scan_blocks.hlsl",
-    "particle_scan_scatter.hlsl", "particle_sort_local.hlsl",
-    "particle_sort_global.hlsl",
+    "particles/simulate/init.hlsl",
+    "particles/simulate/kickoff.hlsl",
+    "particles/simulate/emit.hlsl",
+    "particles/simulate/emit_events.hlsl",
+    "particles/simulate/simulate.hlsl",
+    "particles/simulate/light_resolve.hlsl",
+    "particles/lists/scan_reduce.hlsl",
+    "particles/lists/scan_blocks.hlsl",
+    "particles/lists/scan_scatter.hlsl",
+    "particles/lists/sort_local.hlsl",
+    "particles/lists/sort_global.hlsl",
 };
 constexpr const char* KERNEL_ENTRY_POINT = "main";
 

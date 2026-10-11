@@ -275,26 +275,26 @@ class renderer {
     gpu_graphics_pipeline m_composite_pipeline;
     pipeline_shaders      m_composite_shaders;
     // Full-screen pass that tonemaps the scene target into the swapchain;
-    // see post.hlsl.
+    // see post/post.hlsl.
     gpu_graphics_pipeline m_post_pipeline;
     pipeline_shaders      m_post_shaders;
     // Depth-only passes into the shadow atlas: the frame's own indirect
-    // mesh/box draws through a cascade's light matrix (shadow.hlsl), and the
-    // sprites as alpha-tested cut-outs facing the sun (shadow_sprite.hlsl).
+    // mesh/box draws through a cascade's light matrix (shadow/mesh.hlsl), and the
+    // sprites as alpha-tested cut-outs facing the sun (shadow/sprite.hlsl).
     gpu_graphics_pipeline m_shadow_pipeline;
     pipeline_shaders      m_shadow_shaders;
     gpu_graphics_pipeline m_shadow_sprite_pipeline;
     pipeline_shaders      m_shadow_sprite_shaders;
-    // Particles (particle.hlsl): additive and premultiplied alpha into the
+    // Particles (particles/draw.hlsl): additive and premultiplied alpha into the
     // HDR scene target, and solid ones into the G-buffer; and particles as
-    // cut-outs in the shadow atlas (particle_shadow.hlsl).
+    // cut-outs in the shadow atlas (shadow/particle.hlsl).
     gpu_graphics_pipeline m_particle_pipeline;
     pipeline_shaders      m_particle_shaders;
     gpu_graphics_pipeline m_particle_gbuffer_pipeline;
     pipeline_shaders      m_particle_gbuffer_shaders;
     gpu_graphics_pipeline m_particle_shadow_pipeline;
     pipeline_shaders      m_particle_shadow_shaders;
-    // The smoke's march target over the HDR scene target (smoke_resolve.hlsl):
+    // The smoke's march target over the HDR scene target (smoke/render/resolve.hlsl):
     // scene x transmittance + scattered light, in one blend.
     gpu_graphics_pipeline m_smoke_resolve_pipeline;
     pipeline_shaders      m_smoke_resolve_shaders;

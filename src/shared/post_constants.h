@@ -3,7 +3,7 @@
 
 #include "shader_shared.h"
 
-// The post pass (post.hlsl) turns the composite pass's linear HDR scene into
+// The post pass (post/post.hlsl) turns the composite pass's linear HDR scene into
 // the image on screen: exposure, tonemap, optional palette snap, sRGB encode
 // and a dither against banding.
 

@@ -6,9 +6,9 @@
 // The pixel-art surface style, applied to anything drawn with
 // MATERIAL_ID_PIXEL_ART. Two halves share one grid of "art pixels" laid over
 // the world, so they always line up:
-//   * the geometry pass (mesh.hlsl) gives each art pixel a slightly
+//   * the geometry pass (geometry/mesh.hlsl) gives each art pixel a slightly
 //     different shade and draws one-pixel rims along the box's edges;
-//   * the lighting pass (composite.hlsl) lights each art pixel as one
+//   * the lighting pass (lighting/composite.hlsl) lights each art pixel as one
 //     block, snaps the light into a few bands and dithers between them.
 //
 // Pushed to the mesh pipeline's fragment uniform slot 0 and the composite

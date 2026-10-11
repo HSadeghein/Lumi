@@ -5,10 +5,10 @@
 
 // The sun's cascaded shadow map, as the passes that use it see it.
 //
-//   * The shadow pass (shadow.hlsl) renders every caster into one depth atlas,
+//   * The shadow pass (shadow/mesh.hlsl) renders every caster into one depth atlas,
 //     a 2x2 grid of tiles with one cascade per tile, once per cascade, through
 //     shadow_pass_constants.
-//   * The composite pass (composite.hlsl) reads it back through
+//   * The composite pass (lighting/composite.hlsl) reads it back through
 //     shadow_constants and sun_shadow() below.
 //
 // Where the cascades sit is worked out on the CPU by fit_shadow_cascades

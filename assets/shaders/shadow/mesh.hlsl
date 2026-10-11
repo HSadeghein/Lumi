@@ -4,7 +4,7 @@
 // Vertex stage: the same vertex and draw-id buffers as the mesh pipeline, but
 // only the position is read. Slot 0 holds this cascade's light view-projection,
 // pushed once per cascade; the object constants are the frame's, indexed by
-// DrawID exactly as mesh.hlsl does, so the shadow pass re-issues the frame's
+// DrawID exactly as geometry/mesh.hlsl does, so the shadow pass re-issues the frame's
 // own draw commands rather than building anything of its own.
 //
 // Fragment stage: nothing. Depth is all the pass writes, and with no outputs

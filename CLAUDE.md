@@ -87,22 +87,23 @@ Frame (`app::run`): `pump_events` -> `simulate()` x N fixed 60 Hz steps ->
 `renderer::draw`. Step order
 lives in one table: `SIM_SCHEDULE` in `sim/schedule.cpp`.
 
-GPU passes (`renderer::draw`): particle compute (`particle_*.hlsl`, owned by
+GPU passes (`renderer::draw`): particle compute (`particles/simulate/`, `particles/lists/`, owned by
 `render/particle_system`: emit, simulate, light volume, the scan that builds
 every particle list, alpha sort; design in `docs/particles.md`) -> smoke
-simulation (`smoke_*.hlsl`, owned by `render/smoke_system`: obstacles,
+simulation (`smoke/simulate/`, owned by `render/smoke_system`: obstacles,
 forces, advection, pressure solve, medium; design in
-`docs/volumetric_smoke.md`) -> shadow (`shadow.hlsl`, `shadow_sprite.hlsl`:
+`docs/volumetric_smoke.md`) -> shadow (`shadow/mesh.hlsl`, `shadow/sprite.hlsl`:
 every caster into the sun's cascaded shadow atlas, culled per cascade) ->
 smoke light (sun/sky transmittance, local light, bounces) ->
-geometry (`mesh.hlsl`, `sprite.hlsl`, solid particles) into the G-buffer ->
-composite (`composite.hlsl`: ambient, sun + shadow and smoke shadow, lights,
+geometry (`geometry/mesh.hlsl`, `geometry/sprite.hlsl`, solid particles) into the G-buffer ->
+composite (`lighting/composite.hlsl`: ambient, sun + shadow and smoke shadow, lights,
 particle light volume, procedural sky in `sky.h`) into the linear HDR scene
-target -> smoke march + resolve (`smoke_march.hlsl`, `smoke_resolve.hlsl`) ->
-particles (`particle.hlsl`: alpha sorted, then additive, dimmed by the smoke
-in front) -> post (`post.hlsl`: exposure, AgX tonemap, palette snap or banding
-dither, sRGB encode) into the swapchain, ImGui on top. The colour pipeline -
-what is sRGB, what is linear, where each conversion happens - is written down
+target -> smoke march + resolve (`smoke/render/march.hlsl`, `smoke/render/resolve.hlsl`) ->
+particles (`particles/draw.hlsl`: alpha sorted, then additive, dimmed by the smoke
+in front) -> post (`post/post.hlsl`: exposure, AgX tonemap, palette snap or banding
+dither, sRGB encode) into the swapchain, ImGui on top. Shaders sit in
+`assets/shaders/`, one folder per pass (`assets/shaders/README.md`). The
+colour pipeline - what is sRGB, what is linear, where each conversion happens - is written down
 once, at the top of `src/shared/color_space.h`.
 
 ## Type rules
@@ -190,7 +191,7 @@ class gbuffer {
 
 ## Gotchas
 
-- Shaders compile at runtime from `assets/shaders/*.hlsl` (DXC to SPIR-V,
+- Shaders compile at runtime from `assets/shaders/` (DXC to SPIR-V,
   `render/vk_shader_compiler.cpp`); **Y** hot-reloads them, **F** toggles the
   free camera. A shader that fails at startup makes `renderer::create` fail
   (exit code 1, error in the log). Compiled SPIR-V is cached in
@@ -221,7 +222,7 @@ class gbuffer {
   error.
 - Vulkan's clip space is y-down; `set_viewport` flips it with a negative
   height, so the matrices and shaders keep the D3D/SDL_GPU y-up convention.
-  The swapchain is UNORM: `post.hlsl` encodes sRGB itself.
+  The swapchain is UNORM: `post/post.hlsl` encodes sRGB itself.
 - `src/shared/*.h` is also read by DXC: no C++-only syntax outside
   `#ifdef __cplusplus`.
 - Colours authored in code or picked in the editor are sRGB; never feed them

@@ -455,9 +455,16 @@ int app::run()
         // Edit mode freezes the world so a moved entity is not pulled back by
         // gravity; the backlog is dropped so play resumes without a burst.
         // The player only sees input while playing: in Edit, WASD flies the
-        // camera instead.
-        if (m_play_mode.editing() && replay.empty())
+        // camera instead. Pause (Space) freezes time the same way while
+        // staying in Play, and drops presses made meanwhile so a jump pressed
+        // while paused does not fire on resume.
+        if (m_input.pause_toggled)
+            m_play_mode.toggle_pause();
+        if (!m_play_mode.running() && replay.empty()) {
             accumulator = 0.0f;
+            lumi::input_end_simulation_step(m_input);
+            lumi::input_end_simulation_step(sim_input);
+        }
 
         // Emitters run what their effects say; an edit in the Particles tab
         // must reach the simulation before this frame's steps.

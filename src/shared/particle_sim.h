@@ -145,7 +145,7 @@ void particle_spawn_shape(gpu_effect_params e, uint seed, out float3 offset,
 
 // A new particle of effect `effect_index` born at `origin` (the emitter)
 // moving with `emitter_velocity`, `age` seconds old (negative: born that much
-// before the end of the frame, see particle_simulate.hlsl).
+// before the end of the frame, see particles/simulate/simulate.hlsl).
 gpu_particle particle_create(gpu_effect_params e, uint effect_index, uint seed,
                              float3 origin, float3 emitter_velocity, float age)
 {

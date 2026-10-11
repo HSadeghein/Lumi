@@ -153,7 +153,7 @@ TEST_CASE("powder only darkens, and only where the light has not gone deep")
 TEST_CASE("bounced light dies out, faster in soot")
 {
     // A row of smoke cells lit only at one end, bounced the way
-    // smoke_light_bounce.hlsl does: each cell gets its own light plus a
+    // smoke/light/bounce.hlsl does: each cell gets its own light plus a
     // share of its neighbours'.
     constexpr int CELLS = 32;
     const auto    run   = [](float albedo, int bounces) {

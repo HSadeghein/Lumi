@@ -1,9 +1,9 @@
 #ifndef LUMI_PARTICLE_LIGHT_H
 #define LUMI_PARTICLE_LIGHT_H
 
-// HLSL only: reading the particle light volume (see particle_light_resolve.hlsl
-// for how it is built). Used by composite.hlsl for every lit pixel and by
-// particle.hlsl for lit particles.
+// HLSL only: reading the particle light volume (see particles/simulate/light_resolve.hlsl
+// for how it is built). Used by lighting/composite.hlsl for every lit pixel and by
+// particles/draw.hlsl for lit particles.
 #ifndef __cplusplus
 
 #include "particle_constants.h"

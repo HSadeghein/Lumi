@@ -23,25 +23,26 @@
 
 namespace {
 
-// Shader source lives in assets/shaders/*.hlsl, staged next to the executable
-// by CMake and read at startup; these are the file names inside that directory.
+// Shader source lives in assets/shaders/ (a folder per pass, see its
+// README.md), staged next to the executable by CMake and read at startup;
+// these are the paths inside that directory.
 // Each pipeline's two stages share one file, as separate entry points.
-constexpr const char* MESH_SHADER_FILE            = "mesh.hlsl";
-constexpr const char* SPRITE_SHADER_FILE          = "sprite.hlsl";
-constexpr const char* COMPOSITE_SHADER_FILE       = "composite.hlsl";
-constexpr const char* POST_SHADER_FILE            = "post.hlsl";
-constexpr const char* SHADOW_SHADER_FILE          = "shadow.hlsl";
-constexpr const char* SHADOW_SPRITE_SHADER_FILE   = "shadow_sprite.hlsl";
-constexpr const char* PARTICLE_SHADER_FILE        = "particle.hlsl";
-constexpr const char* PARTICLE_SHADOW_SHADER_FILE = "particle_shadow.hlsl";
-constexpr const char* SMOKE_RESOLVE_SHADER_FILE   = "smoke_resolve.hlsl";
+constexpr const char* MESH_SHADER_FILE            = "geometry/mesh.hlsl";
+constexpr const char* SPRITE_SHADER_FILE          = "geometry/sprite.hlsl";
+constexpr const char* COMPOSITE_SHADER_FILE       = "lighting/composite.hlsl";
+constexpr const char* POST_SHADER_FILE            = "post/post.hlsl";
+constexpr const char* SHADOW_SHADER_FILE          = "shadow/mesh.hlsl";
+constexpr const char* SHADOW_SPRITE_SHADER_FILE   = "shadow/sprite.hlsl";
+constexpr const char* PARTICLE_SHADER_FILE        = "particles/draw.hlsl";
+constexpr const char* PARTICLE_SHADOW_SHADER_FILE = "shadow/particle.hlsl";
+constexpr const char* SMOKE_RESOLVE_SHADER_FILE   = "smoke/render/resolve.hlsl";
 
 constexpr const char* VERTEX_ENTRY_POINT   = "vertex_main";
 constexpr const char* FRAGMENT_ENTRY_POINT = "fragment_main";
-// particle.hlsl's second fragment stage, for solid particles.
+// particles/draw.hlsl's second fragment stage, for solid particles.
 constexpr const char* GBUFFER_FRAGMENT_ENTRY_POINT = "fragment_gbuffer";
 
-// Vertices per sprite quad: two triangles, expanded in sprite.hlsl.
+// Vertices per sprite quad: two triangles, expanded in geometry/sprite.hlsl.
 constexpr uint32_t SPRITE_QUAD_VERTEX_COUNT = 6;
 
 // Bytes per uint of the particle indirect-argument buffer, whose records sit
@@ -62,7 +63,7 @@ static_assert(lumi::LIGHT_TYPE_COUNT == 1,
               "evaluate function in shared/lighting.h, then bump this count");
 
 // lumi::tonemap_operator / agx_look and the TONEMAP_* / AGX_LOOK_* values
-// post.hlsl switches on, the same way light types are checked above.
+// post/post.hlsl switches on, the same way light types are checked above.
 static_assert(static_cast<uint32_t>(lumi::tonemap_operator::none) ==
               TONEMAP_NONE);
 static_assert(static_cast<uint32_t>(lumi::tonemap_operator::agx) ==
@@ -1066,7 +1067,7 @@ void renderer::draw_post(vulkan_backend& backend, vk_render_pass* pass) const
 {
     backend.bind_graphics_pipeline(pass, m_post_pipeline.get());
 
-    // Slot order matches the registers declared in post.hlsl.
+    // Slot order matches the LUMI_* slots declared in post/post.hlsl.
     vk_sampler* const                 sampler    = m_gbuffer_sampler.get();
     const gpu_texture_sampler_binding bindings[] = {
         {m_gbuffer.scene(), sampler},
@@ -1105,7 +1106,7 @@ void renderer::draw_composite(vulkan_backend& backend,
 {
     backend.bind_graphics_pipeline(pass, m_composite_pipeline.get());
 
-    // Slot order matches the registers declared in composite.hlsl. The atlas
+    // Slot order matches the LUMI_* slots in lighting/composite.hlsl. The atlas
     // is bound even when no cascade was drawn this frame: the shader declares
     // it, and a cascade count of 0 keeps it from being read.
     vk_sampler* const                 sampler = m_gbuffer_sampler.get();
@@ -1180,7 +1181,7 @@ void renderer::bind_particle_vertex_inputs(vulkan_backend& backend,
     };
     backend.bind_vertex_samplers(pass, 0, volume, SDL_arraysize(volume));
 
-    // Slot order matches particle.hlsl's vertex storage buffers.
+    // Slot order matches particles/draw.hlsl's vertex storage buffers.
     vk_buffer* const buffers[] = {
         m_particles.render_buffer(), m_particles.effect_buffer(),
         m_particles.draw_lists(), m_particles.sort_keys(),

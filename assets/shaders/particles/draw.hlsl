@@ -149,6 +149,8 @@ float4 atlas_frame(VertexOutput input, float frame, float2 uv)
 float4 particle_image(VertexOutput input)
 {
     float2 uv = input.UV.xy;
+    // Measured before the uv is quantised; snapped particles keep hard edges.
+    float2 pixel = input.Info.z > 0.0f ? float2(0.0f, 0.0f) : fwidth(uv);
     if (input.Info.z > 0.0f)
         uv = (floor(uv * input.Info.zw) + 0.5f) / input.Info.zw;
 

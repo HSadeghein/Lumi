@@ -1,6 +1,6 @@
 // Particle kernel: bitonic sort, global pass. One compare-and-swap of stage
 // Sort.k at distance Sort.j per thread, for the distances too long to do in a
-// block's shared memory (see particle_sort_local.hlsl).
+// block's shared memory (see particles/lists/sort_local.hlsl).
 //
 // Read-write: sort keys.
 #include "particle_constants.h"

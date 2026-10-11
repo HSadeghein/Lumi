@@ -39,6 +39,9 @@ struct input_state {
     // Sits in what was padding, so sizeof(input_state) and recordings made
     // before it existed are unchanged.
     bool fly_fast = false;
+    // Space: pause / resume the game while playing. Edge-triggered and
+    // cleared per rendered frame. Also in padding, so the size is unchanged.
+    bool pause_toggled = false;
 };
 
 // Clears the flags consumed once per rendered frame (window/app level).

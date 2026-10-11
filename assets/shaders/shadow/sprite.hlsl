@@ -1,7 +1,7 @@
 // Shadow pass, sprites: each sprite's frame as an alpha-tested cut-out in the
 // sun's shadow atlas, so a character's shadow has the character's shape.
 //
-// Vertex stage: like sprite.hlsl, no vertex buffer - each instance is one quad
+// Vertex stage: like geometry/sprite.hlsl, no vertex buffer - each instance is one quad
 // expanded from SV_VertexID out of the frame's sprite buffer. Slot 0 is this
 // cascade's shadow_pass_constants, slot 1 where the draw's instances start.
 // The quad does not face the camera here but stands upright and turns about
@@ -9,7 +9,7 @@
 // whichever way the sun stands; a camera-facing quad seen side-on by the sun
 // would cast a sliver.
 //
-// Fragment stage: discards the transparent texels, as sprite.hlsl does.
+// Fragment stage: discards the transparent texels, as geometry/sprite.hlsl does.
 #include "shadow_constants.h"
 #include "sprite_constants.h"
 
@@ -19,7 +19,7 @@ LUMI_STRUCTURED_BUFFER(sprite_instance, Sprites, 0);
 
 LUMI_FRAGMENT_TEXTURE2D(float4, SpriteTexture, SpriteSampler, 0);
 
-// Matches sprite.hlsl: x spans [-0.5, 0.5] around the anchor, y runs from 0
+// Matches geometry/sprite.hlsl: x spans [-0.5, 0.5] around the anchor, y runs from 0
 // (the feet) up to 1.
 static const float2 CORNERS[6] = {
     float2(-0.5f, 0.0f), float2(0.5f, 0.0f), float2(0.5f, 1.0f),

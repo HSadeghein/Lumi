@@ -103,7 +103,7 @@ class vulkan_backend {
 
     // ---- Pipelines -------------------------------------------------------
     // The format post renders into: the swapchain's, or B8G8R8A8_UNORM
-    // without one. Always UNORM: post.hlsl encodes sRGB itself.
+    // without one. Always UNORM: post/post.hlsl encodes sRGB itself.
     [[nodiscard]] VkFormat get_swapchain_texture_format() const;
     vk_graphics_pipeline*  create_graphics_pipeline(
         const gpu_graphics_pipeline_desc& desc);
