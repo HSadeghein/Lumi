@@ -676,7 +676,7 @@ void particle_system::prepare(vulkan_backend&          backend,
     m_frame.smoke_flow_origin       = splat ? smoke.flow_origin : float4{};
     m_frame.smoke_flow_inv_extent   = smoke.flow_inv_extent;
 
-    // The light volume, centred on the camera's target and snapped to whole
+    // The light volume, centred on the game camera's target and snapped to whole
     // cells so the light does not swim as the camera moves.
     const uint32_t cells = m_light_dims[0] * m_light_dims[1] * m_light_dims[2];
     m_resolve_light      = settings.light_volume && m_any_light;

@@ -91,11 +91,20 @@ struct smoke_light_inputs {
 // of zero.
 class smoke_system {
    public:
-    // Creates every field for `config`'s cell counts, compiles the kernels
-    // and bakes the detail noise. Returns empty when a kernel does not
-    // compile or the device cannot hold a field.
+    // Creates every field for `config`'s cell counts and a view
+    // `view_width` world units wide (see fit_view), and compiles the
+    // kernels. Returns empty when a kernel does not compile or the device
+    // cannot hold a field.
     [[nodiscard]] static std::optional<smoke_system> create(
-        vulkan_backend& backend, const frame_config& config);
+        vulkan_backend& backend, const frame_config& config, float view_width);
+
+    // Makes the grid wide enough for a view `view_width` world units wide
+    // plus the margin, at `settings`' cell size: rebuilds the fields (and
+    // starts the smoke over) only when the cell count across changes - a
+    // window resize or a new cell size. Call before place(). False, after
+    // logging, when the new fields could not be made: the old grid stays.
+    bool fit_view(vulkan_backend& backend, const smoke_settings& settings,
+                  float view_width);
 
     // Recompiles the kernels whose files changed, or all of them with
     // `force`. A kernel that fails keeps the one in place.
@@ -201,6 +210,7 @@ class smoke_system {
     upload_arena m_uploads;
 
     // ---- Fields; see shared/smoke_constants.h --------------------------
+    // All but the noise are sized by the grid and remade by fit_view.
     // Ping-ponged each step; m_field says which holds the latest.
     std::array<gpu_texture, 2> m_velocity;  // RGBA16F: xyz, w expansion
     std::array<gpu_texture, 2> m_medium;  // RGBA16F: density, heat, soot, decay
@@ -229,8 +239,11 @@ class smoke_system {
     std::array<compute_kernel, KERNEL_COUNT> m_kernels;
 
     // ---- Capacities ------------------------------------------------------
+    // m_dims[0] follows the view (fit_view); y and z are fixed.
     uint32_t m_dims[3]{};
     uint32_t m_half_dims[3]{};
+    float    m_margin_x     = 0.0f;
+    uint32_t m_max_cells_x  = 0;
     uint32_t m_max_impulses = 0;
     uint32_t m_max_carves   = 0;
     uint32_t m_max_fields   = 0;

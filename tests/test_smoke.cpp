@@ -77,6 +77,19 @@ TEST_CASE("a pan shifts the smoke domain by whole cells")
     CHECK_FALSE(lumi::smoke_domains_compatible(a, c));
 }
 
+TEST_CASE("the smoke grid is as wide as the view plus a margin each side")
+{
+    // 2052 + 2 * 256 = 2564 units: 256.4 cells of 10, rounded up.
+    CHECK(lumi::smoke_cells_across(2052.0f, 256.0f, 10.0f, 384) == 257);
+    // Exactly whole cells need no extra one.
+    CHECK(lumi::smoke_cells_across(1920.0f, 0.0f, 10.0f, 384) == 192);
+    // Finer cells need more of them, up to the cap.
+    CHECK(lumi::smoke_cells_across(2052.0f, 256.0f, 4.0f, 384) == 384);
+    // A zero-width view still gets its margins, and never zero cells.
+    CHECK(lumi::smoke_cells_across(0.0f, 256.0f, 10.0f, 384) == 52);
+    CHECK(lumi::smoke_cells_across(0.0f, 0.0f, 10.0f, 384) == 1);
+}
+
 TEST_CASE("boxes are culled against the smoke domain")
 {
     const lumi::smoke_domain d =
@@ -295,7 +308,7 @@ TEST_CASE("solid colliders block smoke, movers push it, scenery does not")
             // that stays visible inside smoke.
             CHECK(o.velocity.x > 0.0f);
             CHECK(o.carve_padding > 0.0f);
-            CHECK(o.reveal);
+            CHECK(!o.reveal);
         }
     }
     CHECK(movers == 1);

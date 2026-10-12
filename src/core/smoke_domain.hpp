@@ -33,6 +33,12 @@ struct smoke_domain {
                                               float z_centre, float cell_size,
                                               const uint32_t dims[3]);
 
+// Cells across a grid of `cell_size` needs to cover a view `view_width`
+// world units wide plus `margin` units past each side, so smoke just off
+// screen survives a short pan: at least 1, at most `max_cells`.
+[[nodiscard]] uint32_t smoke_cells_across(float view_width, float margin,
+                                          float cell_size, uint32_t max_cells);
+
 // How far `next` lies from `previous` in cells along each axis: the cell at
 // local index i of `next` is at local index i + shift of `previous`. Only
 // meaningful when both share a cell size and dims; see

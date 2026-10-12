@@ -7,7 +7,8 @@
 // resolve's depth-aware upsampling compares against.
 //
 // Per sample (docs/volumetric_smoke.md, section 8): density with detail
-// noise that churns with the flow, sharpened at its edge, minus the carves;
+// noise that churns with the flow, sharpened at its edge, minus the carves,
+// faded out towards the domain's x and y faces;
 // lit by the sun (phase, octaves, powder, the scene's shadow), the sky
 // (occluded by the smoke above and below) and the bounce grid; integrated
 // with the energy-conserving step. Bricks with no smoke are skipped whole.
@@ -123,6 +124,21 @@ float carve(float3 p, float3 dir)
     return keep;
 }
 
+// 1 inside the domain, falling to 0 over SMOKE_EDGE_FADE cells towards its
+// x and y faces' empty border: smoke the domain cuts off thins out instead
+// of ending in a straight line. z is left alone: the domain spans the
+// lanes' depth, and fading there would thin the front and back lanes.
+float edge_fade(float3 uvw)
+{
+    float2 cells = uvw.xy * float2(March.dims.xy);
+    float2 inside = min(cells, float2(March.dims.xy) - cells) - 1.0f;
+    float2 fade   = smoothstep(0.0f, 1.0f, saturate(inside / float(SMOKE_EDGE_FADE)));
+    // Cubed: thick smoke stays opaque until its density is nearly gone, so
+    // a gentler ramp would still end in a visible edge.
+    fade = fade * fade * fade;
+    return fade.x * fade.y;
+}
+
 // A saturated colour for an angle in radians.
 float3 hue(float angle)
 {
@@ -223,7 +239,7 @@ void main(uint3 id : SV_DispatchThreadID)
             float4 m = Medium.SampleLevel(MediumSampler, uvw, 0.0f);
             if (m.x > 1e-4f) {
                 float d = smoke_detail_density(m.x, flow_noise(p, uvw), March.detail.x, March.detail.w) *
-                          March.time.w * carve(p, dir);
+                          March.time.w * carve(p, dir) * edge_fade(uvw);
                 if (d > 1e-5f) {
                     float  sigma  = d * extinction;
                     float  albedo = smoke_albedo(m.x, m.z, March.medium.y, March.medium.z);

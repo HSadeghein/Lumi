@@ -150,20 +150,12 @@ uint32_t round_to_bricks(uint32_t cells)
 }  // namespace
 
 std::optional<smoke_system> smoke_system::create(vulkan_backend&     backend,
-                                                 const frame_config& config)
+                                                 const frame_config& config,
+                                                 float               view_width)
 {
-    const uint32_t dims[3]    = {round_to_bricks(config.smoke_cells_x),
-                                 round_to_bricks(config.smoke_cells_y),
-                                 round_to_bricks(config.smoke_cells_z)};
-    const uint32_t half[3]    = {dims[0] / SMOKE_HALF, dims[1] / SMOKE_HALF,
-                                 dims[2] / SMOKE_HALF};
-    const uint32_t bricks[3]  = {dims[0] / SMOKE_BRICK, dims[1] / SMOKE_BRICK,
-                                 dims[2] / SMOKE_BRICK};
-    const uint32_t cells      = dims[0] * dims[1] * dims[2];
-    const uint32_t half_cells = half[0] * half[1] * half[2];
-    const uint32_t impulses   = std::max(config.max_smoke_impulses, 1u);
-    const uint32_t carves     = std::max(config.max_smoke_carves, 1u);
-    const uint32_t fields     = std::max(config.max_force_fields, 1u);
+    const uint32_t impulses = std::max(config.max_smoke_impulses, 1u);
+    const uint32_t carves   = std::max(config.max_smoke_carves, 1u);
+    const uint32_t fields   = std::max(config.max_force_fields, 1u);
 
     const uint32_t obstacle_bytes =
         SMOKE_MAX_OBSTACLES * sizeof(gpu_smoke_obstacle);
@@ -178,50 +170,28 @@ std::optional<smoke_system> smoke_system::create(vulkan_backend&     backend,
         return std::nullopt;
 
     smoke_system s(std::move(*uploads));
-    std::copy(dims, dims + 3, s.m_dims);
-    std::copy(half, half + 3, s.m_half_dims);
+    s.m_dims[1]      = round_to_bricks(config.smoke_cells_y);
+    s.m_dims[2]      = round_to_bricks(config.smoke_cells_z);
+    s.m_margin_x     = config.smoke_margin_x;
+    s.m_max_cells_x  = round_to_bricks(config.max_smoke_cells_x);
     s.m_max_impulses = impulses;
     s.m_max_carves   = carves;
     s.m_max_fields   = fields;
+    if (!s.fit_view(backend, smoke_settings{}, view_width))
+        return std::nullopt;
 
-    constexpr VkFormat RGBA16F = VK_FORMAT_R16G16B16A16_SFLOAT;
-    constexpr VkFormat R32F    = VK_FORMAT_R32_SFLOAT;
-    for (uint32_t i = 0; i < 2; ++i) {
-        s.m_velocity[i] = make_volume(backend, RGBA16F, dims, "velocity");
-        s.m_medium[i]   = make_volume(backend, RGBA16F, dims, "medium");
-        s.m_pressure[i] = make_volume(backend, R32F, dims, "pressure");
-        s.m_bounce[i]   = make_volume(backend, RGBA16F, half, "bounce");
-    }
-    s.m_divergence    = make_volume(backend, R32F, dims, "divergence");
-    s.m_curl          = make_volume(backend, RGBA16F, dims, "curl");
-    s.m_light_env     = make_volume(backend, RGBA16F, dims, "light env");
-    s.m_bounce_source = make_volume(backend, RGBA16F, half, "bounce source");
-    s.m_occupancy =
-        make_volume(backend, VK_FORMAT_R16_SFLOAT, bricks, "occupancy");
     const uint32_t noise[3] = {NOISE_SIZE, NOISE_SIZE, NOISE_SIZE};
     s.m_noise = make_volume(backend, VK_FORMAT_R8G8B8A8_UNORM, noise, "noise");
-    const gpu_texture* all_textures[] = {
-        &s.m_velocity[0], &s.m_velocity[1], &s.m_medium[0], &s.m_medium[1],
-        &s.m_pressure[0], &s.m_pressure[1], &s.m_bounce[0], &s.m_bounce[1],
-        &s.m_divergence,  &s.m_curl,        &s.m_light_env, &s.m_bounce_source,
-        &s.m_occupancy,   &s.m_noise};
-    for (const gpu_texture* texture : all_textures)
-        if (!*texture)
-            return std::nullopt;
+    if (!s.m_noise)
+        return std::nullopt;
 
-    constexpr gpu_buffer_usage RW =
-        GPU_BUFFERUSAGE_STORAGE | GPU_BUFFERUSAGE_STORAGE;
     constexpr gpu_buffer_usage READ = GPU_BUFFERUSAGE_STORAGE;
-    s.m_obstacle_cells = make_buffer(backend, RW, cells * sizeof(uint32_t));
-    s.m_obstacles      = make_buffer(backend, READ, obstacle_bytes);
-    s.m_impulses       = make_buffer(backend, READ, impulse_bytes);
-    s.m_carves         = make_buffer(backend, READ, carve_bytes);
-    s.m_fields         = make_buffer(backend, READ, field_bytes);
-    s.m_brush          = make_buffer(
-        backend, RW, 2 * half_cells * SMOKE_BRUSH_UINTS * sizeof(uint32_t));
-    const gpu_buffer* all_buffers[] = {&s.m_obstacle_cells, &s.m_obstacles,
-                                       &s.m_impulses,       &s.m_carves,
-                                       &s.m_fields,         &s.m_brush};
+    s.m_obstacles = make_buffer(backend, READ, obstacle_bytes);
+    s.m_impulses  = make_buffer(backend, READ, impulse_bytes);
+    s.m_carves    = make_buffer(backend, READ, carve_bytes);
+    s.m_fields    = make_buffer(backend, READ, field_bytes);
+    const gpu_buffer* all_buffers[] = {&s.m_obstacles, &s.m_impulses,
+                                       &s.m_carves, &s.m_fields};
     for (const gpu_buffer* buffer : all_buffers) {
         if (!*buffer) {
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
@@ -262,8 +232,79 @@ std::optional<smoke_system> smoke_system::create(vulkan_backend&     backend,
         if (!kernel.pipeline)
             return std::nullopt;
 
-    SDL_Log("smoke: grid %ux%ux%u", dims[0], dims[1], dims[2]);
     return s;
+}
+
+bool smoke_system::fit_view(vulkan_backend&       backend,
+                            const smoke_settings& settings, float view_width)
+{
+    const uint32_t cells_x = round_to_bricks(smoke_cells_across(
+        view_width, m_margin_x, settings.cell_size, m_max_cells_x));
+    if (cells_x == m_dims[0])
+        return true;
+
+    const uint32_t dims[3]    = {cells_x, m_dims[1], m_dims[2]};
+    const uint32_t half[3]    = {dims[0] / SMOKE_HALF, dims[1] / SMOKE_HALF,
+                                 dims[2] / SMOKE_HALF};
+    const uint32_t bricks[3]  = {dims[0] / SMOKE_BRICK, dims[1] / SMOKE_BRICK,
+                                 dims[2] / SMOKE_BRICK};
+    const uint32_t cells      = dims[0] * dims[1] * dims[2];
+    const uint32_t half_cells = half[0] * half[1] * half[2];
+
+    // Built aside and swapped in whole, so a failure keeps the grid in
+    // place. The old fields are released safely with frames in flight.
+    constexpr VkFormat         RGBA16F = VK_FORMAT_R16G16B16A16_SFLOAT;
+    constexpr VkFormat         R32F    = VK_FORMAT_R32_SFLOAT;
+    std::array<gpu_texture, 2> velocity, medium, pressure, bounce;
+    for (uint32_t i = 0; i < 2; ++i) {
+        velocity[i] = make_volume(backend, RGBA16F, dims, "velocity");
+        medium[i]   = make_volume(backend, RGBA16F, dims, "medium");
+        pressure[i] = make_volume(backend, R32F, dims, "pressure");
+        bounce[i]   = make_volume(backend, RGBA16F, half, "bounce");
+    }
+    gpu_texture divergence = make_volume(backend, R32F, dims, "divergence");
+    gpu_texture curl       = make_volume(backend, RGBA16F, dims, "curl");
+    gpu_texture light_env  = make_volume(backend, RGBA16F, dims, "light env");
+    gpu_texture bounce_source =
+        make_volume(backend, RGBA16F, half, "bounce source");
+    gpu_texture occupancy =
+        make_volume(backend, VK_FORMAT_R16_SFLOAT, bricks, "occupancy");
+    const gpu_texture* all_textures[] = {
+        &velocity[0], &velocity[1],   &medium[0], &medium[1],  &pressure[0],
+        &pressure[1], &bounce[0],     &bounce[1], &divergence, &curl,
+        &light_env,   &bounce_source, &occupancy};
+    for (const gpu_texture* texture : all_textures)
+        if (!*texture)
+            return false;
+
+    constexpr gpu_buffer_usage RW = GPU_BUFFERUSAGE_STORAGE;
+    gpu_buffer                 obstacle_cells =
+        make_buffer(backend, RW, cells * sizeof(uint32_t));
+    gpu_buffer brush = make_buffer(
+        backend, RW, 2 * half_cells * SMOKE_BRUSH_UINTS * sizeof(uint32_t));
+    if (!obstacle_cells || !brush) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "smoke: failed to create buffers");
+        return false;
+    }
+
+    m_velocity       = std::move(velocity);
+    m_medium         = std::move(medium);
+    m_pressure       = std::move(pressure);
+    m_bounce         = std::move(bounce);
+    m_divergence     = std::move(divergence);
+    m_curl           = std::move(curl);
+    m_light_env      = std::move(light_env);
+    m_bounce_source  = std::move(bounce_source);
+    m_occupancy      = std::move(occupancy);
+    m_obstacle_cells = std::move(obstacle_cells);
+    m_brush          = std::move(brush);
+    std::copy(dims, dims + 3, m_dims);
+    std::copy(half, half + 3, m_half_dims);
+    // The new fields hold nothing yet: the smoke starts over.
+    m_initialized = false;
+    SDL_Log("smoke: grid %ux%ux%u", dims[0], dims[1], dims[2]);
+    return true;
 }
 
 bool smoke_system::reload_shaders(vulkan_backend& backend, bool force)

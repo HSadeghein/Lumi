@@ -39,7 +39,8 @@ struct particle_view {
     vk_sampler* point_sampler = nullptr;
     uint32_t    width         = 0;
     uint32_t    height        = 0;
-    // Where the light volume centres: the camera's target.
+    // Where the light volume centres: the game camera's target, also
+    // while the free camera flies (it matches the smoke domain).
     float3 focus{};
     // Where volume particles splat their smoke and what carries them; see
     // render/smoke_system.hpp.

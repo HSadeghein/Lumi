@@ -87,10 +87,15 @@ look like separate flat cards.
 
 ## 4. The domain and its data
 
-**Domain.** The default grid is 192 × 112 × 32 cells of 10 units, which is
-1920 × 1120 × 320 world units (688,128 cells). That covers the whole
-orthographic view at 1080p (one unit per pixel) plus the lanes' depth.
-`frame_config` fixes the cell counts at startup. The cell size is a live
+**Domain.** The default grid is 112 × 32 cells of 10 units along y and z
+(1120 × 320 world units): a 1080p view's height and the lanes' depth.
+Along x it follows the window: the view's width (one unit per pixel) plus
+`smoke_margin_x` (256 units) past each side, rounded up to whole bricks
+and capped at `max_smoke_cells_x` (384). A 1080p window gets 248 cells
+(2480 units, 888,832 cells). `smoke_cells_across` in
+`core/smoke_domain.hpp` does the arithmetic; `smoke_system::fit_view`
+remakes the grid-sized fields when the count changes (a window resize or
+a new cell size), which starts the smoke over. The cell size is a live
 setting.
 
 - **x and y follow where the game camera looks** (`game_camera_target`,
@@ -102,11 +107,18 @@ setting.
   (`curl`, `forces`, the first pressure iteration, `advect_medium`) read
   local cell `i` at `i + shift`, where `shift` is how many cells the domain
   moved. Cells that come into view read past the old texture's edge and
-  clamp to its border.
+  clamp to its border. The margin keeps smoke that has just scrolled off
+  screen, so a short pan back finds it still there.
 - **A one-cell border on every face** is always empty and still: the open
   boundary the smoke drains through, and the zero the samplers clamp to.
+- **The x and y faces fade.** The march thins the smoke out over the
+  `SMOKE_EDGE_FADE` (16) cells inside that border, so a cloud the domain
+  cuts off never ends in a straight line. z does not fade: the domain
+  spans the lanes' depth.
 
-**Textures and buffers**, all created once:
+**Textures and buffers**, created at startup:
+
+The grid-sized ones are remade by `fit_view` when the width changes.
 
 | Name | Format, size | Holds |
 |---|---|---|
@@ -117,13 +129,14 @@ setting.
 | `curl` | RGBA16F, grid | vorticity, for confinement |
 | `obstacles` | uint buffer, grid | bit 0 solid, bits 8-15 which obstacle (+1), for its velocity |
 | `light_env` | RGBA16F, grid | r smoke transmittance to the sun; g sky visibility; b ground visibility; a the scene's sun shadow at the cell |
-| `bounce_source`, `bounce[2]` | RGBA16F, half grid (96 × 56 × 16) | local in-scatter and its bounces (section 7) |
+| `bounce_source`, `bounce[2]` | RGBA16F, half grid (124 × 56 × 16 at 1080p) | local in-scatter and its bounces (section 7) |
 | `brush_accum` | uint buffer, half grid × 9 × 2 halves | fixed-point sums of density, heat, soot, decay, expansion, weight·velocity xyz, weight |
-| `occupancy` | R16F, one texel per 8³ brick (24 × 14 × 4) | the brick's maximum density, for skipping empty space |
+| `occupancy` | R16F, one texel per 8³ brick (31 × 14 × 4 at 1080p) | the brick's maximum density, for skipping empty space |
 | `noise` | RGBA8, 64³, tiling | r Perlin-Worley (billows), g Worley (fine wisps), b value noise. Baked once by `smoke/render/noise.hlsl` on the first frame with smoke. |
 | `march`, `march_depth` | RGBA16F and R32F, half screen | rgb in-scattered light (premultiplied), a transmittance; the scene depth it marched to |
 
-About 50 MB at the defaults. Halving the cell counts gives an eighth of that.
+About 65 MB for a 1080p window, growing with its width up to the cap.
+Halving the cell counts gives an eighth of that.
 
 ## 5. A frame
 
@@ -500,8 +513,10 @@ byte-identical (section 13).
 
 ## 12. Capacities and costs
 
-`frame_config` additions: `smoke_cells_x/y/z` 192 / 112 / 32 (each
-rounded up to a multiple of 8 for bricks), `max_smoke_obstacles` 256,
+`frame_config` additions: `smoke_margin_x` 256 units and
+`max_smoke_cells_x` 384 (x follows the window, section 4),
+`smoke_cells_y/z` 112 / 32 (each count rounded up to a multiple of 8 for
+bricks), `max_smoke_obstacles` 256,
 `max_smoke_impulses` 32, `max_smoke_carves` 64. `world` holds fixed arrays
 of the last two, and the zero-allocation test covers queueing and
 extraction.

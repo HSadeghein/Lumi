@@ -76,11 +76,9 @@ prefab make_player_prefab(const float3& size, const float4& color)
     prefab_set<player_tag>(p);
     prefab_set<player_movement>(p);
     prefab_set<box_sprite>(p).color = color;
-    // Wades through smoke with a crisp silhouette, and stays visible in it:
-    // a side-scroller's hero must not vanish in a smoke screen.
-    smoke_interaction& smoke = prefab_set<smoke_interaction>(p);
-    smoke.carve_padding      = 4.0f;
-    smoke.reveal             = true;
+    smoke_interaction& smoke        = prefab_set<smoke_interaction>(p);
+    smoke.carve_padding             = 4.0f;
+    smoke.reveal                    = false;
     return p;
 }
 

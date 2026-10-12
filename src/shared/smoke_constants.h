@@ -20,6 +20,11 @@ static const uint SMOKE_BRICK = 8;
 static const uint SMOKE_HALF = 2;
 // Threads per group of the march (8 x 8 pixels).
 static const uint SMOKE_MARCH_GROUP = 8;
+// Cells inside the empty border over which the march fades the smoke out
+// towards the domain's x and y faces, so its edge never shows as a line.
+// Less than the x margin (frame_config::smoke_margin_x), so at the default
+// it happens off screen.
+static const uint SMOKE_EDGE_FADE = 16;
 
 // ---- Mirrors of core/smoke_impulse.hpp -----------------------------------------
 static const uint SMOKE_IMPULSE_BLAST = 0;

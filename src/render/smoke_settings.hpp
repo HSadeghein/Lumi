@@ -16,8 +16,9 @@ struct smoke_settings {
     bool enabled = true;
 
     // ---- Simulation
-    // World units per grid cell. The cell counts are fixed at startup
-    // (frame_config); a change starts the smoke over.
+    // World units per grid cell. The cell counts along y and z are fixed at
+    // startup (frame_config), along x they cover the view; a change starts
+    // the smoke over.
     float cell_size = 10.0f;
     // Jacobi iterations of the pressure solve: more is stiffer, slower.
     uint32_t pressure_iterations = 16;

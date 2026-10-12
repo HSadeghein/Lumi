@@ -31,6 +31,16 @@ smoke_domain place_smoke_domain(const float3& centre, float z_centre,
     return domain;
 }
 
+uint32_t smoke_cells_across(float view_width, float margin, float cell_size,
+                            uint32_t max_cells)
+{
+    const float span =
+        std::max(view_width, 0.0f) + 2.0f * std::max(margin, 0.0f);
+    const float cells = std::ceil(span / std::max(cell_size, 1.0f));
+    return std::clamp(static_cast<uint32_t>(std::min(cells, 1e6f)), 1u,
+                      std::max(max_cells, 1u));
+}
+
 float3 smoke_domain_shift(const smoke_domain& previous,
                           const smoke_domain& next)
 {

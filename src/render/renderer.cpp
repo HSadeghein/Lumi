@@ -958,7 +958,8 @@ std::optional<renderer> renderer::create(vulkan_backend&     backend,
     if (!particles)
         return std::nullopt;
 
-    std::optional<smoke_system> smoke = smoke_system::create(backend, config);
+    std::optional<smoke_system> smoke =
+        smoke_system::create(backend, config, static_cast<float>(window_width));
     if (!smoke)
         return std::nullopt;
 
@@ -1632,14 +1633,20 @@ bool renderer::draw(vulkan_backend& backend, imgui_overlay& overlay,
     particles.point_sampler = m_gbuffer_sampler.get();
     particles.width         = window_width;
     particles.height        = window_height;
-    particles.focus         = m_camera.target;
 
     // The smoke's domain follows the game camera - even while the free
     // camera flies - and is placed first, since the particles splat into it.
+    // The particle light volume centres on the same point: the free camera's
+    // target sits one unit in front of its eye, so following it would slide
+    // the volume (only a few cells deep) off the emitters as the camera
+    // moves, and the smoke they light would go dark at some distance.
     const light_environment& env = list.environment;
     smoke_view               smoke;
     smoke.focus     = game_camera_target(m_camera, list.focus,
                                          static_cast<float>(window_width));
+    particles.focus = smoke.focus;
+    m_smoke.fit_view(backend, m_smoke_settings,
+                     static_cast<float>(window_width));
     particles.smoke = m_smoke.place(m_smoke_settings, smoke.focus);
     {
         const profiler_scope zone(prof, "Prepare particles");
