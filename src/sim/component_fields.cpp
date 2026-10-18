@@ -4,6 +4,8 @@
 #include <string_view>
 #include <type_traits>
 
+#include "sim/world.hpp"
+
 namespace lumi {
 
 namespace {
@@ -38,6 +40,8 @@ constexpr field_type FIELD_TYPE_OF = [] {
         return field_type::particle_effect;
     else if constexpr (std::is_same_v<T, force_field_type>)
         return field_type::force_field_type;
+    else if constexpr (std::is_same_v<T, prefab_handle>)
+        return field_type::prefab;
     else
         static_assert(sizeof(T) == 0, "add this type to field_type");
 }();
@@ -187,6 +191,49 @@ constexpr no_fields fields_of(const smoke_interaction*)
     return SMOKE_INTERACTION_FIELDS;
 }
 
+constexpr field_info PREFAB_LINK_FIELDS[] = {LUMI_FIELD(prefab_link, prefab)};
+constexpr no_fields  fields_of(const prefab_link*)
+{
+    return PREFAB_LINK_FIELDS;
+}
+
+constexpr field_info WORLD_BOUNDS_FIELDS[] = {
+    LUMI_FIELD(world_bounds, min_x),
+    LUMI_FIELD(world_bounds, max_x),
+};
+
+// A field of a struct nested in world_environment, named `name`.
+#define LUMI_ENVIRONMENT_FIELD(name, part, T, member, type)           \
+    field_info                                                        \
+    {                                                                 \
+        name, type,                                                   \
+            static_cast<uint32_t>(offsetof(world_environment, part) + \
+                                  offsetof(T, member))                \
+    }
+constexpr field_info WORLD_ENVIRONMENT_FIELDS[] = {
+    LUMI_ENVIRONMENT_FIELD("ambient_sky", ambient, ambient_light, sky,
+                           field_type::color3),
+    LUMI_ENVIRONMENT_FIELD("ambient_ground", ambient, ambient_light, ground,
+                           field_type::color3),
+    LUMI_ENVIRONMENT_FIELD("sun_color", sun, sun_light, color,
+                           field_type::color3),
+    LUMI_ENVIRONMENT_FIELD("sun_intensity", sun, sun_light, intensity,
+                           field_type::f32),
+    LUMI_ENVIRONMENT_FIELD("sun_azimuth_degrees", sun, sun_light,
+                           azimuth_degrees, field_type::f32),
+    LUMI_ENVIRONMENT_FIELD("sun_elevation_degrees", sun, sun_light,
+                           elevation_degrees, field_type::f32),
+    LUMI_ENVIRONMENT_FIELD("sun_cast_shadows", sun, sun_light, cast_shadows,
+                           field_type::boolean),
+    LUMI_ENVIRONMENT_FIELD("sky_zenith", sky, sky_colors, zenith,
+                           field_type::color3),
+    LUMI_ENVIRONMENT_FIELD("sky_horizon", sky, sky_colors, horizon,
+                           field_type::color3),
+    LUMI_ENVIRONMENT_FIELD("sky_ground", sky, sky_colors, ground,
+                           field_type::color3),
+};
+#undef LUMI_ENVIRONMENT_FIELD
+
 #undef LUMI_FIELD
 #undef LUMI_COLOR_FIELD
 
@@ -202,6 +249,49 @@ static_assert(std::size(COMPONENT_INFOS) == COMPONENT_COUNT);
 const component_info& get_component_info(component_id id)
 {
     return COMPONENT_INFOS[static_cast<uint32_t>(id)];
+}
+
+std::span<const field_info> world_bounds_fields()
+{
+    return WORLD_BOUNDS_FIELDS;
+}
+
+std::span<const field_info> world_environment_fields()
+{
+    return WORLD_ENVIRONMENT_FIELDS;
+}
+
+uint32_t field_value_size(field_type type)
+{
+    switch (type) {
+        case field_type::f32:
+            return sizeof(float);
+        case field_type::float2:
+            return sizeof(float2);
+        case field_type::float3:
+        case field_type::color3:
+            return sizeof(float3);
+        case field_type::float4:
+        case field_type::color4:
+            return sizeof(float4);
+        case field_type::boolean:
+            return sizeof(bool);
+        case field_type::u32:
+        case field_type::light_type:
+        case field_type::surface_material:
+        case field_type::texture:
+        case field_type::mesh:
+        case field_type::particle_effect:
+        case field_type::force_field_type:
+        case field_type::prefab:
+            return sizeof(uint32_t);
+        case field_type::sprite_clip:
+            // Up to and including `loop`, the last member; the rest is
+            // padding.
+            return static_cast<uint32_t>(offsetof(sprite_clip, loop) +
+                                         sizeof(bool));
+    }
+    return 0;
 }
 
 component_id find_component(std::string_view name)

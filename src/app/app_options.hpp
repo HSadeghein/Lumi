@@ -53,6 +53,11 @@ struct app_options {
     bool profiler = false;
     // How the swapchain presents; --bench runs want immediate.
     lumi::present_mode present = lumi::present_mode::vsync;
+    // Load this scene instead of building the demo level: a name in
+    // assets/scenes (without .scene) or a path to a .scene file.
+    std::string scene;
+    // Write the level, once built or loaded, to this scene file.
+    std::string save_scene_path;
     // Start in this G-buffer debug view (a GBUFFER_VIEW_* value, 0 = the
     // final image), so a view can be screenshotted unattended.
     std::optional<uint32_t> view;

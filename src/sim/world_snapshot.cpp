@@ -2,6 +2,9 @@
 
 #include <type_traits>
 
+#include "core/hash.hpp"
+#include "sim/component_fields.hpp"
+
 namespace lumi {
 
 namespace {
@@ -39,7 +42,56 @@ void restore_component(world& w, const world_snapshot& snapshot,
     }
 }
 
+// Folds the value bytes of every field in `fields` of the struct at `data`.
+uint64_t hash_fields(uint64_t hash, std::span<const field_info> fields,
+                     const void* data)
+{
+    const auto* bytes = static_cast<const std::byte*>(data);
+    for (const field_info& field : fields)
+        hash = hash_bytes(bytes + field.offset, field_value_size(field.type),
+                          hash);
+    return hash;
+}
+
+// Folds every entity holding T: which entity (by index, which survives a
+// restore_world) and T's authored fields.
+template <typename T>
+uint64_t hash_component(const world& w, uint64_t hash)
+{
+    const auto* storage = w.registry.storage<T>();
+    if (!storage)
+        return hash;
+    const component_id    id   = COMPONENT_ID_OF<T>;
+    const component_info& info = get_component_info(id);
+    hash                       = hash_bytes(&id, sizeof(id), hash);
+    // Walked as the pool's entity set: iterating the storage itself would
+    // yield the components.
+    const entt::sparse_set& entities = *storage;
+    for (const entt::entity entity : entities) {
+        const auto index = entt::to_entity(entity);
+        hash             = hash_bytes(&index, sizeof(index), hash);
+        if constexpr (!std::is_empty_v<T>)
+            hash = hash_fields(hash, info.fields, &storage->get(entity));
+        // The one authored value no field table lists: spawning sets it.
+        if constexpr (std::is_same_v<T, transform>)
+            hash = hash_bytes(&storage->get(entity).position, sizeof(float3),
+                              hash);
+    }
+    return hash;
+}
+
 }  // namespace
+
+uint64_t hash_world(const world& w)
+{
+    uint64_t hash =
+        hash_fields(FNV_OFFSET_BASIS, world_bounds_fields(), &w.bounds);
+    hash = hash_fields(hash, world_environment_fields(), &w.environment);
+#define LUMI_HASH_COMPONENT(T) hash = hash_component<T>(w, hash);
+    LUMI_COMPONENT_LIST(LUMI_HASH_COMPONENT)
+#undef LUMI_HASH_COMPONENT
+    return hash;
+}
 
 void capture_world(const world& w, world_snapshot& snapshot)
 {

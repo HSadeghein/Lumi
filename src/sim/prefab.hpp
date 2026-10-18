@@ -127,9 +127,21 @@ prefab_handle add_prefab(prefab_library& library, std::string_view name,
 // the level's entity count.
 entt::entity spawn_prefab(world& w, const prefab& p, const float3& position);
 
-// spawn_prefab for a registered prefab. Returns entt::null, creating nothing,
-// when the handle is invalid.
+// spawn_prefab for a registered prefab, plus a prefab_link naming it.
+// Returns entt::null, creating nothing, when the handle is invalid.
 entt::entity spawn_prefab(world& w, prefab_handle handle,
                           const float3& position);
+
+// The prefab that would spawn `entity` as it is now: every component it has,
+// with its current values. spawn_prefab(w, capture_entity(w, e), position)
+// copies e (runtime state starting fresh, as for any spawn); saving it as a
+// file makes a prefab of it. Editor and load time: not per-frame work.
+[[nodiscard]] prefab capture_entity(const world& w, entt::entity entity);
+
+// Makes `entity`'s components exactly `p`'s: adds what p has and the entity
+// lacks, removes what the entity has and p lacks, and overwrites the rest
+// with p's values. Runtime state is overwritten too, so edit a capture_entity
+// of the same entity to change authored values and keep the rest.
+void apply_prefab(world& w, entt::entity entity, const prefab& p);
 
 }  // namespace lumi

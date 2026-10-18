@@ -22,6 +22,33 @@ void emplace_from_prefab(entt::registry& registry, entt::entity entity,
         registry.emplace<T>(entity, prefab_slot<T>(p));
 }
 
+// Copies one component of `entity`, if it has it, into its slot in `p`.
+template <typename T>
+void capture_component(const entt::registry& registry, entt::entity entity,
+                       prefab& p)
+{
+    if (!registry.all_of<T>(entity))
+        return;
+    if constexpr (std::is_empty_v<T>)
+        prefab_set<T>(p);
+    else
+        prefab_set<T>(p) = registry.get<T>(entity);
+}
+
+// Gives `entity` component T exactly as `p` has it, or takes it away.
+template <typename T>
+void apply_component(entt::registry& registry, entt::entity entity,
+                     const prefab& p)
+{
+    if (!prefab_has<T>(p))
+        registry.remove<T>(entity);
+    else if constexpr (std::is_empty_v<T>) {
+        if (!registry.all_of<T>(entity))
+            registry.emplace<T>(entity);
+    } else
+        registry.emplace_or_replace<T>(entity, prefab_slot<T>(p));
+}
+
 }  // namespace
 
 std::byte* prefab_slot_bytes(prefab& p, component_id id)
@@ -49,6 +76,10 @@ prefab_handle add_prefab(prefab_library& library, std::string_view name,
         library.prefabs[existing.index] = p;
         return existing;
     }
+    // Reserved whole, so a span over the names (prefab_asset_names) stays
+    // valid while prefabs are added mid-frame.
+    library.prefabs.reserve(MAX_PREFABS);
+    library.names.reserve(MAX_PREFABS);
     if (library.prefabs.size() >= MAX_PREFABS) {
         std::fprintf(stderr,
                      "prefab: cannot add '%.*s', library is full (%u); "
@@ -104,7 +135,25 @@ entt::entity spawn_prefab(world& w, prefab_handle handle,
     const prefab* p = get_prefab(w.prefabs, handle);
     if (!p)
         return entt::null;
-    return spawn_prefab(w, *p, position);
+    const entt::entity entity = spawn_prefab(w, *p, position);
+    w.registry.emplace_or_replace<prefab_link>(entity, prefab_link{handle});
+    return entity;
+}
+
+prefab capture_entity(const world& w, entt::entity entity)
+{
+    prefab p{};
+#define LUMI_CAPTURE_COMPONENT(T) capture_component<T>(w.registry, entity, p);
+    LUMI_COMPONENT_LIST(LUMI_CAPTURE_COMPONENT)
+#undef LUMI_CAPTURE_COMPONENT
+    return p;
+}
+
+void apply_prefab(world& w, entt::entity entity, const prefab& p)
+{
+#define LUMI_APPLY_COMPONENT(T) apply_component<T>(w.registry, entity, p);
+    LUMI_COMPONENT_LIST(LUMI_APPLY_COMPONENT)
+#undef LUMI_APPLY_COMPONENT
 }
 
 }  // namespace lumi

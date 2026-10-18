@@ -222,24 +222,32 @@ prefab make_hero_prefab(assets& asset_store)
     return hero;
 }
 
-demo_prefabs register_demo_prefabs(prefab_library& library, assets& asset_store)
+void register_demo_prefabs(prefab_library& library, assets& asset_store)
 {
     // All of the level's scenery is drawn in the pixel-art style, so it sits
     // on the same pixel grid as the hero sprite. Building and ledge sizes and
     // colours are per instance (see spawn_scenery); these are the defaults.
     constexpr surface_material SCENERY = surface_material::pixel_art;
+    add_prefab(
+        library, "floor",
+        make_box_prefab(FLOOR_SIZE, FLOOR_COLOR, /*solid=*/true, SCENERY));
+    add_prefab(
+        library, "building",
+        make_box_prefab({}, BACKDROP_COLOR_DARK, /*solid=*/false, SCENERY));
+    add_prefab(library, "ledge",
+               make_box_prefab({}, PLATFORM_COLOR, /*solid=*/true, SCENERY));
+    add_prefab(library, "lamp", make_light_prefab(LAMP_LIGHT));
+    add_prefab(library, "hero", make_hero_prefab(asset_store));
+}
+
+demo_prefabs find_demo_prefabs(const prefab_library& library)
+{
     return {
-        .floor = add_prefab(
-            library, "floor",
-            make_box_prefab(FLOOR_SIZE, FLOOR_COLOR, /*solid=*/true, SCENERY)),
-        .building = add_prefab(library, "building",
-                               make_box_prefab({}, BACKDROP_COLOR_DARK,
-                                               /*solid=*/false, SCENERY)),
-        .ledge    = add_prefab(library, "ledge",
-                               make_box_prefab({}, PLATFORM_COLOR,
-                                               /*solid=*/true, SCENERY)),
-        .lamp     = add_prefab(library, "lamp", make_light_prefab(LAMP_LIGHT)),
-        .hero     = add_prefab(library, "hero", make_hero_prefab(asset_store)),
+        .floor    = find_prefab(library, "floor"),
+        .building = find_prefab(library, "building"),
+        .ledge    = find_prefab(library, "ledge"),
+        .lamp     = find_prefab(library, "lamp"),
+        .hero     = find_prefab(library, "hero"),
     };
 }
 
@@ -253,18 +261,22 @@ void spawn_scenery(world& w, prefab_handle kind, const scenery_box& box)
 
 }  // namespace
 
-void spawn_demo_level(world& w, assets& asset_store)
+void load_demo_content(world& w, assets& asset_store)
 {
-    w.bounds = LEVEL_BOUNDS;
+    register_demo_prefabs(w.prefabs, asset_store);
 
-    const demo_prefabs kinds = register_demo_prefabs(w.prefabs, asset_store);
-
-    // After the textures (an effect may name one), before the emitters.
+    // After the textures (an effect may name one).
     const size_t effects =
         load_particle_effects(asset_store, get_particle_dir());
     SDL_Log("Loaded %zu particle effect(s) from '%s'", effects,
             get_particle_dir().c_str());
+}
 
+void spawn_demo_level(world& w, const assets& asset_store)
+{
+    w.bounds = LEVEL_BOUNDS;
+
+    const demo_prefabs kinds = find_demo_prefabs(w.prefabs);
     spawn_prefab(w, kinds.floor, FLOOR_POSITION);
     for (const scenery_box& box : BACKDROP_BOXES)
         spawn_scenery(w, kinds.building, box);

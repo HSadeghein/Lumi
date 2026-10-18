@@ -54,6 +54,7 @@ void play_mode::play(world& w, camera& cam)
     }
     m_playing = true;
     m_paused  = false;
+    ++m_generation;
     // The game camera follows the player. Mouse stays free for the UI.
     cam.free_mode = false;
 }
@@ -62,6 +63,7 @@ void play_mode::stop(camera& cam)
 {
     m_playing = false;
     m_paused  = false;
+    ++m_generation;
     // Leaving the game camera behind: start the editor where it was looking.
     // A camera already in free-fly (F during play) keeps its own position.
     if (!cam.free_mode)
@@ -73,6 +75,7 @@ void play_mode::stop(camera& cam)
 void play_mode::reset(world& w)
 {
     restore_world(w, m_snapshot);
+    ++m_generation;
     // In Edit the run is over: edits made from here on belong to the next
     // start point. While playing, the run restarts from the same start.
     if (!m_playing)
@@ -94,8 +97,13 @@ void play_mode::draw_toolbar(world& w, camera& cam)
     bool       play_pressed  = f5 && !io.KeyShift;
     bool       reset_pressed = f5 && io.KeyShift;
 
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, 8.0f),
-                            ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+    // Under the editor's menu bar when it is shown (the work area starts
+    // below it).
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(
+        ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+               viewport->WorkPos.y + 8.0f),
+        ImGuiCond_Always, ImVec2(0.5f, 0.0f));
     constexpr ImGuiWindowFlags FLAGS =
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
         ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |

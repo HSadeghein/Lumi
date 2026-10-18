@@ -47,6 +47,8 @@ DXC.
 | `--cascades N` | sun shadow cascades, 0 (off) to 4 |
 | `--view N` | start in G-buffer debug view N (7 particle light, 8 particle overdraw, 9-12 smoke density / light / obstacles / velocity) |
 | `--no-smoke` | volumetric smoke off, to compare `--bench` with and without |
+| `--scene NAME` | load `assets/scenes/NAME.scene` (or a `.scene` path) instead of the demo level |
+| `--save-scene F` | write the level, once built or loaded, to scene file F |
 
 Scripted input: `python scripts/make_input_recording.py jump.lumiinput
 "right:60 jump right:30"`, then `--replay jump.lumiinput`. Typical visual
@@ -67,11 +69,23 @@ Each directory is a CMake library and may only use the layers listed for it.
 | `sim/` | lumi_sim | core, EnTT, `render/render_list.hpp` | components, systems, schedule, render-list extraction. **No SDL.** |
 | `render/` `platform/` | lumi_render | core, assets, SDL, Vulkan | GPU owners, renderer, ImGui overlay, SDL input/paths; `vk_*.cpp` + `vk_internal.hpp` are the Vulkan backend |
 | `editor/` | lumi_editor | sim, render, assets, ImGui | in-game tools |
-| `app/` | TestSDL | everything | `app` class (frame loop), `demo_level.cpp` (content), options |
+| `app/` | TestSDL | everything | `app` class (frame loop), `demo_level.cpp` (content in code), options |
 | `tests/` | lumi_tests | core, assets, sim | doctest; headless, < 1 s |
 
 The renderer never sees the world. `sim/extract_render_list.cpp` turns the
 world into a `render_list` (pure data) and that is all `render/` receives.
+
+Level editor (`editor/scene_editor.cpp`, Edit mode): a menu bar (File, Edit,
+Create, View), a **Hierarchy** of every entity grouped by prefab or kind
+(`scene_hierarchy`), an **Inspector** for the selected one
+(`entity_inspector`), and the **Prefabs** palette (`prefab_browser`): drag a
+prefab into the scene to place it, an entity onto the palette to make a
+prefab. **F3** shows or hides them. Keys: T move / R resize gizmo, G grid
+snap, Del, Ctrl+D/C/V, Ctrl+Z/Y (undo is whole-world snapshots, noticed by
+`hash_world` - nothing has to report its edits; `sim/edit_history.hpp`),
+Ctrl+S saves a scene file (`sim/scene_io.hpp`, `assets/scenes/`), Esc
+deselects before it quits, and quitting with unsaved edits asks first.
+View > Keyboard shortcuts lists them all.
 
 In-game tools: **F1** toggles one tabbed Tools window (View, Look, Scene,
 Prefabs, Particles, Profiler; hidden by default). New panels are a tab in

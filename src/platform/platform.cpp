@@ -58,6 +58,16 @@ std::string get_prefab_dir()
 #endif
 }
 
+std::string get_scene_dir()
+{
+#ifdef LUMI_SCENE_SOURCE_DIR
+    return resolve_shader_dir(LUMI_SCENE_SOURCE_DIR,
+                              get_base_path() + "scenes");
+#else
+    return get_base_path() + "scenes";
+#endif
+}
+
 std::string get_particle_dir()
 {
 #ifdef LUMI_PARTICLE_SOURCE_DIR

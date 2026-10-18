@@ -225,10 +225,18 @@ void light_editor::draw_panel(world& w, const camera& cam)
     }
 }
 
+void light_editor::select(const world& w, entt::entity entity)
+{
+    const bool is_light = entity != entt::null && w.registry.valid(entity) &&
+                          w.registry.all_of<transform, light>(entity);
+    m_selected          = is_light ? entity : entt::null;
+}
+
 void light_editor::draw(world& w, const camera& cam, bool allow_pick,
-                        bool active)
+                        bool active, entt::entity scene_selected)
 {
     ImGuizmo::BeginFrame();
+    m_clicked = entt::null;
 
     // The selection may have been destroyed since last frame, by this editor
     // or by gameplay; a light without a transform has nowhere to be.
@@ -249,7 +257,7 @@ void light_editor::draw(world& w, const camera& cam, bool allow_pick,
         draw_light_icons(m_selected, w, cam, io.MousePos);
     m_hovering = hovered != entt::null && !io.WantCaptureMouse;
 
-    if (m_selected != entt::null)
+    if (m_selected != entt::null && m_selected != scene_selected)
         draw_gizmo(cam, w.registry.get<transform>(m_selected),
                    w.registry.get<light>(m_selected));
 
@@ -258,8 +266,10 @@ void light_editor::draw(world& w, const camera& cam, bool allow_pick,
     // Checked after the gizmo so ImGuizmo already knows what it is hovering.
     if ((!cam.free_mode || allow_pick) && !camera_captures_input(cam) &&
         ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.WantCaptureMouse &&
-        !ImGuizmo::IsOver() && !ImGuizmo::IsUsing())
+        !ImGuizmo::IsOver() && !ImGuizmo::IsUsing()) {
         m_selected = hovered;
+        m_clicked  = hovered;
+    }
 }
 
 }  // namespace lumi

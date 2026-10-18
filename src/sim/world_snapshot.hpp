@@ -52,6 +52,14 @@ LUMI_COMPONENT_LIST(LUMI_SNAPSHOT_ENTRIES)
 // capacity, so pressing Play repeatedly settles into no allocation.
 void capture_world(const world& w, world_snapshot& snapshot);
 
+// A hash of what a scene file would save: the level-wide data, and each
+// entity's components with their authored values (component_fields.hpp) and
+// its transform position. Runtime state - previous_transform, an emitter's
+// clock - is left out, so the hash changes when the level is edited and not
+// when a frozen world merely ticks. The editor compares it frame to frame to
+// notice edits. Allocation-free; reads every entity once.
+[[nodiscard]] uint64_t hash_world(const world& w);
+
 // Makes `w` match `snapshot` again: entities spawned since are gone, destroyed
 // ones are back, and every component has its captured value. Entities keep
 // their ids when the registry allows it. Clears the destroy queue.

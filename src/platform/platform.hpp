@@ -24,6 +24,11 @@ namespace lumi {
 // else the staged copy next to the executable.
 [[nodiscard]] std::string get_prefab_dir();
 
+// Where scene files live: assets/scenes in the source tree when this build
+// can see it (so scenes saved in the editor land in the project), else the
+// staged copy next to the executable.
+[[nodiscard]] std::string get_scene_dir();
+
 // Where shaders resolve their #includes: src/shared in the source tree, or
 // its staged copy.
 [[nodiscard]] std::string get_shader_include_dir();

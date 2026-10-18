@@ -14,8 +14,9 @@ same change. Finish every recipe with `pwsh scripts/check.ps1`.
    then fails if the struct is not plain data.
 3. `src/sim/component_fields.cpp` - a `fields_of` overload listing its
    authored fields with `LUMI_FIELD` (leave out runtime state). The build
-   fails without one. Prefab files and the Prefabs tab then read, write
-   and edit it with no other change. A field of a type `field_type` lacks
+   fails without one. Prefab and scene files, the Prefabs tab, the
+   Inspector, the Hierarchy and undo then read, write, edit and track it
+   with no other change. A field of a type `field_type` lacks
    needs a new value there (its header comment lists the files).
 4. Attach it: `prefab_set<your_component>(p)` on the prefab that should
    have it (prefabs get a slot for every listed component automatically), a
@@ -46,13 +47,40 @@ same change. Finish every recipe with `pwsh scripts/check.ps1`.
 
 ## Add a prefab
 
-In game: the **Prefabs** tab of the tools window (F1). Type a name, then **New prefab** (in the
-picked folder), add components and edit fields, then **Save**, which writes
+In game, from the scene: build the entity (Create menu, Inspector), then drag
+it from the **Hierarchy** onto the **Prefabs** window, or type a name in the
+Inspector and **Save as prefab**. **Apply to prefab** writes an edited
+instance back into its prefab's file; **Revert to prefab** undoes the edits.
+In the **Prefabs** tab of the tools window (F1, or double-click a prefab in
+the palette): type a name, then **New prefab** (in the picked folder), add
+components and edit fields, then **Save**, which writes
 `assets/prefabs/<folder>/<name>.prefab`. **Spawn** places the prefab as shown
-beside the player, saved or not, and a gizmo moves what you placed. By hand:
-write the text file (the format is at the top of `src/sim/prefab_io.hpp`).
+beside the player, saved or not. Every prefab file is loaded at startup, so
+it can be dragged from the Prefabs window into the scene. By hand: write the
+text file (the format is at the top of `src/sim/prefab_io.hpp`).
 `tests/test_prefab_io.cpp` loads every shipped `.prefab`, so a component
 change that breaks one fails `check.ps1`.
+
+## Build a level in the editor
+
+Run `TestSDL` (it opens in Edit mode, F3 toggles the editor windows):
+
+1. Drag prefabs from the **Prefabs** window into the scene: each lands
+   against the surface under the mouse (on the floor, against a wall), or on
+   the player's depth plane over empty space. **Create** adds boxes, lights,
+   particle emitters and force fields at the middle of the view.
+2. Select by clicking (or in the **Hierarchy**; double-click frames it), move
+   with the gizmo (T), resize boxes (R), snap to the grid (G; Ctrl inverts
+   while dragging), edit values in the **Inspector**. Ctrl+D duplicates next
+   to the original, which tiles platforms; Ctrl+Z undoes anything.
+3. **Ctrl+S** saves `assets/scenes/<name>.scene`; F5 plays it, Shift+F5
+   resets. File > Open loads a scene, `TestSDL --scene <name>` starts in one.
+
+The format is at the top of `src/sim/scene_io.hpp`: each entity's components
+in full (prefab file syntax) plus its position, so editing a prefab later
+does not change scenes made with it. `tests/test_scene_io.cpp` loads every
+shipped `.scene`. `demo.scene` is the code-built demo level saved with
+`--save-scene`; the game still starts in `demo_level.cpp` without `--scene`.
 
 ## Add level content (boxes, lights, the player)
 

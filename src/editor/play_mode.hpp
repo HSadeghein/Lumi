@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include "render/camera.hpp"
 #include "sim/world.hpp"
 #include "sim/world_snapshot.hpp"
@@ -52,6 +54,14 @@ class play_mode {
     // Edit mode proper: frozen world, free camera, picking and gizmos.
     [[nodiscard]] bool editing() const { return !m_playing; }
 
+    // Counts Play, Stop and Reset: changes whenever this changed the world
+    // or the mode, so the scene editor knows such changes are not edits.
+    [[nodiscard]] uint32_t generation() const { return m_generation; }
+
+    // Forgets the Reset point: the level was replaced (a scene was opened),
+    // so the start of the old run no longer applies.
+    void forget_start() { m_has_start = false; }
+
    private:
     void play(world& w, camera& cam);
     void stop(camera& cam);
@@ -65,6 +75,7 @@ class play_mode {
     bool m_has_start = false;
     // The world at the start of the run; its arrays are reused across runs.
     world_snapshot m_snapshot{};
+    uint32_t       m_generation = 0;
 };
 
 }  // namespace lumi

@@ -129,16 +129,24 @@ the components is guaranteed rework.
       assets by name through `prefab_asset_names`. Editor: Prefabs tab
       (browse, create, edit, save, spawn, place with a gizmo).
 - [ ] Prefab `base =` inheritance, flattened at load.
-- [ ] Levels as files: a list of `{prefab, position, overrides}`, saved from
-      what was placed in the editor.
-- [ ] Level format. Cheap path: Tiled `.tmj` importer. Expensive path:
-      in-engine editor - decide before committing.
+- [x] Levels as files (`sim/scene_io.hpp`, `assets/scenes/*.scene`): every
+      entity's components in full plus a `prefab_link` naming its prefab,
+      saved from the editor (Ctrl+S) and loaded with File > Open or
+      `--scene`. Not overrides: a scene does not change when its prefabs do.
+- [x] In-engine level editor (`editor/scene_editor.cpp`): hierarchy,
+      inspector, drag-and-drop prefab placement against surfaces, move and
+      resize gizmos with grid snap, duplicate/copy/paste/delete, undo/redo
+      by world snapshots (`sim/edit_history.hpp`).
+- [x] Level format: decided for the in-engine editor and `.scene` files
+      (above); a Tiled importer would now be one more way to fill a scene.
 - [ ] Tunables file, hot-reloaded like shaders.
 - [ ] Handle generations so hot-reloaded assets invalidate safely.
 
 ### Phase 5 - Tooling
 
-- [ ] Generic entity inspector driven by `LUMI_COMPONENT_LIST`.
+- [x] Generic entity inspector driven by `LUMI_COMPONENT_LIST`
+      (`editor/entity_inspector.cpp`, `editor/component_widgets.cpp`).
+- [ ] Multi-selection and box select in the level editor.
 - [ ] Collider and lane overlay.
 - [ ] Frame-time and per-system graphs from the `--bench` timings.
 - [ ] In-game record/replay controls (the file format already exists).
@@ -209,7 +217,7 @@ into the field.
 
 ## Open decisions
 
-1. **Level tooling**: Tiled importer vs in-engine editor. *Affects Phase 4.*
+1. **Level tooling**: decided - in-engine editor and `.scene` files (Phase 4).
 2. **Networking or rollback later?** If yes, tighten determinism now (strict
    float discipline, input-only state). Replays are already deterministic on
    one machine and build; cross-machine is not guaranteed. *Affects 1-3.*

@@ -196,6 +196,15 @@ struct smoke_interaction {
     bool reveal = false;
 };
 
+// Which prefab the entity was spawned from: what the editor's hierarchy
+// groups it under and what a scene file names it by. spawn_prefab sets it
+// when spawning by handle. Informational only - no system reads it, and the
+// entity's own components stay the truth: editing the prefab later does not
+// change entities already spawned from it.
+struct prefab_link {
+    prefab_handle prefab{};
+};
+
 // Every component type, exactly once. A new component is added here as well
 // as defined above: the checks below run over this list, and tools that need
 // to walk all components (tests, an entity inspector, a prefab loader) expand
@@ -217,7 +226,8 @@ struct smoke_interaction {
     X(player_animation_set)    \
     X(particle_emitter)        \
     X(particle_force_field)    \
-    X(smoke_interaction)
+    X(smoke_interaction)       \
+    X(prefab_link)
 // clang-format on
 
 // Components are plain values: copied with memcpy, no owned memory, no

@@ -1,12 +1,12 @@
 #include "sim/prefab_io.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <sstream>
-
-#include "sim/component_fields.hpp"
 
 namespace lumi {
 
@@ -92,6 +92,11 @@ void write_value(std::string& out, field_type type, const std::byte* field,
             write_asset_name(
                 out, names.particle_effects,
                 reinterpret_cast<const particle_effect_handle*>(field)->index);
+            break;
+        case field_type::prefab:
+            write_asset_name(
+                out, names.prefabs,
+                reinterpret_cast<const prefab_handle*>(field)->index);
             break;
         case field_type::force_field_type: {
             const uint32_t value = *reinterpret_cast<const uint32_t*>(field);
@@ -286,6 +291,16 @@ bool read_value(std::string_view values, field_type type, std::byte* field,
                        tokens[0], names.particle_effects,
                        reinterpret_cast<particle_effect_handle*>(field)->index,
                        error);
+        case field_type::prefab: {
+            // Lenient on purpose; see read_field_value.
+            if (!expect(1))
+                return false;
+            uint32_t&   index = reinterpret_cast<prefab_handle*>(field)->index;
+            std::string ignored;
+            if (!parse_asset(tokens[0], names.prefabs, index, ignored))
+                index = INVALID_INDEX;
+            return true;
+        }
         case field_type::force_field_type:
             return expect(1) &&
                    (parse_name(tokens[0], FORCE_FIELD_TYPE_NAMES,
@@ -311,6 +326,19 @@ bool read_value(std::string_view values, field_type type, std::byte* field,
 }
 
 }  // namespace
+
+void write_field_value(std::string& out, field_type type,
+                       const std::byte* field, const prefab_asset_names& names)
+{
+    write_value(out, type, field, names);
+}
+
+bool read_field_value(std::string_view values, field_type type,
+                      std::byte* field, const prefab_asset_names& names,
+                      std::string& error)
+{
+    return read_value(values, type, field, names, error);
+}
 
 std::string write_prefab_text(const prefab& p, const prefab_asset_names& names)
 {
@@ -428,6 +456,47 @@ std::optional<prefab> load_prefab_file(const std::filesystem::path& path,
     if (!p)
         error = path.filename().string() + ", " + error;
     return p;
+}
+
+std::string prefab_name_for_file(const std::filesystem::path& root,
+                                 const std::filesystem::path& path)
+{
+    std::error_code ec;
+    return std::filesystem::relative(path, root, ec)
+        .replace_extension()
+        .generic_string();
+}
+
+size_t load_prefab_folder(prefab_library&              library,
+                          const std::filesystem::path& root,
+                          const prefab_asset_names&    names)
+{
+    // Sorted, so the library's handles come out the same on every run.
+    std::vector<std::filesystem::path> files;
+    std::error_code                    ec;
+    for (const auto& item :
+         std::filesystem::recursive_directory_iterator(root, ec))
+        if (item.path().extension() == PREFAB_EXTENSION)
+            files.push_back(item.path());
+    std::sort(files.begin(), files.end());
+
+    size_t loaded = 0;
+    for (const std::filesystem::path& file : files) {
+        // The library grows as files register, so its names are re-read for
+        // each file rather than captured once.
+        prefab_asset_names file_names = names;
+        file_names.prefabs            = library.names;
+        std::string                 error;
+        const std::optional<prefab> p =
+            load_prefab_file(file, file_names, error);
+        if (!p) {
+            std::fprintf(stderr, "prefab: %s\n", error.c_str());
+            continue;
+        }
+        if (add_prefab(library, prefab_name_for_file(root, file), *p).valid())
+            ++loaded;
+    }
+    return loaded;
 }
 
 }  // namespace lumi

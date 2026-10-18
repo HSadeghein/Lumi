@@ -14,6 +14,8 @@
 #include "platform/platform.hpp"
 #include "platform/sdl_input.hpp"
 #include "sim/extract_render_list.hpp"
+#include "sim/prefab_io.hpp"
+#include "sim/scene_io.hpp"
 #include "sim/schedule.hpp"
 #include "sim/systems.hpp"
 
@@ -198,6 +200,17 @@ void sync_particle_emissions(lumi::world& w, const lumi::assets& asset_store)
                 ->emission;
 }
 
+// The scene file --scene names: a path to a .scene file as given, else a
+// name in the scene directory.
+[[nodiscard]] std::filesystem::path scene_file(const std::string& name)
+{
+    std::filesystem::path path(name);
+    if (path.extension() == lumi::SCENE_EXTENSION)
+        return path;
+    return std::filesystem::path(lumi::get_scene_dir()) /
+           (name + std::string(lumi::SCENE_EXTENSION));
+}
+
 // An interactive session opens in Edit, like Unity. Unattended runs (a frame
 // limit or a replay) exist to watch the game, so they start playing unless
 // --edit asks otherwise.
@@ -244,7 +257,43 @@ std::optional<app> app::create(const app_options& options)
     // extract_render_list.
     lumi::assets asset_store;
     lumi::world  world;
-    lumi::spawn_demo_level(world, asset_store);
+    lumi::load_demo_content(world, asset_store);
+    // Every prefab file too, so a scene can name them and the editor can
+    // place them.
+    lumi::prefab_asset_names names{asset_store.texture_names(),
+                                   asset_store.mesh_names(),
+                                   asset_store.particle_effect_names(),
+                                   {}};
+    const size_t             prefab_count =
+        lumi::load_prefab_folder(world.prefabs, lumi::get_prefab_dir(), names);
+    SDL_Log("Loaded %zu prefab(s) from '%s'", prefab_count,
+            lumi::get_prefab_dir().c_str());
+    names.prefabs = world.prefabs.names;
+
+    std::filesystem::path scene_path;
+    if (options.scene.empty()) {
+        lumi::spawn_demo_level(world, asset_store);
+    } else {
+        scene_path = scene_file(options.scene);
+        std::string                           error;
+        const std::optional<lumi::scene_data> scene =
+            lumi::load_scene_file(scene_path, names, error);
+        if (!scene) {
+            SDL_Log("Could not load scene: %s", error.c_str());
+            return std::nullopt;
+        }
+        lumi::load_scene(world, *scene);
+        SDL_Log("Loaded scene '%s'", scene_path.string().c_str());
+    }
+    if (!options.save_scene_path.empty()) {
+        std::string error;
+        if (!lumi::save_scene_file(options.save_scene_path,
+                                   lumi::capture_scene(world), names, error)) {
+            SDL_Log("Could not save scene: %s", error.c_str());
+            return std::nullopt;
+        }
+        SDL_Log("Saved scene '%s'", options.save_scene_path.c_str());
+    }
     load_palettes(asset_store);
 
     if (!apply_tonemap_options(options, asset_store, renderer->tonemap()))
@@ -260,13 +309,13 @@ std::optional<app> app::create(const app_options& options)
     SDL_Log("Using GPU driver: %s", backend->get_device_driver());
     return app(options, std::move(*backend), std::move(*overlay),
                std::move(asset_store), std::move(*resources),
-               std::move(*renderer), std::move(world));
+               std::move(*renderer), std::move(world), scene_path);
 }
 
 app::app(const app_options& options, lumi::vulkan_backend&& backend,
          lumi::imgui_overlay&& overlay, lumi::assets&& asset_store,
          lumi::render_resources&& resources, lumi::renderer&& renderer,
-         lumi::world&& world)
+         lumi::world&& world, const std::filesystem::path& scene_path)
     : m_options(options),
       m_backend(std::move(backend)),
       m_overlay(std::move(overlay)),
@@ -274,11 +323,13 @@ app::app(const app_options& options, lumi::vulkan_backend&& backend,
       m_resources(std::move(resources)),
       m_renderer(std::move(renderer)),
       m_prefab_browser(lumi::get_prefab_dir()),
+      m_scene_editor(lumi::get_scene_dir(), lumi::get_prefab_dir()),
       m_particle_editor(lumi::get_particle_dir()),
       m_play_mode(!starts_in_edit_mode(options)),
       m_world(std::move(world))
 {
     m_profiler_panel.set_window_open(options.profiler);
+    m_scene_editor.begin(m_world, scene_path);
 }
 
 void app::pump_events()
@@ -305,8 +356,8 @@ void app::pump_events()
         m_input              = kept;
     }
 
-    if (m_input.quit_requested || m_input.escape_pressed)
-        m_running = false;
+    // Acted on after the editor UI, which may use Esc or ask to save first.
+    m_quit_asked = m_input.quit_requested || m_input.escape_pressed;
 
     // Between the event pump and the draw, so no command buffer is being
     // recorded when a pipeline is swapped.
@@ -347,15 +398,11 @@ void app::draw_tools(lumi::camera& cam)
         m_overlay.end_tab();
     }
     if (m_overlay.begin_tab("Scene")) {
-        m_scene_editor.draw_panel();
         m_light_editor.draw_panel(m_world, cam);
         m_overlay.end_tab();
     }
     if (m_overlay.begin_tab("Prefabs")) {
-        m_prefab_browser.draw_panel(
-            m_world, cam,
-            {m_assets.texture_names(), m_assets.mesh_names(),
-             m_assets.particle_effect_names()});
+        m_prefab_browser.draw_panel(m_world, cam, asset_names());
         m_overlay.end_tab();
     }
     if (m_overlay.begin_tab("Particles")) {
@@ -370,6 +417,67 @@ void app::draw_tools(lumi::camera& cam)
         m_overlay.end_tab();
     }
     m_overlay.end_tools();
+}
+
+lumi::prefab_asset_names app::asset_names() const
+{
+    return {m_assets.texture_names(), m_assets.mesh_names(),
+            m_assets.particle_effect_names(), m_world.prefabs.names};
+}
+
+void app::draw_editors(lumi::camera& cam)
+{
+    const bool tools_open = m_overlay.tools_visible();
+
+    // The toolbar may switch mode, so it runs before anything reads it this
+    // frame; the scene editor just mirrors the result.
+    m_play_mode.draw_toolbar(m_world, cam);
+    const bool editing = m_play_mode.editing();
+    m_scene_editor.set_mode(m_world, editing, m_play_mode.generation());
+
+    // Light icons show in Edit mode, or while playing with the tools open.
+    // A light clicked there is the scene editor's selection too.
+    const entt::entity selected_before = m_scene_editor.selected();
+    m_light_editor.draw(m_world, cam, editing, tools_open || editing,
+                        selected_before);
+    if (m_light_editor.clicked() != entt::null)
+        m_scene_editor.select(m_light_editor.clicked());
+
+    m_scene_editor.draw(m_world, cam, asset_names(), m_light_editor.hovering());
+    if (m_scene_editor.windows_visible())
+        m_prefab_browser.draw_palette(m_world, asset_names());
+    // In Edit the scene editor's gizmo moves what Spawn placed.
+    m_prefab_browser.draw(m_world, cam, tools_open && !editing);
+    draw_tools(cam);
+    m_profiler_panel.draw_window(m_profiler, gpu_info());
+
+    // What one editor did that another follows.
+    if (const entt::entity spawned = m_prefab_browser.take_spawned();
+        spawned != entt::null)
+        m_scene_editor.select(spawned);
+    if (m_scene_editor.selected() != selected_before)
+        m_light_editor.select(m_world, m_scene_editor.selected());
+    if (m_prefab_browser.take_edit_request())
+        m_overlay.show_tab("Prefabs");
+    if (m_scene_editor.take_prefabs_changed())
+        m_prefab_browser.reload(asset_names());
+    if (m_scene_editor.take_level_replaced()) {
+        // The particles and the Reset point belong to the old level.
+        m_renderer.clear_particles();
+        m_play_mode.forget_start();
+        m_prefab_browser.forget_entities();
+        m_light_editor.select(m_world, entt::null);
+    }
+
+    // Esc deselects (or closes what has it) before it quits; quitting with
+    // unsaved edits asks first.
+    const bool escape_used =
+        m_input.escape_pressed && m_scene_editor.consume_escape();
+    if (m_quit_asked && (m_input.quit_requested || !escape_used) &&
+        m_scene_editor.request_quit())
+        m_running = false;
+    if (m_scene_editor.take_quit())
+        m_running = false;
 }
 
 lumi::profiler_gpu_info app::gpu_info() const
@@ -530,19 +638,8 @@ int app::run()
         // selections the tools window then shows. Lighting is extracted again
         // afterwards to pick up the editors' changes in this same frame.
         m_profiler.begin_zone("Editor UI");
-        lumi::camera& cam        = m_renderer.view_camera();
-        const bool    tools_open = m_overlay.tools_visible();
-        // The toolbar may switch mode, so it runs before anything reads it
-        // this frame; the scene editor just mirrors the result.
-        m_play_mode.draw_toolbar(m_world, cam);
-        m_scene_editor.set_editing(m_play_mode.editing());
-        // Light icons show in Edit mode, or while playing with the tools open.
-        m_light_editor.draw(m_world, cam, m_play_mode.editing(),
-                            tools_open || m_play_mode.editing());
-        m_scene_editor.draw(m_world, cam, m_light_editor.hovering());
-        m_prefab_browser.draw(m_world, cam, tools_open);
-        draw_tools(cam);
-        m_profiler_panel.draw_window(m_profiler, gpu_info());
+        lumi::camera& cam = m_renderer.view_camera();
+        draw_editors(cam);
         m_profiler.end_zone();
         m_profiler.begin_zone("Extract lights + particles");
         lumi::extract_lighting(m_world.registry, m_world.environment, alpha,

@@ -15,8 +15,9 @@ namespace lumi {
 // Adding a value touches these places, and nothing else:
 //   1. a value here, and the type it stands for in FIELD_TYPE_OF
 //      (component_fields.cpp) if one C++ type maps to it;
-//   2. reading and writing it in sim/prefab_io.cpp;
-//   3. an editing widget in editor/prefab_browser.cpp.
+//   2. reading and writing it in sim/prefab_io.cpp (scene files and the
+//      editor's hierarchy reuse that text);
+//   3. an editing widget in editor/component_widgets.cpp.
 enum class field_type : uint32_t {
     f32,
     float2,
@@ -35,6 +36,8 @@ enum class field_type : uint32_t {
     sprite_clip,
     particle_effect,
     force_field_type,
+    // A prefab in the world's library, written to files by its name.
+    prefab,
 };
 
 // One authored field of a component: where it is and how to read it.
@@ -59,5 +62,16 @@ struct component_info {
 
 // The component named `name`, or COMPONENT_COUNT when there is none.
 [[nodiscard]] component_id find_component(std::string_view name);
+
+// The level-wide data a scene file holds besides its entities, described the
+// same way as a component's fields: world_bounds (sim/world.hpp), and
+// world_environment with each field named after its place (sun_color is
+// environment.sun.color). Offsets are into those structs.
+[[nodiscard]] std::span<const field_info> world_bounds_fields();
+[[nodiscard]] std::span<const field_info> world_environment_fields();
+
+// Bytes of a field of this type that hold its value, padding excluded: what
+// to compare or hash.
+[[nodiscard]] uint32_t field_value_size(field_type type);
 
 }  // namespace lumi

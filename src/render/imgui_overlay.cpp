@@ -5,6 +5,7 @@
 #include <imgui_impl_vulkan.h>
 
 #include <algorithm>
+#include <cstring>
 #include <utility>
 
 #include "render/vk_internal.hpp"
@@ -97,7 +98,8 @@ imgui_overlay::imgui_overlay(imgui_overlay&& other) noexcept
       m_owns_sdl_backend(std::exchange(other.m_owns_sdl_backend, false)),
       m_owns_gpu_backend(std::exchange(other.m_owns_gpu_backend, false)),
       m_device(other.m_device),
-      m_tools_visible(other.m_tools_visible)
+      m_tools_visible(other.m_tools_visible),
+      m_pending_tab(other.m_pending_tab)
 {}
 
 imgui_overlay& imgui_overlay::operator=(imgui_overlay&& other) noexcept
@@ -109,6 +111,7 @@ imgui_overlay& imgui_overlay::operator=(imgui_overlay&& other) noexcept
         m_owns_gpu_backend = std::exchange(other.m_owns_gpu_backend, false);
         m_device           = other.m_device;
         m_tools_visible    = other.m_tools_visible;
+        m_pending_tab      = other.m_pending_tab;
     }
     return *this;
 }
@@ -163,7 +166,11 @@ bool imgui_overlay::begin_tools()
     if (!m_tools_visible)
         return false;
 
-    ImGui::SetNextWindowPos(ImVec2(10.0f, 10.0f), ImGuiCond_FirstUseEver);
+    // Beside the scene editor's hierarchy, under its menu bar.
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(
+        ImVec2(viewport->WorkPos.x + 280.0f, viewport->WorkPos.y + 40.0f),
+        ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(360.0f, 480.0f), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowBgAlpha(0.85f);
 
@@ -199,7 +206,12 @@ void imgui_overlay::end_tools()
 
 bool imgui_overlay::begin_tab(const char* name)
 {
-    return ImGui::BeginTabItem(name);
+    ImGuiTabItemFlags flags = ImGuiTabItemFlags_None;
+    if (m_pending_tab && std::strcmp(m_pending_tab, name) == 0) {
+        flags         = ImGuiTabItemFlags_SetSelected;
+        m_pending_tab = nullptr;
+    }
+    return ImGui::BeginTabItem(name, nullptr, flags);
 }
 
 void imgui_overlay::end_tab()

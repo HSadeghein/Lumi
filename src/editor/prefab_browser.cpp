@@ -1,7 +1,9 @@
 #include "editor/prefab_browser.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
+#include <cstring>
 #include <system_error>
 #include <utility>
 
@@ -9,6 +11,7 @@
 // ImGuizmo expects imgui.h to be included first.
 #include <ImGuizmo.h>
 
+#include "editor/component_widgets.hpp"
 #include "sim/component_fields.hpp"
 
 namespace lumi {
@@ -25,6 +28,11 @@ constexpr float3 NEW_PREFAB_SIZE{32.0f, 32.0f, 32.0f};
 constexpr ImVec4 ERROR_COLOR{1.0f, 0.45f, 0.4f, 1.0f};
 constexpr ImVec4 OK_COLOR{0.55f, 0.85f, 0.55f, 1.0f};
 constexpr ImVec4 DIRTY_COLOR{1.0f, 0.8f, 0.35f, 1.0f};
+
+// The palette window's default place: the left column, from this fraction of
+// the screen's height down, and this wide.
+constexpr float PALETTE_TOP   = 0.62f;
+constexpr float PALETTE_WIDTH = 270.0f;
 
 // A new prefab: a solid box, so it shows up and can be stood on the moment it
 // is spawned. Everything else is added from the inspector.
@@ -64,151 +72,6 @@ bool valid_name(const char* name)
         if (*c == '/' || *c == '\\' || *c == ':')
             return false;
     return true;
-}
-
-// Combo over loaded asset names plus "none", writing the picked handle index.
-bool asset_combo(const char* label, uint32_t& index,
-                 std::span<const std::string> names)
-{
-    const char* preview = index < names.size() ? names[index].c_str() : "none";
-    bool        changed = false;
-    if (ImGui::BeginCombo(label, preview)) {
-        if (ImGui::Selectable("none", index == INVALID_INDEX)) {
-            index   = INVALID_INDEX;
-            changed = true;
-        }
-        for (size_t i = 0; i < names.size(); ++i) {
-            if (names[i].empty())
-                continue;
-            if (ImGui::Selectable(names[i].c_str(), index == i)) {
-                index   = static_cast<uint32_t>(i);
-                changed = true;
-            }
-        }
-        ImGui::EndCombo();
-    }
-    return changed;
-}
-
-bool enum_combo(const char* label, uint32_t& value, const char* const* names,
-                uint32_t count)
-{
-    int current = static_cast<int>(value);
-    if (!ImGui::Combo(label, &current, names, static_cast<int>(count)))
-        return false;
-    value = static_cast<uint32_t>(current);
-    return true;
-}
-
-// One field's editing widget. Returns whether the user changed it.
-bool draw_field(const field_info& field, std::byte* slot,
-                const prefab_asset_names& names)
-{
-    std::byte* data   = slot + field.offset;
-    auto*      floats = reinterpret_cast<float*>(data);
-    auto*      u32    = reinterpret_cast<uint32_t*>(data);
-
-    switch (field.type) {
-        case field_type::f32:
-            return ImGui::DragFloat(field.name, floats, 1.0f);
-        case field_type::float2:
-            return ImGui::DragFloat2(field.name, floats, 1.0f);
-        case field_type::float3:
-            return ImGui::DragFloat3(field.name, floats, 1.0f);
-        case field_type::float4:
-            return ImGui::DragFloat4(field.name, floats, 0.01f);
-        case field_type::color3:
-            return ImGui::ColorEdit3(field.name, floats);
-        case field_type::color4:
-            return ImGui::ColorEdit4(field.name, floats);
-        case field_type::boolean:
-            return ImGui::Checkbox(field.name, reinterpret_cast<bool*>(data));
-        case field_type::u32:
-            return ImGui::InputScalar(field.name, ImGuiDataType_U32, u32);
-        case field_type::light_type:
-            return enum_combo(field.name, *u32, LIGHT_TYPE_NAMES,
-                              LIGHT_TYPE_COUNT);
-        case field_type::surface_material:
-            return enum_combo(field.name, *u32, SURFACE_MATERIAL_NAMES,
-                              SURFACE_MATERIAL_COUNT);
-        case field_type::texture:
-            return asset_combo(field.name,
-                               reinterpret_cast<texture_handle*>(data)->index,
-                               names.textures);
-        case field_type::mesh:
-            return asset_combo(field.name,
-                               reinterpret_cast<mesh_handle*>(data)->index,
-                               names.meshes);
-        case field_type::particle_effect:
-            return asset_combo(
-                field.name,
-                reinterpret_cast<particle_effect_handle*>(data)->index,
-                names.particle_effects);
-        case field_type::force_field_type:
-            return enum_combo(field.name, *u32, FORCE_FIELD_TYPE_NAMES,
-                              FORCE_FIELD_TYPE_COUNT);
-        case field_type::sprite_clip: {
-            auto& clip    = *reinterpret_cast<sprite_clip*>(data);
-            bool  changed = false;
-            if (ImGui::TreeNode(field.name)) {
-                changed |=
-                    ImGui::InputScalar("row", ImGuiDataType_U32, &clip.row);
-                changed |= ImGui::InputScalar("first column", ImGuiDataType_U32,
-                                              &clip.first_column);
-                changed |= ImGui::InputScalar("frames", ImGuiDataType_U32,
-                                              &clip.frame_count);
-                changed |=
-                    ImGui::DragFloat("fps", &clip.fps, 0.1f, 0.0f, 120.0f);
-                changed |= ImGui::Checkbox("loop", &clip.loop);
-                ImGui::TreePop();
-            }
-            return changed;
-        }
-    }
-    return false;
-}
-
-// The draft's components: a closable header with fields for each present one,
-// and a combo to add the rest. Returns whether anything changed.
-bool draw_components(prefab& p, const prefab_asset_names& names)
-{
-    bool changed = false;
-    for (uint32_t i = 0; i < COMPONENT_COUNT; ++i) {
-        const auto id = static_cast<component_id>(i);
-        if (!(p.present & component_bit(id)))
-            continue;
-        const component_info& info = get_component_info(id);
-
-        ImGui::PushID(static_cast<int>(i));
-        bool                     keep  = true;
-        const ImGuiTreeNodeFlags flags = info.fields.empty()
-                                             ? ImGuiTreeNodeFlags_Leaf
-                                             : ImGuiTreeNodeFlags_DefaultOpen;
-        if (ImGui::CollapsingHeader(info.name, &keep, flags)) {
-            std::byte* slot = prefab_slot_bytes(p, id);
-            for (const field_info& field : info.fields)
-                changed |= draw_field(field, slot, names);
-        }
-        if (!keep) {
-            p.present &= ~component_bit(id);
-            changed = true;
-        }
-        ImGui::PopID();
-    }
-
-    if (ImGui::BeginCombo("##add", "Add component...")) {
-        for (uint32_t i = 0; i < COMPONENT_COUNT; ++i) {
-            const auto id = static_cast<component_id>(i);
-            if (p.present & component_bit(id))
-                continue;
-            if (ImGui::Selectable(get_component_info(id).name)) {
-                p.present |= component_bit(id);
-                changed = true;
-            }
-        }
-        ImGui::EndCombo();
-    }
-    return changed;
 }
 
 // The translate gizmo on the placed entity. Moves the whole box, keeping
@@ -307,12 +170,12 @@ void prefab_browser::open_file(const fs::path&           path,
     set_status({}, false);
 }
 
-fs::path prefab_browser::draw_tree()
+fs::path prefab_browser::draw_tree(float height)
 {
     fs::path clicked_file;
-    ImGui::BeginChild("tree", ImVec2(0.0f, 180.0f), ImGuiChildFlags_Borders);
+    ImGui::BeginChild("tree", ImVec2(0.0f, height), ImGuiChildFlags_Borders);
     if (m_entries.empty())
-        ImGui::TextDisabled("No prefabs yet: create one below.");
+        ImGui::TextDisabled("No prefabs yet.");
 
     // How many folder nodes are open (pushed) above the current entry. An
     // entry deeper than that sits inside a closed folder and is skipped.
@@ -334,6 +197,7 @@ fs::path prefab_browser::draw_tree()
                 ImGui::TreeNodeEx(e.id.c_str(), flags, "%s", e.label.c_str());
             if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
                 m_folder = e.path;
+            accept_entity_drop(e.path);
             if (open)
                 ++open_depth;
         } else {
@@ -344,6 +208,18 @@ fs::path prefab_browser::draw_tree()
             ImGui::TreeNodeEx(e.id.c_str(), flags, "%s", e.label.c_str());
             if (ImGui::IsItemClicked())
                 clicked_file = e.path;
+            if (ImGui::IsItemHovered() &&
+                ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                m_edit_request = true;
+            // Dragged into the scene or the hierarchy, the prefab is placed
+            // there; the payload is its library name.
+            if (ImGui::BeginDragDropSource()) {
+                const std::string name = prefab_name_for_file(m_root, e.path);
+                ImGui::SetDragDropPayload(PREFAB_PAYLOAD, name.c_str(),
+                                          name.size() + 1);
+                ImGui::Text("Place %s", name.c_str());
+                ImGui::EndDragDropSource();
+            }
         }
     }
     while (open_depth > 0) {
@@ -354,7 +230,57 @@ fs::path prefab_browser::draw_tree()
     return clicked_file;
 }
 
-void prefab_browser::draw_create_controls(const prefab_asset_names& names)
+void prefab_browser::accept_entity_drop(const fs::path& folder)
+{
+    if (!ImGui::BeginDragDropTarget())
+        return;
+    if (const ImGuiPayload* payload =
+            ImGui::AcceptDragDropPayload(ENTITY_PAYLOAD)) {
+        std::memcpy(&m_dropped_entity, payload->Data, sizeof(entt::entity));
+        m_dropped_folder = folder;
+    }
+    ImGui::EndDragDropTarget();
+}
+
+void prefab_browser::save_entity_as_prefab(world& w, entt::entity entity,
+                                           const fs::path&           folder,
+                                           const prefab_asset_names& names)
+{
+    if (!w.registry.valid(entity))
+        return;
+
+    // Named after the entity, numbered past any prefab already called that.
+    char base[64];
+    entity_base_name(w, entity, names, base, sizeof(base));
+    for (char* c = base; *c; ++c)
+        if (!std::isalnum(static_cast<unsigned char>(*c)) && *c != '-')
+            *c = '_';
+    std::error_code ec;
+    fs::path        path =
+        folder / (std::string(base) + std::string(PREFAB_EXTENSION));
+    for (int n = 2; fs::exists(path, ec); ++n)
+        path = folder / (std::string(base) + "_" + std::to_string(n) +
+                         std::string(PREFAB_EXTENSION));
+
+    // Where it came from is not part of what it is.
+    prefab p = capture_entity(w, entity);
+    prefab_clear<prefab_link>(p);
+    std::string error;
+    if (!save_prefab_file(path, p, names, error)) {
+        set_status(error, true);
+        return;
+    }
+    const prefab_handle handle =
+        add_prefab(w.prefabs, prefab_name_for_file(m_root, path), p);
+    if (handle.valid())
+        w.registry.emplace_or_replace<prefab_link>(entity, prefab_link{handle});
+    rescan();
+    m_folder = folder;
+    set_status("Saved " + prefab_name_for_file(m_root, path), false);
+}
+
+void prefab_browser::draw_create_controls(world&                    w,
+                                          const prefab_asset_names& names)
 {
     std::error_code ec;
     const fs::path  folder_rel = fs::relative(m_folder, m_root, ec);
@@ -381,6 +307,9 @@ void prefab_browser::draw_create_controls(const prefab_asset_names& names)
                                      error)) {
             set_status(error, true);
         } else {
+            // Registered now, so it can be dragged into the scene at once.
+            add_prefab(w.prefabs, prefab_name_for_file(m_root, path),
+                       make_starter_prefab());
             rescan();
             open_file(path, names);
             set_status("Created " + path.filename().string(), false);
@@ -424,6 +353,7 @@ void prefab_browser::draw_selected(world& w, const camera& cam,
             spawn_prefab(w, handle, spawn_position(w, cam, m_draft));
         if (e != entt::null && w.registry.all_of<transform>(e))
             m_placed = e;
+        m_spawned = e;
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(!m_dirty);
@@ -446,7 +376,9 @@ void prefab_browser::draw_selected(world& w, const camera& cam,
         ImGui::TextColored(DIRTY_COLOR, "unsaved");
     }
 
-    if (draw_components(m_draft, names))
+    // A prefab is not linked to a prefab: that is what spawning adds.
+    if (draw_components(m_draft, names,
+                        component_bit(component_id::prefab_link)))
         m_dirty = true;
 
     if (m_placed != entt::null) {
@@ -490,25 +422,85 @@ void prefab_browser::draw_panel(world& w, const camera& cam,
     if (!m_scanned)
         rescan();
 
-    const fs::path clicked = draw_tree();
-    if (!clicked.empty() && clicked != m_file) {
-        // Switching would throw the edits away without a word.
-        if (m_dirty)
-            set_status(
-                "Save or Revert " + m_file.filename().string() + " first.",
-                true);
-        else
-            open_file(clicked, names);
-    }
-
-    draw_create_controls(names);
-
-    if (!m_status.empty())
-        ImGui::TextColored(m_status_is_error ? ERROR_COLOR : OK_COLOR, "%s",
-                           m_status.c_str());
+    pick_file(draw_tree(180.0f), names);
+    draw_create_controls(w, names);
+    draw_status();
 
     if (!m_file.empty())
         draw_selected(w, cam, names);
+    take_entity_drop(w, names);
+}
+
+void prefab_browser::pick_file(const fs::path&           clicked,
+                               const prefab_asset_names& names)
+{
+    if (clicked.empty() || clicked == m_file)
+        return;
+    // Switching would throw the edits away without a word.
+    if (m_dirty)
+        set_status("Save or Revert " + m_file.filename().string() + " first.",
+                   true);
+    else
+        open_file(clicked, names);
+}
+
+void prefab_browser::draw_status()
+{
+    if (!m_status.empty())
+        ImGui::TextColored(m_status_is_error ? ERROR_COLOR : OK_COLOR, "%s",
+                           m_status.c_str());
+}
+
+void prefab_browser::take_entity_drop(world& w, const prefab_asset_names& names)
+{
+    if (m_dropped_entity == entt::null)
+        return;
+    save_entity_as_prefab(w, m_dropped_entity, m_dropped_folder, names);
+    m_dropped_entity = entt::null;
+}
+
+void prefab_browser::draw_palette(world& w, const prefab_asset_names& names)
+{
+    if (!m_scanned)
+        rescan();
+
+    // The lower part of the left column, under the hierarchy.
+    const editor_area area = get_editor_area();
+    const float       top  = area.height * PALETTE_TOP;
+    ImGui::SetNextWindowPos(ImVec2(area.x, area.y + top),
+                            ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(PALETTE_WIDTH, area.height - top),
+                             ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowBgAlpha(0.9f);
+    if (ImGui::Begin("Prefabs")) {
+        ImGui::TextDisabled("Drag into the scene. Double-click: edit");
+        pick_file(draw_tree(-ImGui::GetTextLineHeightWithSpacing()), names);
+        // Dropped on the list rather than on a folder: the picked folder.
+        accept_entity_drop(m_folder);
+        if (m_status.empty())
+            ImGui::TextDisabled("Drop an entity here to make a prefab");
+        else
+            draw_status();
+    }
+    ImGui::End();
+    take_entity_drop(w, names);
+}
+
+void prefab_browser::reload(const prefab_asset_names& names)
+{
+    rescan();
+    if (!m_file.empty() && !m_dirty)
+        open_file(m_file, names);
+}
+
+bool prefab_browser::take_edit_request()
+{
+    return std::exchange(m_edit_request, false);
+}
+
+entt::entity prefab_browser::take_spawned()
+{
+    return std::exchange(m_spawned, entt::null);
 }
 
 }  // namespace lumi

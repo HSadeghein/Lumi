@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <optional>
 
 #include "app/app_options.hpp"
@@ -39,13 +40,17 @@ class app {
     app(const app_options& options, lumi::vulkan_backend&& backend,
         lumi::imgui_overlay&& overlay, lumi::assets&& asset_store,
         lumi::render_resources&& resources, lumi::renderer&& renderer,
-        lumi::world&& world);
+        lumi::world&& world, const std::filesystem::path& scene_path);
 
     // Reads this frame's window events and keyboard state into m_input and
     // handles the app-level keys: quit, shader reload, free camera.
     void pump_events();
     // The F1 tools window: one tab per group of panels.
     void draw_tools(lumi::camera& cam);
+    // The in-scene editors and their windows, between begin_frame and draw.
+    void draw_editors(lumi::camera& cam);
+    // How asset and prefab handles are named in files and the editor.
+    [[nodiscard]] lumi::prefab_asset_names asset_names() const;
     // What the backend reports for the profiler panel this frame.
     [[nodiscard]] lumi::profiler_gpu_info gpu_info() const;
 
@@ -84,6 +89,9 @@ class app {
 
     lumi::input_state m_input{};
     bool              m_running = true;
+    // The window's close button or Esc this frame: quitting, unless the
+    // editor uses the key or asks about unsaved changes first.
+    bool m_quit_asked = false;
     // Whether SDL's relative mouse mode is on, to call it only on a change.
     bool m_mouse_captured = false;
 };

@@ -62,6 +62,14 @@ class imgui_overlay {
     // Whether the tools window is open, so in-scene gizmos can follow it.
     [[nodiscard]] bool tools_visible() const { return m_tools_visible; }
 
+    // Opens the tools window on the tab named `name` (a string literal, as
+    // passed to begin_tab) from the next frame.
+    void show_tab(const char* name)
+    {
+        m_tools_visible = true;
+        m_pending_tab   = name;
+    }
+
     // The panels below draw plain widgets: call them between begin_tab and
     // end_tab. Each one updates its argument in place.
 
@@ -111,9 +119,10 @@ class imgui_overlay {
     // The backend's device state, which outlives the overlay (app declares
     // the backend first); a raw handle, as gpu_resource keeps one.
     gpu_device* m_device = nullptr;
-    // The backend
     // Starts hidden; survives moves.
     bool m_tools_visible = false;
+    // The tab show_tab asked for, selected the next time begin_tab draws it.
+    const char* m_pending_tab = nullptr;
 };
 
 }  // namespace lumi

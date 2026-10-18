@@ -1,0 +1,415 @@
+# Lumi scene. Format: src/sim/scene_io.hpp
+level
+    min_x = 0
+    max_x = 2400
+environment
+    ambient_sky = 0.72 0.74 0.8
+    ambient_ground = 0.26 0.24 0.22
+    sun_color = 1 0.86 0.68
+    sun_intensity = 1.6
+    sun_azimuth_degrees = 50
+    sun_elevation_degrees = 40
+    sun_cast_shadows = true
+    sky_zenith = 0.24 0.36 0.62
+    sky_horizon = 0.86 0.7 0.56
+    sky_ground = 0.16 0.15 0.16
+
+entity
+    position = 0 -80 -100
+transform
+    size = 2400 80 200
+previous_transform
+collider
+    solid = true
+box_sprite
+    color = 0.31373 0.31373 0.31373 1
+    material = pixel_art
+prefab_link
+    prefab = floor
+
+entity
+    position = 110 -140 -300
+transform
+    size = 150 170 60
+previous_transform
+box_sprite
+    color = 0.13725 0.15294 0.21961 1
+    material = pixel_art
+prefab_link
+    prefab = building
+
+entity
+    position = 320 -140 -300
+transform
+    size = 120 260 60
+previous_transform
+box_sprite
+    color = 0.20392 0.23529 0.31373 1
+    material = pixel_art
+prefab_link
+    prefab = building
+
+entity
+    position = 500 -140 -300
+transform
+    size = 170 130 60
+previous_transform
+box_sprite
+    color = 0.13725 0.15294 0.21961 1
+    material = pixel_art
+prefab_link
+    prefab = building
+
+entity
+    position = 730 -140 -300
+transform
+    size = 140 215 60
+previous_transform
+box_sprite
+    color = 0.20392 0.23529 0.31373 1
+    material = pixel_art
+prefab_link
+    prefab = building
+
+entity
+    position = 950 -140 -300
+transform
+    size = 130 300 60
+previous_transform
+box_sprite
+    color = 0.13725 0.15294 0.21961 1
+    material = pixel_art
+prefab_link
+    prefab = building
+
+entity
+    position = 1180 -140 -300
+transform
+    size = 180 150 60
+previous_transform
+box_sprite
+    color = 0.20392 0.23529 0.31373 1
+    material = pixel_art
+prefab_link
+    prefab = building
+
+entity
+    position = 1420 -140 -300
+transform
+    size = 150 240 60
+previous_transform
+box_sprite
+    color = 0.13725 0.15294 0.21961 1
+    material = pixel_art
+prefab_link
+    prefab = building
+
+entity
+    position = 1640 -140 -300
+transform
+    size = 130 185 60
+previous_transform
+box_sprite
+    color = 0.20392 0.23529 0.31373 1
+    material = pixel_art
+prefab_link
+    prefab = building
+
+entity
+    position = 1860 -140 -300
+transform
+    size = 160 275 60
+previous_transform
+box_sprite
+    color = 0.13725 0.15294 0.21961 1
+    material = pixel_art
+prefab_link
+    prefab = building
+
+entity
+    position = 2100 -140 -300
+transform
+    size = 170 160 60
+previous_transform
+box_sprite
+    color = 0.20392 0.23529 0.31373 1
+    material = pixel_art
+prefab_link
+    prefab = building
+
+entity
+    position = 2320 -140 -300
+transform
+    size = 140 230 60
+previous_transform
+box_sprite
+    color = 0.13725 0.15294 0.21961 1
+    material = pixel_art
+prefab_link
+    prefab = building
+
+entity
+    position = 300 0 -12
+transform
+    size = 110 48 48
+previous_transform
+collider
+    solid = true
+box_sprite
+    color = 0.44314 0.40784 0.35294 1
+    material = pixel_art
+prefab_link
+    prefab = ledge
+
+entity
+    position = 520 0 -12
+transform
+    size = 110 72 48
+previous_transform
+collider
+    solid = true
+box_sprite
+    color = 0.44314 0.40784 0.35294 1
+    material = pixel_art
+prefab_link
+    prefab = ledge
+
+entity
+    position = 880 0 -12
+transform
+    size = 140 56 48
+previous_transform
+collider
+    solid = true
+box_sprite
+    color = 0.44314 0.40784 0.35294 1
+    material = pixel_art
+prefab_link
+    prefab = ledge
+
+entity
+    position = 1250 0 -12
+transform
+    size = 120 64 48
+previous_transform
+collider
+    solid = true
+box_sprite
+    color = 0.44314 0.40784 0.35294 1
+    material = pixel_art
+prefab_link
+    prefab = ledge
+
+entity
+    position = 1600 0 -12
+transform
+    size = 140 48 48
+previous_transform
+collider
+    solid = true
+box_sprite
+    color = 0.44314 0.40784 0.35294 1
+    material = pixel_art
+prefab_link
+    prefab = ledge
+
+entity
+    position = 1950 0 -12
+transform
+    size = 160 72 48
+previous_transform
+collider
+    solid = true
+box_sprite
+    color = 0.44314 0.40784 0.35294 1
+    material = pixel_art
+prefab_link
+    prefab = ledge
+
+entity
+    position = 420 140 80
+transform
+    size = 0 0 0
+light
+    type = Point
+    color = 1 0.72 0.42
+    intensity = 1.6
+    range = 380
+    offset = 0 0 0
+prefab_link
+    prefab = lamp
+
+entity
+    position = 120 336 -12
+transform
+    size = 32 56 48
+previous_transform
+velocity
+    linear = 0 0 0
+collider
+    solid = true
+kinematic
+player_tag
+player_movement
+    move_speed = 260
+    jump_speed = 520
+    gravity = 1400
+box_sprite
+    color = 0.86275 0.31373 0.31373 1
+    material = lit
+sprite
+    texture = hero
+    frame_uv_size = 0.125 0.2
+    size = 64 64
+    column = 0
+    row = 0
+    flip_x = false
+    tint = 1 1 1 1
+sprite_animation
+    clip = 0 0 4 6 true
+player_animation_set
+    idle = 0 0 4 6 true
+    run = 2 0 8 14 true
+    rise = 3 1 1 10 true
+    apex = 3 2 1 10 true
+    fall = 3 3 1 10 true
+    apex_speed = 150
+smoke_interaction
+    blocks = true
+    push = 1
+    carve_padding = 4
+    reveal = false
+prefab_link
+    prefab = hero
+
+entity
+    position = 355 56 12
+transform
+    size = 0 0 0
+previous_transform
+particle_emitter
+    effect = torch_flame
+    enabled = true
+    rate_scale = 1
+    offset = 0 0 0
+    seed = 0
+
+entity
+    position = 355 60 12
+transform
+    size = 0 0 0
+previous_transform
+particle_emitter
+    effect = torch_embers
+    enabled = true
+    rate_scale = 1
+    offset = 0 0 0
+    seed = 0
+
+entity
+    position = 355 76 12
+transform
+    size = 0 0 0
+previous_transform
+particle_emitter
+    effect = torch_smoke_volume
+    enabled = true
+    rate_scale = 1
+    offset = 0 0 0
+    seed = 0
+
+entity
+    position = 465 8 0
+transform
+    size = 0 0 0
+previous_transform
+particle_emitter
+    effect = smoke_grenade
+    enabled = true
+    rate_scale = 1
+    offset = 0 0 0
+    seed = 0
+
+entity
+    position = 740 0 12
+transform
+    size = 0 0 0
+previous_transform
+particle_emitter
+    effect = sparks
+    enabled = true
+    rate_scale = 1
+    offset = 0 0 0
+    seed = 0
+
+entity
+    position = 1130 110 0
+transform
+    size = 0 0 0
+previous_transform
+particle_emitter
+    effect = fireflies
+    enabled = true
+    rate_scale = 1
+    offset = 0 0 0
+    seed = 0
+
+entity
+    position = 1310 70 12
+transform
+    size = 0 0 0
+previous_transform
+particle_emitter
+    effect = debris
+    enabled = true
+    rate_scale = 1
+    offset = 0 0 0
+    seed = 0
+
+entity
+    position = 1780 190 12
+transform
+    size = 0 0 0
+previous_transform
+particle_emitter
+    effect = wisps
+    enabled = true
+    rate_scale = 1
+    offset = 0 0 0
+    seed = 0
+
+entity
+    position = 1780 190 12
+transform
+    size = 0 0 0
+particle_force_field
+    type = vortex
+    enabled = true
+    strength = 900
+    radius = 220
+    direction = 0 0 1
+    layer = 1
+
+entity
+    position = 1780 190 12
+transform
+    size = 0 0 0
+particle_force_field
+    type = attractor
+    enabled = true
+    strength = 700
+    radius = 260
+    direction = 0 1 0
+    layer = 1
+
+entity
+    position = 640 0 -60
+transform
+    size = 260 70 120
+particle_force_field
+    type = wind
+    enabled = true
+    strength = 40
+    radius = 150
+    direction = 1 0.15 0
+    layer = 2

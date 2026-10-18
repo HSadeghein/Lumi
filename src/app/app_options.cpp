@@ -35,6 +35,9 @@ constexpr const char* USAGE =
     "  --present NAME       swapchain mode: vsync, mailbox, immediate\n"
     "  --profiler           open the profiler window (F2) at startup\n"
     "  --screenshot-ui      include the ImGui overlay in --screenshot\n"
+    "  --scene NAME         load assets/scenes/NAME.scene (or a .scene path)\n"
+    "                       instead of the demo level\n"
+    "  --save-scene FILE    write the level, once built, to a scene file\n"
     "  --help              show this text\n";
 
 // Index of `name` in `names`, or -1 if it is missing or not there.
@@ -172,6 +175,15 @@ std::optional<app_options> parse_app_options(int argc, char** argv)
                 return std::nullopt;
             }
             options.palette = name;
+        } else if (std::strcmp(arg, "--scene") == 0 ||
+                   std::strcmp(arg, "--save-scene") == 0) {
+            const bool  load = std::strcmp(arg, "--scene") == 0;
+            const char* name = value();
+            if (!name) {
+                std::fprintf(stderr, "%s needs a scene name or file\n", arg);
+                return std::nullopt;
+            }
+            (load ? options.scene : options.save_scene_path) = name;
         } else {
             if (std::strcmp(arg, "--help") != 0)
                 std::fprintf(stderr, "unknown option '%s'\n", arg);
