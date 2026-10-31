@@ -1,3 +1,4 @@
+
 #include "app/demo_level.hpp"
 
 #include <string>
@@ -5,6 +6,7 @@
 #include <SDL3/SDL.h>
 
 #include "assets/particle_effect_io.hpp"
+#include "core/log.hpp"
 #include "platform/platform.hpp"
 
 namespace lumi {
@@ -205,8 +207,8 @@ prefab make_hero_prefab(assets& asset_store)
         asset_store.load_texture(HERO_TEXTURE_NAME, hero_path);
     const texture_data* sheet = asset_store.get_texture(hero_texture);
     if (!sheet) {
-        SDL_Log("Could not load hero sprite '%s'; falling back to a box",
-                hero_path.c_str());
+        log_warn("Could not load hero sprite '{}'; falling back to a box",
+                 hero_path.c_str());
         return hero;
     }
 
@@ -268,8 +270,8 @@ void load_demo_content(world& w, assets& asset_store)
     // After the textures (an effect may name one).
     const size_t effects =
         load_particle_effects(asset_store, get_particle_dir());
-    SDL_Log("Loaded %zu particle effect(s) from '%s'", effects,
-            get_particle_dir().c_str());
+    log_info("Loaded {} particle effect(s) from '{}'", effects,
+             get_particle_dir().c_str());
 }
 
 void spawn_demo_level(world& w, const assets& asset_store)
@@ -292,7 +294,7 @@ void spawn_demo_level(world& w, const assets& asset_store)
         if (effect.valid())
             spawn_particle_emitter(w, emitter.position, effect);
         else
-            SDL_Log("No particle effect '%s'", emitter.effect);
+            log_warn("No particle effect '{}'", emitter.effect);
     }
     for (const particle_force_field& field : {WISP_VORTEX, WISP_ATTRACTOR}) {
         const entt::entity entity = w.registry.create();

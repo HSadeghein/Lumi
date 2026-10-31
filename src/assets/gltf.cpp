@@ -1,3 +1,4 @@
+
 #include "assets/gltf.hpp"
 
 #include <cmath>
@@ -7,6 +8,8 @@
 #include <vector>
 
 #include <tiny_gltf_v3.h>
+
+#include "core/log.hpp"
 
 namespace lumi {
 
@@ -55,9 +58,8 @@ bool make_accessor_view(const tg3_model& model, int32_t accessor_index,
 
     const tg3_accessor& accessor = model.accessors[accessor_index];
     if (accessor.sparse.is_sparse) {
-        fprintf(stderr,
-                "gltf: %s uses a sparse accessor; sparse values are ignored\n",
-                what);
+        log_warn("gltf: {} uses a sparse accessor; sparse values are ignored",
+                 what);
     }
 
     if (accessor.buffer_view < 0 ||
@@ -382,7 +384,7 @@ void convert_primitive(const tg3_model& model, const tg3_primitive& primitive,
 
     accessor_view positions;
     if (!make_accessor_view(model, position_accessor, "POSITION", positions)) {
-        fprintf(stderr, "gltf: primitive has no readable POSITION; skipped\n");
+        log_warn("gltf: primitive has no readable POSITION; skipped");
         return;
     }
 
@@ -441,11 +443,10 @@ void convert_primitive(const tg3_model& model, const tg3_primitive& primitive,
         for (uint64_t i = 0; i < index_view.count; ++i) {
             const uint32_t index = read_index(index_view, i);
             if (index >= positions.count) {
-                fprintf(stderr,
-                        "gltf: index %u is outside the primitive's %llu "
-                        "vertices; primitive skipped\n",
-                        index,
-                        static_cast<unsigned long long>(positions.count));
+                log_warn(
+                    "gltf: index {} is outside the primitive's {} "
+                    "vertices; primitive skipped",
+                    index, static_cast<unsigned long long>(positions.count));
                 builder.vertices.resize(first_vertex);
                 return;
             }
@@ -484,9 +485,8 @@ void convert_node(const tg3_model& model, int32_t node_index,
         static_cast<uint32_t>(node_index) >= model.nodes_count)
         return;
     if (depth > MAX_NODE_DEPTH) {
-        fprintf(stderr,
-                "gltf: node hierarchy deeper than %u; subtree skipped\n",
-                MAX_NODE_DEPTH);
+        log_warn("gltf: node hierarchy deeper than {}; subtree skipped",
+                 MAX_NODE_DEPTH);
         return;
     }
 
@@ -587,10 +587,10 @@ void log_errors(const std::string& path, const tg3_error_stack& errors)
                                : entry.severity == TG3_SEVERITY_WARNING
                                    ? "warning"
                                    : "info";
-        fprintf(stderr, "gltf: %s: [%s] %s%s%s\n", path.c_str(), severity,
-                entry.message ? entry.message : "(no message)",
-                entry.json_path ? " at " : "",
-                entry.json_path ? entry.json_path : "");
+        log_error("gltf: {}: [{}] {}{}{}", path.c_str(), severity,
+                  entry.message ? entry.message : "(no message)",
+                  entry.json_path ? " at " : "",
+                  entry.json_path ? entry.json_path : "");
     }
 }
 
@@ -618,8 +618,8 @@ bool load_gltf_mesh(const std::string& path, mesh_data& out)
     tg3_error_stack_free(&errors);
 
     if (code != TG3_OK) {
-        fprintf(stderr, "gltf: failed to parse '%s' (code %d)\n", path.c_str(),
-                static_cast<int>(code));
+        log_error("gltf: failed to parse '{}' (code {})", path.c_str(),
+                  static_cast<int>(code));
         tg3_model_free(&model);
         return false;
     }
@@ -633,8 +633,7 @@ bool load_gltf_mesh(const std::string& path, mesh_data& out)
     tg3_model_free(&model);
 
     if (builder.vertices.empty() || builder.indices.empty()) {
-        fprintf(stderr, "gltf: '%s' contains no triangle geometry\n",
-                path.c_str());
+        log_error("gltf: '{}' contains no triangle geometry", path.c_str());
         return false;
     }
 

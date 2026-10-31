@@ -1,4 +1,7 @@
+
 #include "render/gbuffer.hpp"
+
+#include "core/log.hpp"
 
 namespace lumi {
 
@@ -47,8 +50,7 @@ std::optional<gbuffer> gbuffer::create(vulkan_backend& backend, uint32_t width,
         }
     }
     if (targets.m_depth_format == VK_FORMAT_UNDEFINED) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "gbuffer: device has no sampleable depth format");
+        log_error("gbuffer: device has no sampleable depth format");
         return std::nullopt;
     }
 
@@ -91,8 +93,7 @@ bool gbuffer::create_targets(vulkan_backend& backend, uint32_t width,
 
     if (!m_albedo || !m_emissive || !m_material || !m_normal || !m_depth ||
         !m_scene) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "gbuffer: failed to create %ux%u targets", width, height);
+        log_error("gbuffer: failed to create {}x{} targets", width, height);
         m_albedo.reset();
         m_emissive.reset();
         m_material.reset();

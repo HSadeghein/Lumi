@@ -1,4 +1,7 @@
+
 #include "render/frame_state.hpp"
+
+#include "core/log.hpp"
 
 namespace lumi {
 
@@ -60,8 +63,7 @@ std::optional<frame_state> frame_state::create(vulkan_backend&     backend,
     if (!frame.m_object_buffer || !frame.m_indirect_buffer ||
         !frame.m_sprite_buffer || !frame.m_light_buffer ||
         !frame.m_shadow_indirect_buffer) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "frame_state: failed to create buffers");
+        log_error("frame_state: failed to create buffers");
         return std::nullopt;
     }
     return frame;

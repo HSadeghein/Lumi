@@ -1,3 +1,4 @@
+
 #include "sim/prefab_io.hpp"
 
 #include <algorithm>
@@ -7,6 +8,8 @@
 #include <cstring>
 #include <fstream>
 #include <sstream>
+
+#include "core/log.hpp"
 
 namespace lumi {
 
@@ -490,7 +493,7 @@ size_t load_prefab_folder(prefab_library&              library,
         const std::optional<prefab> p =
             load_prefab_file(file, file_names, error);
         if (!p) {
-            std::fprintf(stderr, "prefab: %s\n", error.c_str());
+            log_error("prefab: {}", error.c_str());
             continue;
         }
         if (add_prefab(library, prefab_name_for_file(root, file), *p).valid())

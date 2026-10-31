@@ -2,6 +2,7 @@
 
 #include <cstdio>
 
+#include "core/log.hpp"
 #include "sim/world.hpp"
 
 namespace lumi {
@@ -81,10 +82,9 @@ prefab_handle add_prefab(prefab_library& library, std::string_view name,
     library.prefabs.reserve(MAX_PREFABS);
     library.names.reserve(MAX_PREFABS);
     if (library.prefabs.size() >= MAX_PREFABS) {
-        std::fprintf(stderr,
-                     "prefab: cannot add '%.*s', library is full (%u); "
-                     "raise MAX_PREFABS\n",
-                     static_cast<int>(name.size()), name.data(), MAX_PREFABS);
+        log_error(
+            "prefab: cannot add '{}', library is full ({}); raise MAX_PREFABS",
+            name, MAX_PREFABS);
         return {};
     }
     library.prefabs.push_back(p);

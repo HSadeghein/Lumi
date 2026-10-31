@@ -14,6 +14,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 
+#include "core/log.hpp"
 #include "platform/platform.hpp"
 #include "render/vk_internal.hpp"
 
@@ -26,18 +27,19 @@ namespace lumi {
 
 namespace {
 
-// SDL's Windows log output writes every message twice: once to the debugger via
-// OutputDebugString and once to stderr. A host that shows both streams - VS
-// Code's Debug Console under cppvsdbg does - then displays each line
-// duplicated. Emitting it once ourselves is the fix; stderr is the stream that
-// reaches the Debug Console and a terminal alike.
-void SDLCALL log_message_once(void* /*userdata*/, int /*category*/,
-                              SDL_LogPriority /*priority*/, const char* message)
+// SDL logs its own problems (a failed window, a missing driver) through its
+// log, which on Windows writes every message twice - to the debugger via
+// OutputDebugString and to stderr - and with its own format. Handing them to
+// the engine log instead gives one line per message, in the same style as ours.
+void SDLCALL forward_sdl_log(void* /*userdata*/, int /*category*/,
+                             SDL_LogPriority priority, const char* message)
 {
-    std::fprintf(stderr, "%s\n", message);
-    // Flushed per message so the log stays in step with anything else writing
-    // to stderr, and survives a crash mid-frame.
-    std::fflush(stderr);
+    log_level level = log_level::info;
+    if (priority >= SDL_LOG_PRIORITY_ERROR)
+        level = log_level::error;
+    else if (priority == SDL_LOG_PRIORITY_WARN)
+        level = log_level::warning;
+    log_write(level, message);
 }
 
 constexpr const char* VALIDATION_LAYER = "VK_LAYER_KHRONOS_validation";
@@ -60,9 +62,9 @@ debug_callback(VkDebugUtilsMessageSeverityFlagBitsEXT      severity,
         if (type & (VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
                     VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT))
             device->validation_errors.fetch_add(1);
-        SDL_LogError(SDL_LOG_CATEGORY_GPU, "vulkan: %s", data->pMessage);
+        log_error("vulkan: {}", data->pMessage);
     } else if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) {
-        SDL_LogWarn(SDL_LOG_CATEGORY_GPU, "vulkan: %s", data->pMessage);
+        log_warn("vulkan: {}", data->pMessage);
     }
     return VK_FALSE;
 }
@@ -237,7 +239,8 @@ bool create_instance(gpu_device& d, const window_config& config)
     const char* const* sdl_extensions =
         SDL_Vulkan_GetInstanceExtensions(&sdl_count);
     if (!sdl_extensions) {
-        SDL_Log("SDL_Vulkan_GetInstanceExtensions failed: %s", SDL_GetError());
+        log_error("SDL_Vulkan_GetInstanceExtensions failed: {}",
+                  SDL_GetError());
         return false;
     }
     std::vector<const char*> extensions(sdl_extensions,
@@ -263,11 +266,11 @@ bool create_instance(gpu_device& d, const window_config& config)
                                });
         if (validate) {
             layers.push_back(VALIDATION_LAYER);
-            SDL_Log("vulkan: %s on, with synchronization validation",
-                    VALIDATION_LAYER);
+            log_info("vulkan: {} on, with synchronization validation",
+                     VALIDATION_LAYER);
         } else
-            SDL_Log("vulkan: %s is not installed; running without validation",
-                    VALIDATION_LAYER);
+            log_warn("vulkan: {} is not installed; running without validation",
+                     VALIDATION_LAYER);
     }
 
     const vk::ApplicationInfo app_info{
@@ -334,17 +337,17 @@ bool create_device(gpu_device& d)
     for (vk::raii::PhysicalDevice& candidate : physicals) {
         const vk::PhysicalDeviceProperties props = candidate.getProperties();
         if (props.apiVersion < VK_API_VERSION_1_3) {
-            SDL_Log("vulkan: skipping %s (Vulkan %u.%u < 1.3)",
-                    props.deviceName.data(),
-                    VK_API_VERSION_MAJOR(props.apiVersion),
-                    VK_API_VERSION_MINOR(props.apiVersion));
+            log_warn("vulkan: skipping {} (Vulkan {}.{} < 1.3)",
+                     props.deviceName.data(),
+                     VK_API_VERSION_MAJOR(props.apiVersion),
+                     VK_API_VERSION_MINOR(props.apiVersion));
             continue;
         }
         required_features features;
         const char*       missing = "";
         if (!pick_features(candidate, features, &missing)) {
-            SDL_Log("vulkan: skipping %s (no %s)", props.deviceName.data(),
-                    missing);
+            log_warn("vulkan: skipping {} (no {})", props.deviceName.data(),
+                     missing);
             continue;
         }
         if (pick_queue_family(candidate, *d.surface) == UINT32_MAX)
@@ -360,7 +363,8 @@ bool create_device(gpu_device& d)
         }
     }
     if (best_score < 0) {
-        SDL_Log("vulkan: no GPU supports Vulkan 1.3 with the features needed");
+        log_error(
+            "vulkan: no GPU supports Vulkan 1.3 with the features needed");
         return false;
     }
     d.queue_family = pick_queue_family(d.physical, *d.surface);
@@ -688,8 +692,7 @@ void wait_device_idle(gpu_device& device)
 
 bool vk_failed(const char* what, vk::Result result)
 {
-    SDL_LogError(SDL_LOG_CATEGORY_GPU, "%s failed: %s", what,
-                 vk::to_string(result).c_str());
+    log_error("{} failed: {}", what, vk::to_string(result).c_str());
     return false;
 }
 
@@ -699,12 +702,12 @@ std::optional<vulkan_backend> vulkan_backend::create(
     const window_config& config)
 {
     // Before SDL_Init, so a failure below is reported through it too.
-    SDL_SetLogOutputFunction(log_message_once, nullptr);
+    SDL_SetLogOutputFunction(forward_sdl_log, nullptr);
 
     vulkan_backend backend;
     // Gamepads too: platform/sdl_input opens them as they connect.
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
-        SDL_Log("SDL_Init failed: %s", SDL_GetError());
+        log_error("SDL_Init failed: {}", SDL_GetError());
         return std::nullopt;
     }
     backend.m_owns_sdl = true;
@@ -716,7 +719,7 @@ std::optional<vulkan_backend> vulkan_backend::create(
         SDL_CreateWindow(config.title.c_str(), static_cast<int>(config.width),
                          static_cast<int>(config.height), flags);
     if (!backend.m_window) {
-        SDL_Log("SDL_CreateWindow failed: %s", SDL_GetError());
+        log_error("SDL_CreateWindow failed: {}", SDL_GetError());
         return std::nullopt;
     }
 
@@ -724,8 +727,8 @@ std::optional<vulkan_backend> vulkan_backend::create(
         reinterpret_cast<PFN_vkGetInstanceProcAddr>(
             SDL_Vulkan_GetVkGetInstanceProcAddr());
     if (!get_instance_proc_addr) {
-        SDL_Log("SDL_Vulkan_GetVkGetInstanceProcAddr failed: %s",
-                SDL_GetError());
+        log_error("SDL_Vulkan_GetVkGetInstanceProcAddr failed: {}",
+                  SDL_GetError());
         return std::nullopt;
     }
 
@@ -744,7 +747,7 @@ std::optional<vulkan_backend> vulkan_backend::create(
         VkSurfaceKHR surface = VK_NULL_HANDLE;
         if (!SDL_Vulkan_CreateSurface(backend.m_window, *d.instance, nullptr,
                                       &surface)) {
-            SDL_Log("SDL_Vulkan_CreateSurface failed: %s", SDL_GetError());
+            log_error("SDL_Vulkan_CreateSurface failed: {}", SDL_GetError());
             return std::nullopt;
         }
         d.surface = vk::raii::SurfaceKHR(d.instance, surface);
@@ -1001,8 +1004,7 @@ bool create_swapchain(gpu_device& d)
     }
     if (chosen.format == VK_FORMAT_B8G8R8A8_SRGB ||
         chosen.format == VK_FORMAT_R8G8B8A8_SRGB)
-        SDL_LogWarn(SDL_LOG_CATEGORY_GPU,
-                    "vulkan: only an sRGB swapchain; output is encoded twice");
+        log_warn("vulkan: only an sRGB swapchain; output is encoded twice");
 
     uint32_t mode_count = 0;
     ivk.vkGetPhysicalDeviceSurfacePresentModesKHR(physical, *d.surface,

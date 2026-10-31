@@ -9,6 +9,8 @@
 #include <string_view>
 #include <type_traits>
 
+#include "core/log.hpp"
+
 namespace lumi::input {
 
 namespace {
@@ -76,8 +78,7 @@ uint32_t map_name(const std::array<std::string_view, COUNT>& names,
     const uint32_t index = find_name(names, name);
     if (index < COUNT)
         return index;
-    std::fprintf(stderr, "input recording: unknown %s '%.*s' dropped\n", kind,
-                 static_cast<int>(name.size()), name.data());
+    log_warn("input recording: unknown {} '{}' dropped", kind, name);
     return UNMAPPED;
 }
 

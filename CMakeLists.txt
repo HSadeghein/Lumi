@@ -140,6 +140,7 @@ add_library(lumi_core STATIC
     src/core/spirv_reflect.cpp
     src/core/shader_cache_entry.cpp
     src/core/profiler.cpp
+    src/core/log.cpp
 )
 target_include_directories(lumi_core PUBLIC src)
 
@@ -300,6 +301,7 @@ add_executable(lumi_tests
     tests/test_gpu_core.cpp
     tests/test_input.cpp
     tests/test_key_repeat.cpp
+    tests/test_log.cpp
 )
 target_include_directories(lumi_tests PRIVATE ${doctest_SOURCE_DIR}/doctest tests)
 # Include the real <tuple>/<string> instead of doctest forward-declaring std

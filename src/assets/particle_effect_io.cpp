@@ -1,3 +1,4 @@
+
 #include "assets/particle_effect_io.hpp"
 
 #include <algorithm>
@@ -11,6 +12,7 @@
 #include <vector>
 
 #include "assets/assets.hpp"
+#include "core/log.hpp"
 
 namespace lumi {
 
@@ -754,8 +756,8 @@ size_t load_particle_effects(assets&                      asset_store,
         std::optional<particle_effect> effect =
             read_particle_effect_text(text.str(), names, error);
         if (!effect) {
-            std::fprintf(stderr, "particles: %s: %s\n",
-                         file.filename().string().c_str(), error.c_str());
+            log_error("particles: {}: {}", file.filename().string().c_str(),
+                      error.c_str());
             continue;
         }
         *asset_store.get_particle_effect(

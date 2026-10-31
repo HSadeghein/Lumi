@@ -1,3 +1,4 @@
+
 #include "assets/assets.hpp"
 
 #include <cstdio>
@@ -7,6 +8,7 @@
 #include <stb_image.h>
 
 #include "assets/gltf.hpp"
+#include "core/log.hpp"
 
 namespace lumi {
 
@@ -31,9 +33,8 @@ texture_handle assets::find_or_alloc_texture(const std::string& name,
 
     found = false;
     if (m_texture_count >= MAX_TEXTURES) {
-        fprintf(stderr,
-                "assets: texture pool full (max %zu), cannot load '%s'\n",
-                MAX_TEXTURES, name.c_str());
+        log_error("assets: texture pool full (max {}), cannot load '{}'",
+                  MAX_TEXTURES, name.c_str());
         return {};
     }
 
@@ -50,8 +51,8 @@ texture_handle assets::load_texture(const std::string& name,
     int      w, h, ch;
     uint8_t* raw = stbi_load(path.c_str(), &w, &h, &ch, 4);  // force RGBA
     if (!raw) {
-        fprintf(stderr, "assets: failed to load texture '%s' from '%s': %s\n",
-                name.c_str(), path.c_str(), stbi_failure_reason());
+        log_error("assets: failed to load texture '{}' from '{}': {}",
+                  name.c_str(), path.c_str(), stbi_failure_reason());
         return {};
     }
 
@@ -108,9 +109,8 @@ shader_handle assets::find_or_alloc_shader(const std::string& name, bool& found)
 
     found = false;
     if (m_shader_count >= MAX_SHADERS) {
-        fprintf(stderr,
-                "assets: shader pool full (max %zu), cannot load '%s'\n",
-                MAX_SHADERS, name.c_str());
+        log_error("assets: shader pool full (max {}), cannot load '{}'",
+                  MAX_SHADERS, name.c_str());
         return {};
     }
 
@@ -126,8 +126,8 @@ shader_handle assets::load_shader(const std::string& name,
 {
     std::ifstream file(path, std::ios::binary);
     if (!file.is_open()) {
-        fprintf(stderr, "assets: failed to open shader '%s' from '%s'\n",
-                name.c_str(), path.c_str());
+        log_error("assets: failed to open shader '{}' from '{}'", name.c_str(),
+                  path.c_str());
         return {};
     }
 
@@ -181,9 +181,8 @@ buffer_handle assets::find_or_alloc_buffer(const std::string& name, bool& found)
 
     found = false;
     if (m_buffer_count >= MAX_BUFFERS) {
-        fprintf(stderr,
-                "assets: buffer pool full (max %zu), cannot load '%s'\n",
-                MAX_BUFFERS, name.c_str());
+        log_error("assets: buffer pool full (max {}), cannot load '{}'",
+                  MAX_BUFFERS, name.c_str());
         return {};
     }
 
@@ -199,8 +198,8 @@ buffer_handle assets::load_buffer(const std::string& name,
 {
     std::ifstream file(path, std::ios::binary);
     if (!file.is_open()) {
-        fprintf(stderr, "assets: failed to open buffer '%s' from '%s'\n",
-                name.c_str(), path.c_str());
+        log_error("assets: failed to open buffer '{}' from '{}'", name.c_str(),
+                  path.c_str());
         return {};
     }
 
@@ -254,8 +253,8 @@ mesh_handle assets::find_or_alloc_mesh(const std::string& name, bool& found)
 
     found = false;
     if (m_mesh_count >= MAX_MESHES) {
-        fprintf(stderr, "assets: mesh pool full (max %zu), cannot load '%s'\n",
-                MAX_MESHES, name.c_str());
+        log_error("assets: mesh pool full (max {}), cannot load '{}'",
+                  MAX_MESHES, name.c_str());
         return {};
     }
 
@@ -269,8 +268,8 @@ mesh_handle assets::load_mesh(const std::string& name, const std::string& path)
 {
     mesh_data mesh;
     if (!load_gltf_mesh(path, mesh)) {
-        fprintf(stderr, "assets: failed to load mesh '%s' from '%s'\n",
-                name.c_str(), path.c_str());
+        log_error("assets: failed to load mesh '{}' from '{}'", name.c_str(),
+                  path.c_str());
         return {};
     }
 
@@ -322,17 +321,16 @@ palette_handle assets::load_palette(const std::string& name,
         palette = palette_data::parse_hex(text);
     }
     if (!palette) {
-        fprintf(stderr, "assets: failed to load palette '%s' from '%s'\n",
-                name.c_str(), path.c_str());
+        log_error("assets: failed to load palette '{}' from '{}'", name.c_str(),
+                  path.c_str());
         return {};
     }
 
     palette_handle handle = find_palette(name);
     if (!handle.valid()) {
         if (m_palette_count >= MAX_PALETTES) {
-            fprintf(stderr,
-                    "assets: palette pool full (max %zu), cannot load '%s'\n",
-                    MAX_PALETTES, name.c_str());
+            log_error("assets: palette pool full (max {}), cannot load '{}'",
+                      MAX_PALETTES, name.c_str());
             return {};
         }
         handle = palette_handle{static_cast<uint32_t>(m_palette_count++)};
@@ -364,10 +362,10 @@ particle_effect_handle assets::add_particle_effect(
     particle_effect_handle handle = find_particle_effect(name);
     if (!handle.valid()) {
         if (m_particle_effects.size() >= MAX_PARTICLE_EFFECTS) {
-            fprintf(stderr,
-                    "assets: particle effect pool full (max %zu), cannot add "
-                    "'%s'\n",
-                    MAX_PARTICLE_EFFECTS, name.c_str());
+            log_error(
+                "assets: particle effect pool full (max {}), cannot add "
+                "'{}'",
+                MAX_PARTICLE_EFFECTS, name.c_str());
             return {};
         }
         if (m_particle_effects.capacity() == 0) {

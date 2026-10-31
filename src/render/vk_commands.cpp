@@ -10,6 +10,7 @@
 
 #include <SDL3/SDL.h>
 
+#include "core/log.hpp"
 #include "render/vk_internal.hpp"
 
 namespace lumi {
@@ -337,10 +338,10 @@ uint32_t ring_push(frame_slot& slot, const void* data, uint32_t size,
     const VkDeviceSize offset =
         (slot.uniform_cursor + stride - 1) / stride * stride;
     if (offset + size > slot.uniform_ring->size) {
-        SDL_LogError(SDL_LOG_CATEGORY_GPU,
-                     "vulkan: the frame's uniform ring is full; dropped %u "
-                     "bytes",
-                     size);
+        log_error(
+            "vulkan: the frame's uniform ring is full; dropped {} "
+            "bytes",
+            size);
         return UINT32_MAX;
     }
     std::memcpy(slot.uniform_ring->mapped + offset, data, size);
@@ -402,10 +403,10 @@ void push_uniforms(gpu_device& d, vk_command_buffer& c, stage_state& stage,
     // rows, as tests/test_shared_layout.cpp checks for every shared struct.
     if (slot_index >= GPU_MAX_UNIFORM_SLOTS || !data || size == 0 ||
         size % 16 != 0) {
-        SDL_LogError(SDL_LOG_CATEGORY_GPU,
-                     "vulkan: bad uniform push (slot %u of %u, %u bytes, "
-                     "which must be a multiple of 16)",
-                     slot_index, GPU_MAX_UNIFORM_SLOTS, size);
+        log_error(
+            "vulkan: bad uniform push (slot {} of {}, {} bytes, "
+            "which must be a multiple of 16)",
+            slot_index, GPU_MAX_UNIFORM_SLOTS, size);
         return;
     }
     const uint32_t element = ring_push(current_slot(d), data, size, size);

@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <SDL3/SDL.h>
@@ -26,6 +27,7 @@
 #include <dxc/dxcapi.h>
 
 #include "core/hash.hpp"
+#include "core/log.hpp"
 #include "core/shader_cache_entry.hpp"
 #include "platform/platform.hpp"
 #include "render/vk_internal.hpp"
@@ -217,9 +219,9 @@ shader_compiler* create_shader_compiler()
                                  IID_PPV_ARGS(compiler->utils.put()))) ||
         FAILED(DxcCreateInstance(CLSID_DxcCompiler,
                                  IID_PPV_ARGS(compiler->compiler.put())))) {
-        SDL_LogError(SDL_LOG_CATEGORY_GPU,
-                     "DxcCreateInstance failed: is dxcompiler.dll next to "
-                     "the executable?");
+        log_error(
+            "DxcCreateInstance failed: is dxcompiler.dll next to "
+            "the executable?");
         return nullptr;
     }
 
@@ -240,8 +242,8 @@ shader_compiler* create_shader_compiler()
 
     std::error_code error;
     std::filesystem::create_directories(compiler->cache_dir, error);
-    SDL_Log("shaders: DXC %u.%u, SPIR-V cache in '%s'", major, minor,
-            compiler->cache_dir.string().c_str());
+    log_info("shaders: DXC {}.{}, SPIR-V cache in '{}'", major, minor,
+             compiler->cache_dir.string().c_str());
     return compiler.release();
 }
 
@@ -315,13 +317,13 @@ bool compile_hlsl_to_spirv(shader_compiler& compiler, const char* file_name,
 
     std::vector<uint8_t> source;
     if (!read_file(source_path, source)) {
-        SDL_Log("Failed to open shader '%s'", source_path.string().c_str());
+        log_error("Failed to open shader '{}'", source_path.string().c_str());
         return false;
     }
     // Logged per file rather than per pipeline so a reload shows exactly
     // which shaders were recompiled, and a compile error is preceded by the
     // name of the file that produced it.
-    SDL_Log("Compiling shader '%s' (%s)", file_name, entry_point);
+    log_info("Compiling shader '{}' ({})", file_name, entry_point);
 
     std::vector<shader_cache_dependency> dependencies;
     dependencies.push_back({source_path.string(), hash_file_bytes(source)});
@@ -345,7 +347,7 @@ bool compile_hlsl_to_spirv(shader_compiler& compiler, const char* file_name,
     if (FAILED(compiler.compiler->Compile(
             &buffer, arguments.data(), static_cast<UINT32>(arguments.size()),
             &includes, IID_PPV_ARGS(result.put())))) {
-        SDL_LogError(SDL_LOG_CATEGORY_GPU, "%s: DXC did not run", file_name);
+        log_error("{}: DXC did not run", file_name);
         return false;
     }
 
@@ -353,11 +355,19 @@ bool compile_hlsl_to_spirv(shader_compiler& compiler, const char* file_name,
     result->GetOutput(DXC_OUT_ERRORS, IID_PPV_ARGS(errors.put()), nullptr);
     HRESULT status = E_FAIL;
     result->GetStatus(&status);
-    if (errors && errors->GetStringLength() > 0)
-        SDL_Log("%s", errors->GetStringPointer());
+    if (errors && errors->GetStringLength() > 0) {
+        // DXC's own diagnostics, which can be long: written whole, minus the
+        // newline it ends with.
+        std::string_view diagnostics(errors->GetStringPointer(),
+                                     errors->GetStringLength());
+        while (!diagnostics.empty() &&
+               (diagnostics.back() == '\n' || diagnostics.back() == '\r'))
+            diagnostics.remove_suffix(1);
+        log_write(FAILED(status) ? log_level::error : log_level::warning,
+                  diagnostics);
+    }
     if (FAILED(status)) {
-        SDL_LogError(SDL_LOG_CATEGORY_GPU, "Shader '%s' (%s) failed to compile",
-                     file_name, entry_point);
+        log_error("Shader '{}' ({}) failed to compile", file_name, entry_point);
         return false;
     }
 
@@ -365,8 +375,7 @@ bool compile_hlsl_to_spirv(shader_compiler& compiler, const char* file_name,
     result->GetOutput(DXC_OUT_OBJECT, IID_PPV_ARGS(object.put()), nullptr);
     if (!object || object->GetBufferSize() % 4 != 0 ||
         object->GetBufferSize() == 0) {
-        SDL_LogError(SDL_LOG_CATEGORY_GPU, "%s: DXC produced no SPIR-V",
-                     file_name);
+        log_error("{}: DXC produced no SPIR-V", file_name);
         return false;
     }
     const auto* words =

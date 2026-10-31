@@ -1,3 +1,4 @@
+
 #include "render/imgui_overlay.hpp"
 
 #include <imgui.h>
@@ -8,6 +9,7 @@
 #include <cstring>
 #include <utility>
 
+#include "core/log.hpp"
 #include "render/vk_internal.hpp"
 #include "shared/composite_constants.h"
 
@@ -49,7 +51,7 @@ std::optional<imgui_overlay> imgui_overlay::create(vulkan_backend& backend)
     ImGui::GetIO().IniFilename = nullptr;
 
     if (!ImGui_ImplSDL3_InitForVulkan(backend.window())) {
-        SDL_Log("ImGui_ImplSDL3_InitForVulkan failed");
+        log_error("ImGui_ImplSDL3_InitForVulkan failed");
         return std::nullopt;
     }
     overlay.m_owns_sdl_backend = true;
@@ -58,7 +60,7 @@ std::optional<imgui_overlay> imgui_overlay::create(vulkan_backend& backend)
     overlay.m_device   = &device;
     if (!ImGui_ImplVulkan_LoadFunctions(VK_API_VERSION_1_3,
                                         load_vulkan_function, &device)) {
-        SDL_Log("ImGui_ImplVulkan_LoadFunctions failed");
+        log_error("ImGui_ImplVulkan_LoadFunctions failed");
         return std::nullopt;
     }
 
@@ -85,7 +87,7 @@ std::optional<imgui_overlay> imgui_overlay::create(vulkan_backend& backend)
         .pColorAttachmentFormats = &g_overlay_format,
     };
     if (!ImGui_ImplVulkan_Init(&init_info)) {
-        SDL_Log("ImGui_ImplVulkan_Init failed");
+        log_error("ImGui_ImplVulkan_Init failed");
         return std::nullopt;
     }
     overlay.m_owns_gpu_backend = true;

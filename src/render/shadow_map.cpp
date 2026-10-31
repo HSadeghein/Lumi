@@ -1,6 +1,9 @@
+
 #include "render/shadow_map.hpp"
 
 #include <utility>
+
+#include "core/log.hpp"
 
 namespace lumi {
 
@@ -43,8 +46,7 @@ std::optional<shadow_map> shadow_map::create(vulkan_backend& backend,
         }
     }
     if (map.m_format == VK_FORMAT_UNDEFINED) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "shadow_map: device has no sampleable depth format");
+        log_error("shadow_map: device has no sampleable depth format");
         return std::nullopt;
     }
 
@@ -62,8 +64,7 @@ std::optional<shadow_map> shadow_map::create(vulkan_backend& backend,
     sampler.compare_op = VK_COMPARE_OP_LESS_OR_EQUAL;
     map.m_sampler      = {backend.device(), backend.create_sampler(sampler)};
     if (!map.m_sampler) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "shadow_map: failed to create sampler");
+        log_error("shadow_map: failed to create sampler");
         return std::nullopt;
     }
 
@@ -80,9 +81,8 @@ bool shadow_map::resize(vulkan_backend& backend, uint32_t tile_size)
     gpu_texture atlas(backend.device(),
                       create_atlas(backend, m_format, tile_size * 2));
     if (!atlas) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "shadow_map: failed to create %ux%u atlas", tile_size * 2,
-                     tile_size * 2);
+        log_error("shadow_map: failed to create {}x{} atlas", tile_size * 2,
+                  tile_size * 2);
         return false;
     }
     // Releasing the old atlas is safe mid-flight: the backend defers it until

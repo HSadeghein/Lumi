@@ -6,6 +6,7 @@
 
 #include <SDL3/SDL.h>
 
+#include "core/log.hpp"
 #include "render/gpu_upload.hpp"
 #include "render/vk_internal.hpp"
 
@@ -95,10 +96,9 @@ std::unique_ptr<vk_buffer> make_vk_buffer(gpu_device& d, VkDeviceSize size,
         vmaCreateBuffer(d.allocator.get(), &info, &allocation_info,
                         &buffer->buffer, &buffer->allocation, &result_info);
     if (result != VK_SUCCESS) {
-        SDL_LogError(
-            SDL_LOG_CATEGORY_GPU, "vmaCreateBuffer (%s, %llu bytes): %s",
-            name ? name : "buffer", static_cast<unsigned long long>(size),
-            vk::to_string(vk::Result(result)).c_str());
+        log_error("vmaCreateBuffer ({}, {} bytes): {}", name ? name : "buffer",
+                  static_cast<unsigned long long>(size),
+                  vk::to_string(vk::Result(result)).c_str());
         return nullptr;
     }
     buffer->allocator = d.allocator.get();
@@ -170,9 +170,9 @@ std::unique_ptr<vk_texture> make_vk_texture(gpu_device&             d,
         vmaCreateImage(d.allocator.get(), &info, &allocation_info,
                        &texture->image, &texture->allocation, nullptr);
     if (result != VK_SUCCESS) {
-        SDL_LogError(SDL_LOG_CATEGORY_GPU, "vmaCreateImage (%s %ux%ux%u): %s",
-                     desc.name ? desc.name : "texture", desc.width, desc.height,
-                     desc.depth, vk::to_string(vk::Result(result)).c_str());
+        log_error("vmaCreateImage ({} {}x{}x{}): {}",
+                  desc.name ? desc.name : "texture", desc.width, desc.height,
+                  desc.depth, vk::to_string(vk::Result(result)).c_str());
         return nullptr;
     }
     texture->allocator = d.allocator.get();
@@ -244,10 +244,10 @@ uint32_t bindless_add(bindless_heap& heap, bindless_array array,
     } else if (slots.next < BINDLESS_CAPACITY[binding]) {
         index = slots.next++;
     } else {
-        SDL_LogError(SDL_LOG_CATEGORY_GPU,
-                     "vulkan: bindless heap array %u is full (%u); the "
-                     "resource reads as the dummy. Raise BINDLESS_CAPACITY.",
-                     binding, BINDLESS_CAPACITY[binding]);
+        log_error(
+            "vulkan: bindless heap array {} is full ({}); the "
+            "resource reads as the dummy. Raise BINDLESS_CAPACITY.",
+            binding, BINDLESS_CAPACITY[binding]);
         return 0;
     }
     write_slot(heap, array, index, image, buffer);

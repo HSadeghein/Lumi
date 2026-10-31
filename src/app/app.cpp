@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "app/demo_level.hpp"
+#include "core/log.hpp"
 #include "input/input_recording.hpp"
 #include "platform/platform.hpp"
 #include "platform/sdl_input.hpp"
@@ -155,8 +156,8 @@ void load_palettes(lumi::assets& asset_store)
 
     for (const std::filesystem::path& file : files)
         asset_store.load_palette(file.stem().string(), file.string());
-    SDL_Log("Loaded %zu palette(s) from '%s'", asset_store.palette_count(),
-            dir.string().c_str());
+    lumi::log_info("Loaded {} palette(s) from '{}'",
+                   asset_store.palette_count(), dir.string().c_str());
 }
 
 // Applies the --tonemap/--look/--exposure/--palette choices. Returns false
@@ -175,8 +176,8 @@ bool apply_tonemap_options(const app_options&      options,
     if (!options.palette.empty()) {
         settings.palette = asset_store.find_palette(options.palette);
         if (!settings.palette.valid()) {
-            SDL_Log("No palette '%s' in %s", options.palette.c_str(),
-                    PALETTE_DIR);
+            lumi::log_warn("No palette '{}' in {}", options.palette.c_str(),
+                           PALETTE_DIR);
             return false;
         }
         settings.palette_snap = true;
@@ -229,7 +230,8 @@ std::optional<lumi::input::binding_set> load_bindings()
         (std::filesystem::path(lumi::get_input_dir()) / "default.bindings")
             .string();
     if (!lumi::input::load_bindings_file(default_path, bindings)) {
-        SDL_Log("Could not load input bindings '%s'", default_path.c_str());
+        lumi::log_error("Could not load input bindings '{}'",
+                        default_path.c_str());
         return std::nullopt;
     }
 
@@ -238,10 +240,11 @@ std::optional<lumi::input::binding_set> load_bindings()
     if (!user_path.empty() && std::filesystem::exists(user_path, error)) {
         lumi::input::binding_set overrides;
         if (!lumi::input::load_bindings_file(user_path, overrides))
-            SDL_Log("Input override '%s' has errors; its good lines apply",
-                    user_path.c_str());
+            lumi::log_warn(
+                "Input override '{}' has errors; its good lines apply",
+                user_path.c_str());
         lumi::input::apply_binding_overrides(bindings, overrides);
-        SDL_Log("Input override: %s", user_path.c_str());
+        lumi::log_info("Input override: {}", user_path.c_str());
     }
     return bindings;
 }
@@ -296,8 +299,8 @@ std::optional<app> app::create(const app_options& options)
                                    {}};
     const size_t             prefab_count =
         lumi::load_prefab_folder(world.prefabs, lumi::get_prefab_dir(), names);
-    SDL_Log("Loaded %zu prefab(s) from '%s'", prefab_count,
-            lumi::get_prefab_dir().c_str());
+    lumi::log_info("Loaded {} prefab(s) from '{}'", prefab_count,
+                   lumi::get_prefab_dir().c_str());
     names.prefabs = world.prefabs.names;
 
     std::filesystem::path scene_path;
@@ -309,20 +312,20 @@ std::optional<app> app::create(const app_options& options)
         const std::optional<lumi::scene_data> scene =
             lumi::load_scene_file(scene_path, names, error);
         if (!scene) {
-            SDL_Log("Could not load scene: %s", error.c_str());
+            lumi::log_error("Could not load scene: {}", error.c_str());
             return std::nullopt;
         }
         lumi::load_scene(world, *scene);
-        SDL_Log("Loaded scene '%s'", scene_path.string().c_str());
+        lumi::log_info("Loaded scene '{}'", scene_path.string().c_str());
     }
     if (!options.save_scene_path.empty()) {
         std::string error;
         if (!lumi::save_scene_file(options.save_scene_path,
                                    lumi::capture_scene(world), names, error)) {
-            SDL_Log("Could not save scene: %s", error.c_str());
+            lumi::log_error("Could not save scene: {}", error.c_str());
             return std::nullopt;
         }
-        SDL_Log("Saved scene '%s'", options.save_scene_path.c_str());
+        lumi::log_info("Saved scene '{}'", options.save_scene_path.c_str());
     }
     load_palettes(asset_store);
 
@@ -336,7 +339,7 @@ std::optional<app> app::create(const app_options& options)
         renderer->gbuffer_view() = *options.view;
     renderer->screenshot_overlay() = options.screenshot_ui;
 
-    SDL_Log("Using GPU driver: %s", backend->get_device_driver());
+    lumi::log_info("Using GPU driver: {}", backend->get_device_driver());
     return app(options, std::move(*backend), std::move(*overlay),
                std::move(asset_store), std::move(*resources),
                std::move(*renderer), std::move(world), scene_path, *bindings);
@@ -542,8 +545,8 @@ int app::run()
     std::vector<lumi::input::action_frame> replay;
     if (!m_options.replay_path.empty() &&
         !lumi::input::load_input_recording(m_options.replay_path, replay)) {
-        SDL_Log("Could not read input recording '%s'",
-                m_options.replay_path.c_str());
+        lumi::log_error("Could not read input recording '{}'",
+                        m_options.replay_path.c_str());
         return 1;
     }
     size_t replay_cursor = 0;
@@ -723,11 +726,11 @@ int app::run()
     if (recording_on) {
         if (lumi::input::save_input_recording(m_options.record_path,
                                               recording)) {
-            SDL_Log("Recorded %zu steps to '%s'", recording.size(),
-                    m_options.record_path.c_str());
+            lumi::log_info("Recorded {} steps to '{}'", recording.size(),
+                           m_options.record_path.c_str());
         } else {
-            SDL_Log("Could not write input recording '%s'",
-                    m_options.record_path.c_str());
+            lumi::log_error("Could not write input recording '{}'",
+                            m_options.record_path.c_str());
             exit_code = 3;
         }
     }
@@ -738,8 +741,8 @@ int app::run()
     // --validate: a run that broke a Vulkan rule fails, even if it drew the
     // right picture on this GPU.
     if (m_options.validate && m_backend.validation_error_count() > 0) {
-        SDL_Log("Vulkan validation reported %u error(s)",
-                m_backend.validation_error_count());
+        lumi::log_error("Vulkan validation reported {} error(s)",
+                        m_backend.validation_error_count());
         if (exit_code == 0)
             exit_code = 4;
     }

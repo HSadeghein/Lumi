@@ -6,6 +6,8 @@
 #include <fstream>
 #include <sstream>
 
+#include "core/log.hpp"
+
 namespace lumi::input {
 
 namespace {
@@ -65,8 +67,7 @@ uint32_t find_in(const std::string_view* names, uint32_t count,
 
 void log_line(uint32_t line, const char* what, std::string_view text)
 {
-    std::fprintf(stderr, "bindings: line %u: %s '%.*s'\n", line, what,
-                 static_cast<int>(text.size()), text.data());
+    log_error("bindings: line {}: {} '{}'", line, what, text);
 }
 
 // One "[+|-]device:name[*gain] option..." entry into `out` (source, scale,
@@ -356,7 +357,7 @@ bool load_bindings_file(const std::string& path, binding_set& out)
 {
     std::ifstream file(path, std::ios::binary);
     if (!file) {
-        std::fprintf(stderr, "bindings: cannot read '%s'\n", path.c_str());
+        log_error("bindings: cannot read '{}'", path.c_str());
         return false;
     }
     std::ostringstream text;

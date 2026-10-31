@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <vector>
 
+#include "core/log.hpp"
 #include "platform/platform.hpp"
 #include "render/frame_state.hpp"
 #include "render/gpu_upload.hpp"
@@ -808,10 +809,10 @@ refresh_result refresh_stage(vulkan_backend&     backend,
 
     if (options.announce) {
         if (changed)
-            SDL_Log("Shader reload: %s changed", source.file);
+            log_info("Shader reload: {} changed", source.file);
         else if (!shader)
-            SDL_Log("Shader reload: retrying %s, which has never compiled",
-                    source.file);
+            log_warn("Shader reload: retrying {}, which has never compiled",
+                     source.file);
     }
 
     // Stamped before the attempt, not after: a shader that fails to compile
@@ -854,8 +855,8 @@ refresh_result refresh_pipeline(vulkan_backend&        backend,
 
     if (vertex == refresh_result::failed ||
         fragment == refresh_result::failed) {
-        SDL_Log("Shader reload failed for %s; keeping the previous pipeline",
-                recipe.name);
+        log_warn("Shader reload failed for {}; keeping the previous pipeline",
+                 recipe.name);
         return refresh_result::failed;
     }
     if (vertex == refresh_result::unchanged &&
@@ -865,7 +866,7 @@ refresh_result refresh_pipeline(vulkan_backend&        backend,
     vk_graphics_pipeline* rebuilt = recipe.create(
         backend, targets, shaders.vertex.get(), shaders.fragment.get());
     if (!rebuilt) {
-        SDL_Log("Failed to create %s pipeline", recipe.name);
+        log_error("Failed to create {} pipeline", recipe.name);
         return refresh_result::failed;
     }
 
@@ -987,15 +988,13 @@ std::optional<renderer> renderer::create(vulkan_backend&     backend,
     r.m_sprite_sampler  = create_point_sampler(backend);
     r.m_gbuffer_sampler = create_point_sampler(backend);
     if (!r.m_sprite_sampler || !r.m_gbuffer_sampler) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "renderer: failed to create samplers");
+        log_error("renderer: failed to create samplers");
         return std::nullopt;
     }
 
     r.m_draw_id_buffer = create_draw_id_buffer(backend, r.m_frame.max_draws());
     if (!r.m_draw_id_buffer) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "renderer: failed to create draw-id buffer");
+        log_error("renderer: failed to create draw-id buffer");
         return std::nullopt;
     }
     r.m_sprite_runs.reserve(r.m_frame.max_sprites());
@@ -1012,7 +1011,7 @@ bool renderer::reload_shaders(vulkan_backend& backend)
     const bool    headers_changed = headers != m_shared_header_stamp;
     if (headers_changed) {
         m_shared_header_stamp = headers;
-        SDL_Log("Shader reload: shared headers changed");
+        log_info("Shader reload: shared headers changed");
     }
 
     const refresh_options options{headers_changed, /*announce=*/true};
@@ -1026,7 +1025,7 @@ bool renderer::reload_shaders(vulkan_backend& backend)
         const refresh_result result = refresh_pipeline(
             backend, formats, recipe, shaders, pipeline, options);
         if (result == refresh_result::rebuilt) {
-            SDL_Log("Reloaded %s pipeline", recipe.name);
+            log_info("Reloaded {} pipeline", recipe.name);
             any_rebuilt = true;
         }
         if (result != refresh_result::unchanged)
@@ -1034,18 +1033,18 @@ bool renderer::reload_shaders(vulkan_backend& backend)
     });
 
     if (m_particles.reload_shaders(backend, headers_changed)) {
-        SDL_Log("Reloaded particle kernels");
+        log_info("Reloaded particle kernels");
         any_rebuilt   = true;
         all_unchanged = false;
     }
     if (m_smoke.reload_shaders(backend, headers_changed)) {
-        SDL_Log("Reloaded smoke kernels");
+        log_info("Reloaded smoke kernels");
         any_rebuilt   = true;
         all_unchanged = false;
     }
 
     if (all_unchanged)
-        SDL_Log("Shader reload: no shader files changed");
+        log_info("Shader reload: no shader files changed");
     return any_rebuilt;
 }
 
@@ -1576,31 +1575,31 @@ bool renderer::draw(vulkan_backend& backend, imgui_overlay& overlay,
     }
 
     if (dropped_sprites > 0)
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "renderer: more sprites than the frame holds "
-                     "(%u); drew %u as boxes",
-                     m_frame.max_sprites(), dropped_sprites);
+        log_error(
+            "renderer: more sprites than the frame holds "
+            "({}); drew {} as boxes",
+            m_frame.max_sprites(), dropped_sprites);
     if (meshes_overflowed)
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "renderer: mesh primitives exceed the frame's "
-                     "draw capacity (%u); drew the meshes that did not fit as "
-                     "boxes",
-                     m_frame.max_draws());
+        log_error(
+            "renderer: mesh primitives exceed the frame's "
+            "draw capacity ({}); drew the meshes that did not fit as "
+            "boxes",
+            m_frame.max_draws());
     if (dropped_draws > 0)
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "renderer: more draws than the frame holds "
-                     "(%u); dropped %u",
-                     m_frame.max_draws(), dropped_draws);
+        log_error(
+            "renderer: more draws than the frame holds "
+            "({}); dropped {}",
+            m_frame.max_draws(), dropped_draws);
 
     uint32_t dropped_lights = 0;
     for (const light_draw& light : list.lights)
         if (!light_list_push(lights, make_gpu_light(light)))
             ++dropped_lights;
     if (dropped_lights > 0)
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "renderer: more lights than the frame holds "
-                     "(%u); dropped %u",
-                     m_frame.max_lights(), dropped_lights);
+        log_error(
+            "renderer: more lights than the frame holds "
+            "({}); dropped {}",
+            m_frame.max_lights(), dropped_lights);
 
     // Everything that casts or receives the sun's shadow, which is what the
     // cascades are fitted around.
@@ -1928,7 +1927,7 @@ bool renderer::draw(vulkan_backend& backend, imgui_overlay& overlay,
     const gpu_texture capture(backend.device(),
                               backend.create_texture(capture_info));
     if (!capture) {
-        SDL_Log("screenshot: create target failed");
+        log_error("screenshot: create target failed");
         backend.submit_command_buffer(cmd_buf);
         return false;
     }

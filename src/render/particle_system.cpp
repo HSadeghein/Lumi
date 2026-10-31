@@ -5,6 +5,7 @@
 #include <cstring>
 #include <initializer_list>
 
+#include "core/log.hpp"
 #include "platform/platform.hpp"
 #include "render/gpu_upload.hpp"
 #include "shared/color_space.h"
@@ -335,8 +336,7 @@ std::optional<particle_system> particle_system::create(
         &ps.m_effects,    &ps.m_curves,     &ps.m_batches,   &ps.m_fields};
     for (const gpu_buffer* buffer : all_buffers) {
         if (!*buffer) {
-            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                         "particles: failed to create buffers");
+            log_error("particles: failed to create buffers");
             return std::nullopt;
         }
     }
@@ -354,8 +354,7 @@ std::optional<particle_system> particle_system::create(
         texture =
             gpu_texture(backend.device(), backend.create_texture(light_info));
         if (!texture) {
-            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                         "particles: failed to create the light volume");
+            log_error("particles: failed to create the light volume");
             return std::nullopt;
         }
     }
@@ -374,8 +373,7 @@ std::optional<particle_system> particle_system::create(
     ps.m_point_sampler =
         gpu_sampler(backend.device(), backend.create_sampler(sampler));
     if (!ps.m_linear_sampler || !ps.m_point_sampler) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "particles: failed to create samplers");
+        log_error("particles: failed to create samplers");
         return std::nullopt;
     }
 
@@ -408,8 +406,8 @@ std::optional<particle_system> particle_system::create(
         if (!kernel.pipeline)
             return std::nullopt;
 
-    SDL_Log("particles: pool %u, sort %u, light volume %ux%ux%u", pool, sort,
-            dims[0], dims[1], dims[2]);
+    log_info("particles: pool {}, sort {}, light volume {}x{}x{}", pool, sort,
+             dims[0], dims[1], dims[2]);
     return ps;
 }
 
@@ -427,8 +425,8 @@ bool particle_system::reload_shaders(vulkan_backend& backend, bool force)
         vk_compute_pipeline* pipeline = backend.compile_compute_pipeline(
             KERNEL_FILES[i], KERNEL_ENTRY_POINT);
         if (!pipeline) {
-            SDL_Log("Shader reload failed for %s; keeping the previous kernel",
-                    KERNEL_FILES[i]);
+            log_warn("Shader reload failed for {}; keeping the previous kernel",
+                     KERNEL_FILES[i]);
             continue;
         }
         kernel.pipeline = gpu_compute_pipeline(backend.device(), pipeline);
@@ -467,8 +465,7 @@ void particle_system::rebuild_atlas(vulkan_backend& backend,
     info.depth  = 1;
     gpu_texture atlas(backend.device(), backend.create_texture(info));
     if (!atlas) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "particles: failed to create the atlas");
+        log_error("particles: failed to create the atlas");
         m_atlas_textures.clear();
         return;
     }
@@ -491,10 +488,10 @@ void particle_system::rebuild_atlas(vulkan_backend& backend,
             shelf = 0;
         }
         if (w > ATLAS_SIZE || y + h > ATLAS_SIZE) {
-            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                         "particles: texture %u does not fit the %u atlas; "
-                         "its effects draw their shape instead",
-                         index, ATLAS_SIZE);
+            log_error(
+                "particles: texture {} does not fit the {} atlas; "
+                "its effects draw their shape instead",
+                index, ATLAS_SIZE);
             continue;
         }
         upload_to_gpu_texture_region_rgba8(backend.device(), atlas.get(), x, y,
@@ -541,9 +538,8 @@ void particle_system::bake_effects(const assets& asset_store)
             smoke[i] = lifetime[i] + particle_effect_smoke_tail(effect);
     }
     if (rows.full)
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "particles: more than %u curves; the rest are flat",
-                     m_curve_capacity);
+        log_error("particles: more than {} curves; the rest are flat",
+                  m_curve_capacity);
 
     // How long a spawn keeps particles around, sub-emitters included: a
     // child is born at most when its parent dies. Relaxed a few times so

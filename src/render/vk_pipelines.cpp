@@ -1,3 +1,4 @@
+
 // Shader modules (checked against the bindless heap through their SPIR-V
 // reflection) and graphics and compute pipelines, all on the heap's one
 // pipeline layout.
@@ -7,6 +8,7 @@
 
 #include <SDL3/SDL.h>
 
+#include "core/log.hpp"
 #include "render/vk_internal.hpp"
 
 namespace lumi {
@@ -42,11 +44,11 @@ bool uses_only_heap(const vk_shader& shader)
             (HEAP_BINDINGS[b.binding].dimensions == 0 ||
              HEAP_BINDINGS[b.binding].dimensions == b.dimensions);
         if (!known) {
-            SDL_LogError(SDL_LOG_CATEGORY_GPU,
-                         "%s: declares a resource at set %u, binding %u that "
-                         "is not part of the bindless heap; declare resources "
-                         "with the LUMI_* macros (shared/shader_shared.h)",
-                         shader.name.c_str(), b.set, b.binding);
+            log_error(
+                "{}: declares a resource at set {}, binding {} that "
+                "is not part of the bindless heap; declare resources "
+                "with the LUMI_* macros (shared/shader_shared.h)",
+                shader.name.c_str(), b.set, b.binding);
             return false;
         }
     }
@@ -66,8 +68,7 @@ std::unique_ptr<vk_shader> make_vk_shader(gpu_device&                  d,
     shader->entry_point = entry_point;
     shader->name        = name;
     if (!reflect_spirv(spirv.data(), spirv.size(), shader->reflection)) {
-        SDL_LogError(SDL_LOG_CATEGORY_GPU,
-                     "%s: could not reflect the compiled SPIR-V", name);
+        log_error("{}: could not reflect the compiled SPIR-V", name);
         return nullptr;
     }
     if (!uses_only_heap(*shader))

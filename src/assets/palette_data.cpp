@@ -2,6 +2,8 @@
 
 #include <cstdio>
 
+#include "core/log.hpp"
+
 namespace lumi {
 
 namespace {
@@ -52,13 +54,11 @@ std::optional<palette_data> palette_data::parse_hex(std::string_view text)
         for (size_t i = 0; ok && i < 6; ++i)
             ok = (digits[i] = hex_digit(line[i])) >= 0;
         if (!ok) {
-            fprintf(stderr, "palette: line %u is not an RRGGBB colour\n",
-                    line_number);
+            log_error("palette: line {} is not an RRGGBB colour", line_number);
             return std::nullopt;
         }
         if (palette.m_count >= MAX_PALETTE_COLORS) {
-            fprintf(stderr, "palette: more than %u colours\n",
-                    MAX_PALETTE_COLORS);
+            log_warn("palette: more than {} colours", MAX_PALETTE_COLORS);
             return std::nullopt;
         }
 
@@ -69,7 +69,7 @@ std::optional<palette_data> palette_data::parse_hex(std::string_view text)
     }
 
     if (palette.m_count == 0) {
-        fprintf(stderr, "palette: no colours\n");
+        log_error("palette: no colours");
         return std::nullopt;
     }
     return palette;

@@ -1,9 +1,11 @@
+
 #include "render/smoke_system.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <initializer_list>
 
+#include "core/log.hpp"
 #include "platform/platform.hpp"
 #include "shared/color_space.h"
 
@@ -84,9 +86,7 @@ gpu_texture make_texture(vulkan_backend& backend, gpu_texture_type type,
     const gpu_texture_usage usage =
         GPU_TEXTUREUSAGE_SAMPLER | GPU_TEXTUREUSAGE_STORAGE;
     if (!backend.texture_supports_format(format, type, usage)) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "smoke: the device cannot write the %s texture format",
-                     what);
+        log_error("smoke: the device cannot write the {} texture format", what);
         return {};
     }
     gpu_texture_desc info{};
@@ -99,8 +99,7 @@ gpu_texture make_texture(vulkan_backend& backend, gpu_texture_type type,
     info.name   = what;
     gpu_texture texture(backend.device(), backend.create_texture(info));
     if (!texture)
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "smoke: failed to create the %s texture", what);
+        log_error("smoke: failed to create the {} texture", what);
     return texture;
 }
 
@@ -194,8 +193,7 @@ std::optional<smoke_system> smoke_system::create(vulkan_backend&     backend,
                                        &s.m_carves, &s.m_fields};
     for (const gpu_buffer* buffer : all_buffers) {
         if (!*buffer) {
-            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                         "smoke: failed to create buffers");
+            log_error("smoke: failed to create buffers");
             return std::nullopt;
         }
     }
@@ -222,8 +220,7 @@ std::optional<smoke_system> smoke_system::create(vulkan_backend&     backend,
     s.m_point_sampler =
         gpu_sampler(backend.device(), backend.create_sampler(sampler));
     if (!s.m_linear_sampler || !s.m_wrap_sampler || !s.m_point_sampler) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "smoke: failed to create samplers");
+        log_error("smoke: failed to create samplers");
         return std::nullopt;
     }
 
@@ -283,8 +280,7 @@ bool smoke_system::fit_view(vulkan_backend&       backend,
     gpu_buffer brush = make_buffer(
         backend, RW, 2 * half_cells * SMOKE_BRUSH_UINTS * sizeof(uint32_t));
     if (!obstacle_cells || !brush) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "smoke: failed to create buffers");
+        log_error("smoke: failed to create buffers");
         return false;
     }
 
@@ -303,7 +299,7 @@ bool smoke_system::fit_view(vulkan_backend&       backend,
     std::copy(half, half + 3, m_half_dims);
     // The new fields hold nothing yet: the smoke starts over.
     m_initialized = false;
-    SDL_Log("smoke: grid %ux%ux%u", dims[0], dims[1], dims[2]);
+    log_info("smoke: grid {}x{}x{}", dims[0], dims[1], dims[2]);
     return true;
 }
 
@@ -321,8 +317,8 @@ bool smoke_system::reload_shaders(vulkan_backend& backend, bool force)
         vk_compute_pipeline* pipeline = backend.compile_compute_pipeline(
             KERNEL_FILES[i], KERNEL_ENTRY_POINT);
         if (!pipeline) {
-            SDL_Log("Shader reload failed for %s; keeping the previous kernel",
-                    KERNEL_FILES[i]);
+            log_warn("Shader reload failed for {}; keeping the previous kernel",
+                     KERNEL_FILES[i]);
             continue;
         }
         kernel.pipeline = gpu_compute_pipeline(backend.device(), pipeline);

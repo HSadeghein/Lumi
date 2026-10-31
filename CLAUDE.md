@@ -270,5 +270,10 @@ class gbuffer {
   is also what `--record` saves; app actions (`app::m_app_actions`) drive the
   camera and tools and are never recorded. A missing default bindings file
   fails startup (exit code 1).
-- Logs go to stderr; `--bench` JSON goes to stdout.
+- Logs go to stderr; `--bench` JSON goes to stdout. Log with `log_info` /
+  `log_warn` / `log_error` from `core/log.hpp` and a `std::format` string
+  (`log_error("{} failed: {}", what, why)`), never `SDL_Log` or `fprintf`.
+  Coloured when stderr is a terminal (`NO_COLOR` off, `FORCE_COLOR` on); SDL's
+  own messages are forwarded into it (`render/vk_device.cpp`). Text that may
+  exceed `LOG_FORMAT_BUFFER_BYTES` goes through `log_write`.
 - Toolchain and dependency notes: `good-to-know.txt`.

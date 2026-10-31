@@ -9,6 +9,7 @@
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb_image_write.h>
 
+#include "core/log.hpp"
 #include "render/gpu_resource.hpp"
 
 namespace lumi {
@@ -40,8 +41,8 @@ bool submit_and_save_png(vulkan_backend& backend, vk_command_buffer* cmd,
 {
     bool bgra = false;
     if (!rgba8_layout(format, bgra)) {
-        SDL_Log("screenshot: unsupported texture format %d",
-                static_cast<int>(format));
+        log_warn("screenshot: unsupported texture format {}",
+                 static_cast<int>(format));
         backend.cancel_command_buffer(cmd);
         return false;
     }
@@ -52,7 +53,7 @@ bool submit_and_save_png(vulkan_backend& backend, vk_command_buffer* cmd,
         backend.device(),
         backend.create_transfer_buffer(gpu_transfer_usage::download, size));
     if (!download) {
-        SDL_Log("screenshot: create readback buffer failed");
+        log_error("screenshot: create readback buffer failed");
         backend.cancel_command_buffer(cmd);
         return false;
     }
@@ -61,14 +62,14 @@ bool submit_and_save_png(vulkan_backend& backend, vk_command_buffer* cmd,
     backend.download_from_texture(copy_pass, texture, download.get());
     backend.end_copy_pass(copy_pass);
     if (!backend.submit_command_buffer_and_wait(cmd)) {
-        SDL_Log("screenshot: submit failed");
+        log_error("screenshot: submit failed");
         return false;
     }
 
     const auto* mapped = static_cast<const uint8_t*>(
         backend.map_transfer_buffer(download.get(), false));
     if (!mapped) {
-        SDL_Log("screenshot: readback buffer is not mapped");
+        log_error("screenshot: readback buffer is not mapped");
         return false;
     }
     std::vector<uint8_t> pixels(mapped, mapped + size);
@@ -85,10 +86,10 @@ bool submit_and_save_png(vulkan_backend& backend, vk_command_buffer* cmd,
     if (!stbi_write_png(path.c_str(), static_cast<int>(width),
                         static_cast<int>(height), 4, pixels.data(),
                         static_cast<int>(row_bytes))) {
-        SDL_Log("screenshot: could not write '%s'", path.c_str());
+        log_error("screenshot: could not write '{}'", path.c_str());
         return false;
     }
-    SDL_Log("screenshot: wrote %ux%u to '%s'", width, height, path.c_str());
+    log_info("screenshot: wrote {}x{} to '{}'", width, height, path.c_str());
     return true;
 }
 

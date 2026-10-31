@@ -1,8 +1,10 @@
+
 #include "render/render_resources.hpp"
 
 #include <utility>
 #include <vector>
 
+#include "core/log.hpp"
 #include "render/gpu_upload.hpp"
 
 namespace lumi {
@@ -92,8 +94,7 @@ std::optional<render_resources> render_resources::create(
                                backend.create_buffer(index_arena_info)};
 
     if (!resources.m_vertex_arena || !resources.m_index_arena) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "render_resources: failed to create mesh arenas");
+        log_error("render_resources: failed to create mesh arenas");
         return std::nullopt;
     }
 
@@ -111,9 +112,8 @@ vk_texture* render_resources::get_or_upload_texture(assets&        asset_store,
 
     const texture_data* td = asset_store.get_texture(handle);
     if (!td || !td->is_valid()) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "render_resources: texture handle %u not found in assets",
-                     handle.index);
+        log_error("render_resources: texture handle {} not found in assets",
+                  handle.index);
         return nullptr;
     }
 
@@ -132,9 +132,8 @@ vk_texture* render_resources::get_or_upload_texture(assets&        asset_store,
 
     vk_texture* texture = create_gpu_texture(device, texture_info);
     if (!texture) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "render_resources: create_texture failed for handle %u",
-                     handle.index);
+        log_error("render_resources: create_texture failed for handle {}",
+                  handle.index);
         return nullptr;
     }
 
@@ -155,17 +154,16 @@ const gpu_mesh* render_resources::get_or_upload_mesh(assets&     asset_store,
 
     const mesh_data* md = asset_store.get_mesh(handle);
     if (!md || !md->is_valid()) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "render_resources: mesh handle %u not found in assets",
-                     handle.index);
+        log_error("render_resources: mesh handle {} not found in assets",
+                  handle.index);
         return nullptr;
     }
 
     if (!upload_mesh(*md, m_meshes[handle.index])) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "render_resources: mesh arenas exhausted uploading mesh "
-                     "handle %u",
-                     handle.index);
+        log_error(
+            "render_resources: mesh arenas exhausted uploading mesh "
+            "handle {}",
+            handle.index);
         return nullptr;
     }
     return &m_meshes[handle.index];

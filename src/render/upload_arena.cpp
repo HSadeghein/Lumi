@@ -2,6 +2,8 @@
 
 #include <SDL3/SDL.h>
 
+#include "core/log.hpp"
+
 namespace lumi {
 
 std::optional<upload_arena> upload_arena::create(vulkan_backend& backend,
@@ -13,8 +15,7 @@ std::optional<upload_arena> upload_arena::create(vulkan_backend& backend,
         backend.device(), backend.create_transfer_buffer(
                               gpu_transfer_usage::upload, arena.m_capacity));
     if (!arena.m_transfer) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "upload_arena: failed to create the upload buffer");
+        log_error("upload_arena: failed to create the upload buffer");
         return std::nullopt;
     }
     return arena;
@@ -59,10 +60,10 @@ void upload_arena::copy_bytes(uint32_t source_offset, uint32_t size,
                               uint32_t   destination_offset)
 {
     if (m_copy_count >= MAX_UPLOAD_COPIES) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "upload_arena: more than %u copies in one frame; "
-                     "dropped one",
-                     MAX_UPLOAD_COPIES);
+        log_error(
+            "upload_arena: more than {} copies in one frame; "
+            "dropped one",
+            MAX_UPLOAD_COPIES);
         return;
     }
     m_copies[m_copy_count++] = {destination, source_offset, destination_offset,
