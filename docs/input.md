@@ -1,8 +1,37 @@
 # Action-based input
 
-Status: **design, not implemented**. It replaces `input_state`
-(`input/input.hpp`) and the hardcoded keys in `platform/sdl_input.cpp`. Lane
-input (Phase 2 in `ENGINE_PLAN.md`) is meant to land on top of it.
+Status: **implemented**, except the rebinding panel (section 10) and
+per-step event draining (the upgrade in section 7). It replaced `input_state`
+and the hardcoded keys in `platform/sdl_input.cpp`. Lane input (Phase 2 in
+`ENGINE_PLAN.md`) lands on top of it: `lane_in` / `lane_out` are bound, no
+system reads them yet.
+
+Where the code differs from the design below:
+
+- **`text_entry` comes first** in `input_context`, before `app`: a focused
+  text field swallows every key, Esc and Y included. Closing the window is
+  `device_state::close_requested`, not a key, so it still raises `quit`.
+- **The free camera locks the player out.** While it flies, `gameplay` is
+  not an active context at all, so no key, arrow or pad moves the player;
+  the camera's own keys stay consumed until released, so leaving it with D
+  held does not walk. `fly_captures_input` only decides whether the mouse is
+  captured.
+- **Sticky consume** is per source (keys, mouse and pad buttons), not just
+  keys: `action_tracker::consumed` holds, per context, a bit per source it
+  consumed that is still down.
+- **Everything here is in `namespace lumi::input`**, including
+  `platform/sdl_input`, so a "binding" here never meets the Vulkan backend's.
+  The snippets below drop the prefix; outside `input/` write
+  `input::action_frame`, `lumi::input::input_resolve_frame`, and so on.
+- **Bindings are sorted by context** at load time (`binding_set::
+  context_begin`), so resolution walks each active context's range once.
+- **Mouse axes are relative**: deltas times `scale`, not clamped, so
+  `look_x` / `look_y` are pixels. The camera's degrees-per-pixel stays a
+  camera setting.
+- The modifier rule applies to keyboard sources only. A recording frame is
+  written field by field (no padding), so its size follows `axis_count`.
+- The parser's extra syntax: `*gain` after a control, and bare `ctrl` `alt`
+  `shift` `gui` options for required modifiers.
 
 ## 1. What shapes the design
 

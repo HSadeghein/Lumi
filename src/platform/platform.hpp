@@ -38,6 +38,14 @@ namespace lumi {
 // project), else the staged copy next to the executable.
 [[nodiscard]] std::string get_particle_dir();
 
+// Where the shipped input bindings live (default.bindings): assets/input in
+// the source tree when this build can see it, else the staged copy.
+[[nodiscard]] std::string get_input_dir();
+
+// The player's bindings override, input.bindings in SDL's per-user pref
+// directory. It may not exist; empty when SDL cannot give the directory.
+[[nodiscard]] std::string get_user_bindings_path();
+
 // Where compiled SPIR-V is cached between runs: shader_cache/ next to the
 // executable, outside the source tree (build/ is not part of the repo).
 // Created on first use; deleting it only costs one cold start.

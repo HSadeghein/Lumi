@@ -45,6 +45,22 @@ same change. Finish every recipe with `pwsh scripts/check.ps1`.
 5. `TestSDL --bench --frames 600 --fixed-frame --hidden` - its cost appears
    under `system_ms_per_step`.
 
+## Add a game action
+
+1. `src/input/action.hpp` - a value in `game_action` (or `game_axis`) and
+   its name in `GAME_ACTION_NAMES` (`GAME_AXIS_NAMES`).
+2. `assets/input/default.bindings` - a line under `[gameplay]`, e.g.
+   `dash = key:LShift, pad:east`.
+3. Read it in a system with `action_pressed` / `action_held` /
+   `action_released` / `action_axis` on `step.actions`, and add a test
+   (`test::jumping()` / `test::moving()` in `tests/test_world.hpp` build
+   frames). Recordings map actions by name, so old ones still replay.
+
+An app action (per frame, never recorded: camera, tools) is the same with
+`app_action` / `APP_ACTION_NAMES`, a line under `[app]` or `[free_camera]`,
+and `app_pressed` / `app_held` on `app::m_app_actions`. Design and rules:
+`docs/input.md`.
+
 ## Add a prefab
 
 In game, from the scene: build the entity (Create menu, Inspector), then drag

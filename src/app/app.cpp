@@ -220,6 +220,32 @@ void sync_particle_emissions(lumi::world& w, const lumi::assets& asset_store)
            (options.frame_limit == 0 && options.replay_path.empty());
 }
 
+// The shipped bindings plus the player's override, if there is one. A missing
+// or broken default file fails startup, like a shader that does not compile.
+std::optional<lumi::input::binding_set> load_bindings()
+{
+    lumi::input::binding_set bindings;
+    const std::string        default_path =
+        (std::filesystem::path(lumi::get_input_dir()) / "default.bindings")
+            .string();
+    if (!lumi::input::load_bindings_file(default_path, bindings)) {
+        SDL_Log("Could not load input bindings '%s'", default_path.c_str());
+        return std::nullopt;
+    }
+
+    const std::string user_path = lumi::get_user_bindings_path();
+    std::error_code   error;
+    if (!user_path.empty() && std::filesystem::exists(user_path, error)) {
+        lumi::input::binding_set overrides;
+        if (!lumi::input::load_bindings_file(user_path, overrides))
+            SDL_Log("Input override '%s' has errors; its good lines apply",
+                    user_path.c_str());
+        lumi::input::apply_binding_overrides(bindings, overrides);
+        SDL_Log("Input override: %s", user_path.c_str());
+    }
+    return bindings;
+}
+
 }  // namespace
 
 std::optional<app> app::create(const app_options& options)
@@ -234,6 +260,10 @@ std::optional<app> app::create(const app_options& options)
     std::optional<lumi::vulkan_backend> backend =
         lumi::vulkan_backend::create(window);
     if (!backend)
+        return std::nullopt;
+
+    const std::optional<lumi::input::binding_set> bindings = load_bindings();
+    if (!bindings)
         return std::nullopt;
 
     std::optional<lumi::imgui_overlay> overlay =
@@ -309,13 +339,14 @@ std::optional<app> app::create(const app_options& options)
     SDL_Log("Using GPU driver: %s", backend->get_device_driver());
     return app(options, std::move(*backend), std::move(*overlay),
                std::move(asset_store), std::move(*resources),
-               std::move(*renderer), std::move(world), scene_path);
+               std::move(*renderer), std::move(world), scene_path, *bindings);
 }
 
 app::app(const app_options& options, lumi::vulkan_backend&& backend,
          lumi::imgui_overlay&& overlay, lumi::assets&& asset_store,
          lumi::render_resources&& resources, lumi::renderer&& renderer,
-         lumi::world&& world, const std::filesystem::path& scene_path)
+         lumi::world&& world, const std::filesystem::path& scene_path,
+         const lumi::input::binding_set& bindings)
     : m_options(options),
       m_backend(std::move(backend)),
       m_overlay(std::move(overlay)),
@@ -326,7 +357,8 @@ app::app(const app_options& options, lumi::vulkan_backend&& backend,
       m_scene_editor(lumi::get_scene_dir(), lumi::get_prefab_dir()),
       m_particle_editor(lumi::get_particle_dir()),
       m_play_mode(!starts_in_edit_mode(options)),
-      m_world(std::move(world))
+      m_world(std::move(world)),
+      m_bindings(bindings)
 {
     m_profiler_panel.set_window_open(options.profiler);
     m_scene_editor.begin(m_world, scene_path);
@@ -334,42 +366,47 @@ app::app(const app_options& options, lumi::vulkan_backend&& backend,
 
 void app::pump_events()
 {
-    lumi::input_begin_frame(m_input);
+    using lumi::input::app_action;
+    using lumi::input::context_bit;
+    using lumi::input::input_context;
 
+    lumi::input::input_begin_device_frame(m_devices, m_events);
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         m_overlay.process_event(event);
-        lumi::input_handle_event(m_input, event);
+        lumi::input::input_collect_event(m_devices, m_events, event);
     }
+    lumi::input::input_sample_devices(m_devices);
 
-    lumi::input_update_keyboard_state(m_input);
-
-    // Typing a prefab name must not also walk the player, toggle the free
-    // camera or quit: keys go to the focused text field only. Closing the
-    // window and mouse look still get through.
-    if (m_overlay.wants_text_input()) {
-        lumi::input_state kept{};
-        kept.quit_requested  = m_input.quit_requested;
-        kept.mouse_delta_x   = m_input.mouse_delta_x;
-        kept.mouse_delta_y   = m_input.mouse_delta_y;
-        kept.mouse_look_held = m_input.mouse_look_held;
-        m_input              = kept;
-    }
+    // Which contexts read input this frame. A focused text field swallows the
+    // keyboard, so typing a prefab name walks nobody. The free camera locks
+    // the player out: while it flies, gameplay reads nothing, and the keys it
+    // consumed stay blocked until released, so leaving it with D held does
+    // not walk the player.
+    lumi::camera& cam      = m_renderer.view_camera();
+    uint32_t      contexts = context_bit(input_context::app);
+    if (m_overlay.wants_text_input())
+        contexts |= context_bit(input_context::text_entry);
+    if (cam.free_mode)
+        contexts |= context_bit(input_context::free_camera);
+    else if (m_play_mode.running())
+        contexts |= context_bit(input_context::gameplay);
+    m_app_actions = lumi::input::input_resolve_frame(
+        m_tracker, m_bindings, m_devices, m_events, contexts);
 
     // Acted on after the editor UI, which may use Esc or ask to save first.
-    m_quit_asked = m_input.quit_requested || m_input.escape_pressed;
+    m_quit_asked = lumi::input::app_pressed(m_app_actions, app_action::quit) ||
+                   lumi::input::app_pressed(m_app_actions, app_action::back);
 
     // Between the event pump and the draw, so no command buffer is being
     // recorded when a pipeline is swapped.
-    if (m_input.reload_shaders_pressed)
+    if (lumi::input::app_pressed(m_app_actions, app_action::reload_shaders))
         m_renderer.reload_shaders(m_backend);
 
-    // Toggled here, before the step loop, so the same frame that enters
-    // free-fly mode also stops feeding A/D/jump to the player when the camera
-    // captures input. The mouse mode is re-derived every frame because the
+    // The camera's keys follow the toggle from the next frame, when its
+    // context changes. The mouse mode is re-derived every frame because the
     // checkbox can change mid-flight.
-    lumi::camera& cam = m_renderer.view_camera();
-    if (m_input.free_camera_toggled)
+    if (lumi::input::app_pressed(m_app_actions, app_action::toggle_free_camera))
         cam.free_mode = !cam.free_mode;
     const bool capture = lumi::camera_captures_input(cam);
     if (capture != m_mouse_captured) {
@@ -471,9 +508,13 @@ void app::draw_editors(lumi::camera& cam)
 
     // Esc deselects (or closes what has it) before it quits; quitting with
     // unsaved edits asks first.
+    const bool quit_pressed =
+        lumi::input::app_pressed(m_app_actions, lumi::input::app_action::quit);
     const bool escape_used =
-        m_input.escape_pressed && m_scene_editor.consume_escape();
-    if (m_quit_asked && (m_input.quit_requested || !escape_used) &&
+        lumi::input::app_pressed(m_app_actions,
+                                 lumi::input::app_action::back) &&
+        m_scene_editor.consume_escape();
+    if (m_quit_asked && (quit_pressed || !escape_used) &&
         m_scene_editor.request_quit())
         m_running = false;
     if (m_scene_editor.take_quit())
@@ -498,9 +539,9 @@ int app::run()
 {
     // --replay: the simulation reads these instead of the keyboard, one per
     // step, and falls back to no input once they run out.
-    std::vector<lumi::input_state> replay;
+    std::vector<lumi::input::action_frame> replay;
     if (!m_options.replay_path.empty() &&
-        !lumi::load_input_recording(m_options.replay_path, replay)) {
+        !lumi::input::load_input_recording(m_options.replay_path, replay)) {
         SDL_Log("Could not read input recording '%s'",
                 m_options.replay_path.c_str());
         return 1;
@@ -510,7 +551,7 @@ int app::run()
     // --record: every step's input, written out when the run ends. Reserved
     // up front so recording does not reallocate mid-run.
     const bool recording_on = !m_options.record_path.empty();
-    std::vector<lumi::input_state> recording;
+    std::vector<lumi::input::action_frame> recording;
     if (recording_on)
         recording.reserve(m_options.frame_limit > 0
                               ? m_options.frame_limit * MAX_STEPS_PER_FRAME
@@ -549,29 +590,18 @@ int app::run()
             pump_events();
         }
 
-        // A copy rather than editing m_input directly: the free camera still
-        // needs move_left/move_right (it doubles them as strafe) and the real
-        // jump_pressed edge must still be consumed below so a press made while
-        // flying doesn't carry over into normal mode later.
-        lumi::input_state sim_input = m_input;
-        if (lumi::camera_captures_input(m_renderer.view_camera())) {
-            sim_input.move_left    = false;
-            sim_input.move_right   = false;
-            sim_input.jump_pressed = false;
-        }
-
         // Edit mode freezes the world so a moved entity is not pulled back by
         // gravity; the backlog is dropped so play resumes without a burst.
         // The player only sees input while playing: in Edit, WASD flies the
         // camera instead. Pause (Space) freezes time the same way while
         // staying in Play, and drops presses made meanwhile so a jump pressed
         // while paused does not fire on resume.
-        if (m_input.pause_toggled)
+        if (lumi::input::app_pressed(m_app_actions,
+                                     lumi::input::app_action::pause))
             m_play_mode.toggle_pause();
         if (!m_play_mode.running() && replay.empty()) {
             accumulator = 0.0f;
-            lumi::input_end_simulation_step(m_input);
-            lumi::input_end_simulation_step(sim_input);
+            lumi::input::input_discard_pending(m_tracker);
         }
 
         // Emitters run what their effects say; an edit in the Particles tab
@@ -589,20 +619,17 @@ int app::run()
         int steps = 0;
         while (accumulator >= FIXED_DELTA_SECONDS &&
                steps < MAX_STEPS_PER_FRAME) {
-            const lumi::input_state& step_input =
-                replay.empty()                  ? sim_input
+            // Taken per step rather than per frame, so a press is seen by
+            // exactly one step: the first one to run after it arrived.
+            const lumi::input::action_frame step_actions =
+                replay.empty() ? lumi::input::input_take_step(m_tracker)
                 : replay_cursor < replay.size() ? replay[replay_cursor++]
-                                                : lumi::input_state{};
+                                                : lumi::input::action_frame{};
             if (recording_on)
-                recording.push_back(step_input);
+                recording.push_back(step_actions);
 
-            lumi::simulate(m_world, step_input, FIXED_DELTA_SECONDS,
+            lumi::simulate(m_world, step_actions, FIXED_DELTA_SECONDS,
                            &step_timings);
-            // Consumed here rather than per frame so a press is seen by exactly
-            // one step: the first one to run after it arrived. Cleared on the
-            // copy too, or a frame running two steps would show both the press.
-            lumi::input_end_simulation_step(m_input);
-            lumi::input_end_simulation_step(sim_input);
             accumulator -= FIXED_DELTA_SECONDS;
             ++steps;
         }
@@ -631,7 +658,7 @@ int app::run()
         m_profiler.end_zone();
 
         m_renderer.begin_frame(m_backend, m_overlay, m_render_list.focus,
-                               m_input, frame_delta_seconds);
+                               m_app_actions, frame_delta_seconds);
 
         // After the camera is placed, so the gizmos line up with this frame.
         // The in-scene overlays come first because they validate the
@@ -651,7 +678,8 @@ int app::run()
         // by its gizmo does not draw a trail from where it last stood.
         if (m_play_mode.editing() && steps == 0 &&
             m_particle_editor.simulates_in_edit_mode()) {
-            const lumi::step_context step{sim_input, frame_delta_seconds};
+            const lumi::input::action_frame no_actions{};
+            const lumi::step_context step{no_actions, frame_delta_seconds};
             lumi::snapshot_previous_system(m_world, step);
             lumi::particle_emitter_system(m_world, step);
         }
@@ -693,7 +721,8 @@ int app::run()
     }
 
     if (recording_on) {
-        if (lumi::save_input_recording(m_options.record_path, recording)) {
+        if (lumi::input::save_input_recording(m_options.record_path,
+                                              recording)) {
             SDL_Log("Recorded %zu steps to '%s'", recording.size(),
                     m_options.record_path.c_str());
         } else {

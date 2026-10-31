@@ -1,7 +1,7 @@
 #pragma once
 
 #include "core/math.hpp"
-#include "input/input.hpp"
+#include "input/action_tracker.hpp"
 #include "render/render_list.hpp"
 #include "shared/camera_constants.h"
 
@@ -31,12 +31,13 @@ struct camera {
     // ---- Authored: free-fly mode ---------------------------------------------
     float fly_fov_degrees        = 60.0f;
     float fly_move_units_per_sec = 500.0f;
-    // Speed-up while Shift is held (input_state::fly_fast).
+    // Speed-up while input::app_action::fly_fast is held (Shift).
     float fly_fast_multiplier   = 4.0f;
     float fly_degrees_per_pixel = 0.15f;
-    // Off: flying blocks nothing - the game keeps its input and the mouse stays
-    // free for the UI, looking around only while the right button is held. On:
-    // the mouse is captured for look and the player stops reading A/D/jump.
+    // Off: the mouse stays free for the UI, looking around only while the
+    // right button is held. On: the mouse is captured for look. Either way the
+    // player reads no input while the free camera flies (app::pump_events
+    // turns the gameplay context off).
     bool fly_captures_input = false;
 
     // ---- Free-fly state, persisted across frames (toggled by F) -------------
@@ -55,14 +56,14 @@ struct camera {
     float4x4 view_projection = float4x4::identity();
 };
 
-// Whether the free camera currently owns the mouse and the player's keys.
+// Whether the free camera currently owns the mouse.
 [[nodiscard]] inline bool camera_captures_input(const camera& cam)
 {
     return cam.free_mode && cam.fly_captures_input;
 }
 
 // Either frames `focus` (fixed-angle mode, cam.free_mode == false) or moves the
-// camera from mouse look and the fly_* keys (free-fly mode), then fills in the
+// camera from mouse look and the fly_* app actions (free-fly mode), then fills in the
 // camera's derived placement and matrices for this frame. cam.free_mode itself
 // is toggled by the caller (see app::pump_events), not by this function.
 //
@@ -71,7 +72,7 @@ struct camera {
 // elapsed time, not the fixed simulation step, so flying stays smooth
 // regardless of the simulation rate.
 void camera_update(camera& cam, const camera_focus& focus,
-                   const input_state& input, float delta_seconds,
+                   const input::app_actions& actions, float delta_seconds,
                    float viewport_width, float viewport_height);
 
 // Where the fixed-angle game camera aims for `focus` in a viewport

@@ -36,7 +36,7 @@ class imgui_overlay {
     imgui_overlay& operator=(imgui_overlay&& other) noexcept;
     ~imgui_overlay();
 
-    // Forward every SDL event here too, alongside input_handle_event
+    // Forward every SDL event here too, alongside input_collect_event
     // (platform/sdl_input.hpp).
     void process_event(const SDL_Event& event);
 

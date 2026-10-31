@@ -9,14 +9,18 @@ namespace {
 
 constexpr float PI = 3.14159265f;
 
-void camera_update_fly(camera& cam, const input_state& input,
+void camera_update_fly(camera& cam, const input::app_actions& actions,
                        float delta_seconds)
 {
-    if (cam.fly_captures_input || input.mouse_look_held) {
-        cam.fly_yaw_degrees += input.mouse_delta_x * cam.fly_degrees_per_pixel;
+    if (cam.fly_captures_input ||
+        app_held(actions, input::app_action::mouse_look)) {
+        cam.fly_yaw_degrees +=
+            app_axis_value(actions, input::app_axis::look_x) *
+            cam.fly_degrees_per_pixel;
         cam.fly_pitch_degrees =
             std::clamp(cam.fly_pitch_degrees -
-                           input.mouse_delta_y * cam.fly_degrees_per_pixel,
+                           app_axis_value(actions, input::app_axis::look_y) *
+                               cam.fly_degrees_per_pixel,
                        -89.0f, 89.0f);
     }
 
@@ -30,20 +34,22 @@ void camera_update_fly(camera& cam, const input_state& input,
     const float3 right = forward.cross(cam.up).normalized();
 
     float3 move{};
-    if (input.fly_forward)
+    if (app_held(actions, input::app_action::fly_forward))
         move += forward;
-    if (input.fly_backward)
+    if (app_held(actions, input::app_action::fly_backward))
         move -= forward;
-    if (input.move_right)
+    if (app_held(actions, input::app_action::fly_right))
         move += right;
-    if (input.move_left)
+    if (app_held(actions, input::app_action::fly_left))
         move -= right;
-    if (input.fly_up)
+    if (app_held(actions, input::app_action::fly_up))
         move += cam.up;
-    if (input.fly_down)
+    if (app_held(actions, input::app_action::fly_down))
         move -= cam.up;
     const float speed = cam.fly_move_units_per_sec *
-                        (input.fly_fast ? cam.fly_fast_multiplier : 1.0f);
+                        (app_held(actions, input::app_action::fly_fast)
+                             ? cam.fly_fast_multiplier
+                             : 1.0f);
     if (move.length_squared() > 0.0f)
         cam.fly_position += move.normalized() * speed * delta_seconds;
 
@@ -79,7 +85,7 @@ float3 game_camera_target(const camera& cam, const camera_focus& focus,
 }
 
 void camera_update(camera& cam, const camera_focus& focus,
-                   const input_state& input, float delta_seconds,
+                   const input::app_actions& actions, float delta_seconds,
                    float viewport_width, float viewport_height)
 {
     cam.viewport_width  = viewport_width;
@@ -89,7 +95,7 @@ void camera_update(camera& cam, const camera_focus& focus,
     // so the same frame that enters free-fly mode also stops feeding its keys
     // to the player. This function only ever reads it.
     if (cam.free_mode) {
-        camera_update_fly(cam, input, delta_seconds);
+        camera_update_fly(cam, actions, delta_seconds);
         cam.view_projection = cam.projection * cam.view;
         return;
     }

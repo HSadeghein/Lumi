@@ -289,8 +289,7 @@ TEST_CASE("solid colliders block smoke, movers push it, scenery does not")
         w, {700.0f, 0.0f, -10.0f}, {20.0f, 100.0f, 20.0f}, {1, 1, 1, 1}, false);
     w.registry.emplace<lumi::smoke_interaction>(pillar);
 
-    lumi::input_state right{};
-    right.move_right = true;
+    const lumi::input::action_frame right = test::moving(1.0f);
     test::run_steps(w, 30, right);
 
     lumi::render_list list;

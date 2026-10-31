@@ -1,5 +1,8 @@
 #include <doctest.h>
 
+#include <cmath>
+
+#include "core/grid_snap.hpp"
 #include "core/math.hpp"
 #include "shared/color_space.h"
 
@@ -62,4 +65,37 @@ TEST_CASE("sRGB conversion matches the standard and round-trips")
     // Alpha is coverage and passes through untouched.
     const float4 tint = srgb_to_linear(float4{0.5f, 0.5f, 0.5f, 0.25f});
     CHECK(tint.w == 0.25f);
+}
+
+TEST_CASE("a snapped resize grows both sides evenly and keeps the centre")
+{
+    // The +X handle of a box on [0, 16] dragged out, frame after frame, the
+    // way the gizmo feeds it: the centre comes from last frame's result.
+    constexpr float STEP     = 8.0f;
+    float3          pos      = {0.0f, 0.0f, 0.0f};
+    float3          size     = {16.0f, 8.0f, 8.0f};
+    const float     widths[] = {18.0f, 22.0f, 24.0f, 30.0f, 40.0f, 48.0f};
+    for (const float width : widths) {
+        const float3      centre = pos + size * 0.5f;
+        const snapped_box box =
+            snap_box_about_centre(centre, {width, size.y, size.z}, STEP);
+        pos  = box.position;
+        size = box.size;
+        CHECK(pos.x + size.x * 0.5f == 8.0f);  // never creeps sideways
+        CHECK(std::fmod(pos.x, STEP) == 0.0f);
+        CHECK(std::fmod(size.x, STEP) == 0.0f);
+        CHECK(pos.y == 0.0f);  // untouched axes stay put
+        CHECK(size.y == 8.0f);
+    }
+    CHECK(size.x == 48.0f);
+}
+
+TEST_CASE("a snapped resize never shrinks a box below one grid step")
+{
+    const snapped_box box =
+        snap_box_about_centre({8.0f, 4.0f, 4.0f}, {1.0f, 1.0f, 8.0f}, 8.0f);
+    CHECK(box.size.x == 8.0f);
+    CHECK(box.size.y == 8.0f);
+    CHECK(box.size.z == 8.0f);
+    CHECK(box.position.y == 0.0f);
 }

@@ -2,18 +2,27 @@
 
 #include <SDL3/SDL.h>
 
-#include "input/input.hpp"
+#include "input/device_state.hpp"
 
-namespace lumi {
+namespace lumi::input {
 
-// The SDL half of input: turns window events and keyboard state into
-// input_state. Kept out of input/ so the simulation, which reads input_state,
-// never needs SDL.
+// The SDL half of input: window events, keyboard, mouse and gamepads into
+// device_state and raw_event_queue. Knows nothing of actions or bindings
+// (input/ resolves those), so everything past this file is tested headless.
+// Reports raw values: dead zones and scales belong to bindings.
 
-// Records the edge-triggered presses and mouse motion carried by `event`.
-void input_handle_event(input_state& input, const SDL_Event& event);
+// Starts a frame: zeroes the mouse deltas and the close request, and clears
+// the event queue.
+void input_begin_device_frame(device_state& devices, raw_event_queue& events);
 
-// Samples the held keys (movement, jump, free-camera flying) once per frame.
-void input_update_keyboard_state(input_state& input);
+// Records the transition `event` carries, if any. Focus loss and a pad
+// disconnecting release everything they held (with up events), so no key
+// stays stuck down. Opens gamepads as they connect.
+void input_collect_event(device_state& devices, raw_event_queue& events,
+                         const SDL_Event& event);
 
-}  // namespace lumi
+// Samples what is held: keyboard, modifiers, mouse buttons, pad buttons and
+// axes. Once per frame, after the events.
+void input_sample_devices(device_state& devices);
+
+}  // namespace lumi::input

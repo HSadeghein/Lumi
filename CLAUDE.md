@@ -64,7 +64,7 @@ Each directory is a CMake library and may only use the layers listed for it.
 
 | Dir | Target | May use | Holds |
 |---|---|---|---|
-| `core/` `shared/` `input/` | lumi_core | - | math, handles, enums, CPU/GPU shared structs, `input_state` |
+| `core/` `shared/` `input/` | lumi_core | - | math, handles, enums, CPU/GPU shared structs, action-based input (`docs/input.md`) |
 | `assets/` | lumi_assets | core | CPU-side asset pools (textures, meshes, ...) |
 | `sim/` | lumi_sim | core, EnTT, `render/render_list.hpp` | components, systems, schedule, render-list extraction. **No SDL.** |
 | `render/` `platform/` | lumi_render | core, assets, SDL, Vulkan | GPU owners, renderer, ImGui overlay, SDL input/paths; `vk_*.cpp` + `vk_internal.hpp` are the Vulkan backend |
@@ -81,7 +81,8 @@ Create, View), a **Hierarchy** of every entity grouped by prefab or kind
 (`entity_inspector`), and the **Prefabs** palette (`prefab_browser`): drag a
 prefab into the scene to place it, an entity onto the palette to make a
 prefab. **F3** shows or hides them. Keys: T move / R resize gizmo, G grid
-snap, Del, Ctrl+D/C/V, Ctrl+Z/Y (undo is whole-world snapshots, noticed by
+snap, Del, Ctrl+D/C/V, Ctrl+Z/Y (held, they repeat ever faster:
+`core/key_repeat.hpp`; undo is whole-world snapshots, noticed by
 `hash_world` - nothing has to report its edits; `sim/edit_history.hpp`),
 Ctrl+S saves a scene file (`sim/scene_io.hpp`, `assets/scenes/`), Esc
 deselects before it quits, and quitting with unsaved edits asks first.
@@ -127,7 +128,7 @@ Every type is exactly one of these kinds. The kind decides how it is written.
 | Kind | Form | Rules |
 |---|---|---|
 | Component | aggregate `struct` in `sim/components.hpp` | default member initializers, no methods, no pointers/strings/containers, listed in `LUMI_COMPONENT_LIST` (the build static_asserts it is trivially copyable) |
-| Data packet | aggregate `struct` | values passed between layers, no ownership: `render_list`, `input_state`, `frame_config`, `app_options` |
+| Data packet | aggregate `struct` | values passed between layers, no ownership: `render_list`, `action_frame`, `frame_config`, `app_options` |
 | GPU-shared block | `struct` in `src/shared/*.h` | compiled by C++ *and* HLSL; only float/uint vector members, 16-byte rows; add it to `tests/test_shared_layout.cpp` |
 | Enum + table | `enum class x : uint32_t`, `X_COUNT`, `X_NAMES[]` | a header comment lists every file a new value touches (see `core/light_type.hpp`) |
 | Handle | `handle<TAG>` from `core/handles.hpp` | strong type, `.index` into a fixed pool, `.valid()`; never a bare `uint32_t` |
@@ -191,7 +192,9 @@ class gbuffer {
   Never `kCamelCase`.
 - `m_` prefix for private members of classes; public struct fields have none.
 - `g_` prefix for the rare mutable global. Everything lives in `namespace lumi`
-  except `app`.
+  except `app`, and input (`src/input/` plus `platform/sdl_input`), which is in
+  `lumi::input` so `binding_set`, `action_frame` and friends cannot clash with
+  the Vulkan backend's bindings. Code outside it writes `input::action_frame`.
 - Comments explain *why* and what a reader can't see; match the existing
   density. Every type and public function gets one.
 
@@ -260,5 +263,12 @@ class gbuffer {
   fragment stage reads every vertex output, never bit-cast a small integer
   into a float (denormals may be flushed to zero), and sample depth textures
   rather than `Load()` them.
+- Input is actions, not keys (`docs/input.md`): `assets/input/default.bindings`
+  maps controls to actions per context (`[app]`, `[free_camera]`,
+  `[gameplay]`), a player override goes in `input.bindings` in SDL's pref
+  dir. The sim sees only one `action_frame` per step (`step.actions`), which
+  is also what `--record` saves; app actions (`app::m_app_actions`) drive the
+  camera and tools and are never recorded. A missing default bindings file
+  fails startup (exit code 1).
 - Logs go to stderr; `--bench` JSON goes to stdout.
 - Toolchain and dependency notes: `good-to-know.txt`.

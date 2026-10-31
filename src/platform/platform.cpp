@@ -78,6 +78,25 @@ std::string get_particle_dir()
 #endif
 }
 
+std::string get_input_dir()
+{
+#ifdef LUMI_INPUT_SOURCE_DIR
+    return resolve_shader_dir(LUMI_INPUT_SOURCE_DIR, get_base_path() + "input");
+#else
+    return get_base_path() + "input";
+#endif
+}
+
+std::string get_user_bindings_path()
+{
+    char* pref = SDL_GetPrefPath("lumi", "TestSDL");
+    if (!pref)
+        return {};
+    std::string path = std::string(pref) + "input.bindings";
+    SDL_free(pref);
+    return path;
+}
+
 std::string get_shader_cache_dir()
 {
     return get_base_path() + "shader_cache";

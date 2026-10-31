@@ -32,10 +32,10 @@ std::span<const system_entry> sim_schedule()
     return SIM_SCHEDULE;
 }
 
-void simulate(world& w, const input_state& input, float delta_seconds,
+void simulate(world& w, const input::action_frame& actions, float delta_seconds,
               sim_timings* timings)
 {
-    const step_context step{input, delta_seconds};
+    const step_context step{actions, delta_seconds};
 
     if (!timings) {
         for (const system_entry& system : SIM_SCHEDULE)

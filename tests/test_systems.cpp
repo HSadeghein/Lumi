@@ -27,8 +27,7 @@ TEST_CASE("a jump peaks near jump_speed^2 / (2 * gravity)")
     test::run_steps(w, 2);  // settle onto the floor
     REQUIRE(w.registry.get<kinematic>(player).grounded);
 
-    input_state jump{};
-    jump.jump_pressed = true;
+    const input::action_frame jump = test::jumping();
     simulate(w, jump, test::STEP);
 
     float apex = 0.0f;
@@ -51,8 +50,7 @@ TEST_CASE("jump is ignored while airborne")
     world              w;
     const entt::entity player = test::make_level(w, {120.0f, 300.0f, -12.0f});
 
-    input_state jump{};
-    jump.jump_pressed = true;
+    const input::action_frame jump = test::jumping();
     simulate(w, jump, test::STEP);
 
     CHECK(w.registry.get<velocity>(player).linear.y < 0.0f);
@@ -63,8 +61,7 @@ TEST_CASE("movement input sets horizontal speed")
     world              w;
     const entt::entity player = test::make_level(w, {120.0f, 0.0f, -12.0f});
 
-    input_state right{};
-    right.move_right = true;
+    const input::action_frame right = test::moving(1.0f);
     test::run_steps(w, 60, right);
 
     const float speed = w.registry.get<player_movement>(player).move_speed;
@@ -77,14 +74,12 @@ TEST_CASE("the player is kept inside the level's horizontal bounds")
     world              w;
     const entt::entity player = test::make_level(w, {5.0f, 0.0f, -12.0f});
 
-    input_state left{};
-    left.move_left = true;
+    const input::action_frame left = test::moving(-1.0f);
     test::run_steps(w, 30, left);
     CHECK(w.registry.get<transform>(player).position.x == 0.0f);
 
     w.registry.get<transform>(player).position.x = 2390.0f;
-    input_state right{};
-    right.move_right = true;
+    const input::action_frame right              = test::moving(1.0f);
     test::run_steps(w, 30, right);
     CHECK(w.registry.get<transform>(player).position.x ==
           2400.0f - test::PLAYER_SIZE.x);
@@ -97,8 +92,7 @@ TEST_CASE("a solid ledge blocks horizontal movement")
     // Taller than a jump, directly to the player's right.
     spawn_box(w, {200.0f, 0.0f, -12.0f}, {50.0f, 200.0f, 48.0f}, {1, 1, 1, 1});
 
-    input_state right{};
-    right.move_right = true;
+    const input::action_frame right = test::moving(1.0f);
     test::run_steps(w, 120, right);
 
     CHECK(w.registry.get<transform>(player).position.x ==

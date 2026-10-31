@@ -7,6 +7,7 @@
 
 #include <entt/entity/registry.hpp>
 
+#include "core/key_repeat.hpp"
 #include "editor/entity_inspector.hpp"
 #include "editor/scene_command.hpp"
 #include "editor/scene_hierarchy.hpp"
@@ -27,7 +28,8 @@ namespace lumi {
 //   - the Hierarchy window lists every entity, the Inspector edits the
 //     selected one;
 //   - Del deletes, Ctrl+D duplicates, Ctrl+C / Ctrl+V copy and paste,
-//     Ctrl+Z / Ctrl+Y undo and redo, Esc deselects, double-click frames;
+//     Ctrl+Z / Ctrl+Y undo and redo (held, they repeat ever faster),
+//     Esc deselects, double-click frames;
 //   - Ctrl+S saves the level as a scene file (assets/scenes), Ctrl+Shift+S
 //     under a new name, Ctrl+N starts an empty one, File > Open loads one.
 // F3 shows or hides the editor windows and the menu bar (shown in Edit,
@@ -135,6 +137,9 @@ class scene_editor {
     gizmo_tool   m_tool            = gizmo_tool::move;
     bool         m_snap            = false;
     float        m_snap_step       = 8.0f;
+    // Held Ctrl+Z / Ctrl+Y step through the history, slowly and then fast.
+    key_repeat m_undo_repeat{};
+    key_repeat m_redo_repeat{};
 
     // Ctrl+C keeps the entity as a prefab, so it pastes even once deleted.
     prefab m_clipboard{};

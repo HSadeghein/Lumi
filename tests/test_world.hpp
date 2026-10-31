@@ -2,7 +2,7 @@
 
 #include <entt/entity/registry.hpp>
 
-#include "input/input.hpp"
+#include "input/action_frame.hpp"
 #include "sim/schedule.hpp"
 #include "sim/world.hpp"
 
@@ -27,10 +27,28 @@ inline entt::entity make_level(lumi::world&        w,
 }
 
 inline void run_steps(lumi::world& w, int steps,
-                      const lumi::input_state& input = {})
+                      const lumi::input::action_frame& actions = {})
 {
     for (int i = 0; i < steps; ++i)
-        lumi::simulate(w, input, STEP);
+        lumi::simulate(w, actions, STEP);
+}
+
+// What a step sees while the player holds left (-1) or right (+1).
+inline lumi::input::action_frame moving(float move_x)
+{
+    lumi::input::action_frame frame;
+    frame.axes[(uint32_t)lumi::input::game_axis::move_x] =
+        lumi::input::quantize_axis(move_x);
+    return frame;
+}
+
+// The step a jump was pressed on.
+inline lumi::input::action_frame jumping()
+{
+    lumi::input::action_frame frame;
+    frame.held    = lumi::input::action_bit(lumi::input::game_action::jump);
+    frame.pressed = lumi::input::action_bit(lumi::input::game_action::jump);
+    return frame;
 }
 
 }  // namespace test

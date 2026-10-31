@@ -89,13 +89,10 @@ void snapshot_previous_system(world& w, const step_context& /*step*/)
 
 void player_control_system(world& w, const step_context& step)
 {
-    const input_state& input = step.input;
-
-    float move_axis = 0.0f;
-    if (input.move_left)
-        move_axis -= 1.0f;
-    if (input.move_right)
-        move_axis += 1.0f;
+    const float move_axis =
+        input::action_axis(step.actions, input::game_axis::move_x);
+    const bool jump =
+        input::action_pressed(step.actions, input::game_action::jump);
 
     auto view = w.registry.view<player_movement, velocity, kinematic>();
     for (auto [entity, movement, vel, state] : view.each()) {
@@ -104,7 +101,7 @@ void player_control_system(world& w, const step_context& step)
         // the simulation had components.
         vel.linear.x = move_axis * movement.move_speed;
 
-        if (input.jump_pressed && state.grounded) {
+        if (jump && state.grounded) {
             vel.linear.y   = movement.jump_speed;
             state.grounded = false;
         }

@@ -6,53 +6,56 @@ automated check (or an AI agent) exercises gameplay end to end:
     python scripts/make_input_recording.py out.lumiinput "right:60 jump right:30 none:60"
     TestSDL --replay out.lumiinput --frames 150 --fixed-frame --hidden --screenshot out.png
 
-Each token is `action[+action...][:steps]` (steps defaults to 1). Actions are
-input_state fields without the prefix: left, right, jump (a press, seen on
-the first step of its token only), hold (jump held), none.
+Each token is `word[+word...][:steps]` (steps defaults to 1). Words: left,
+right (move_x at -1 / +1), jump (a press, seen on the first step of its token
+only), hold (jump held), in, out (lane_in / lane_out pressed, like jump),
+none.
 
-The byte layout must match `input_state` in src/input/input.hpp and the header
-in src/input/input_recording.cpp; keep FIELDS in input_state's order.
+The file stores action and axis names (src/input/input_recording.hpp), and
+the game maps them by name, so this script does not have to track the order
+of the enums in src/input/action.hpp - only the names it uses.
 """
 
 import struct
 import sys
 
-# input_state's fields, in declaration order: 12 bools, 2 floats (mouse
-# delta), 3 bools (mouse_look_held, fly_fast, pause_toggled), 1 byte of tail
-# padding.
-FIELDS = [
-    "quit_requested", "move_left", "move_right", "jump_pressed", "jump_held",
-    "escape_pressed", "reload_shaders_pressed", "free_camera_toggled",
-    "fly_forward", "fly_backward", "fly_up", "fly_down",
-]
-STEP_FORMAT = "<" + "?" * len(FIELDS) + "ff???x"
-STEP_SIZE = struct.calcsize(STEP_FORMAT)  # 24, matching sizeof(input_state)
+ACTIONS = ["jump", "lane_in", "lane_out"]
+AXES = ["move_x"]
+AXIS_UNIT = 32767
 
-ACTIONS = {
-    "left": "move_left",
-    "right": "move_right",
-    "hold": "jump_held",
-    "none": None,
-    "jump": "jump_pressed",
+# word -> (action pressed on the token's first step, action held, move_x)
+WORDS = {
+    "left": (None, None, -AXIS_UNIT),
+    "right": (None, None, AXIS_UNIT),
+    "jump": ("jump", None, 0),
+    "hold": (None, "jump", 0),
+    "in": ("lane_in", None, 0),
+    "out": ("lane_out", None, 0),
+    "none": (None, None, 0),
 }
 
 
+def bit(name):
+    return 1 << ACTIONS.index(name)
+
+
 def parse(script):
-    steps = []
+    steps = []  # (held, pressed, move_x)
     for token in script.split():
-        actions, _, count = token.partition(":")
+        words, _, count = token.partition(":")
         count = int(count) if count else 1
         for i in range(count):
-            state = dict.fromkeys(FIELDS, False)
-            for action in actions.split("+"):
-                field = ACTIONS[action]
-                if field == "jump_pressed":
-                    if i == 0:
-                        state[field] = True
-                        state["jump_held"] = True
-                elif field:
-                    state[field] = True
-            steps.append(state)
+            held = pressed = 0
+            move_x = 0
+            for word in words.split("+"):
+                press, hold, axis = WORDS[word]
+                if press and i == 0:
+                    pressed |= bit(press)
+                    held |= bit(press)
+                if hold:
+                    held |= bit(hold)
+                move_x = max(-AXIS_UNIT, min(AXIS_UNIT, move_x + axis))
+            steps.append((held, pressed, move_x))
     return steps
 
 
@@ -62,11 +65,16 @@ def main():
         return 64
     steps = parse(sys.argv[2])
     with open(sys.argv[1], "wb") as out:
-        out.write(b"LUMIINPT")
-        out.write(struct.pack("<III", 1, STEP_SIZE, len(steps)))
-        for state in steps:
-            out.write(struct.pack(STEP_FORMAT, *(state[f] for f in FIELDS),
-                                  0.0, 0.0, False, False, False))
+        out.write(b"LUMIACTN")
+        out.write(struct.pack("<III", 1, len(ACTIONS), len(AXES)))
+        for name in ACTIONS + AXES:
+            out.write(name.encode() + b"\0")
+        out.write(struct.pack("<I", len(steps)))
+        previous_held = 0
+        for held, pressed, move_x in steps:
+            released = previous_held & ~held
+            out.write(struct.pack("<IIIh", held, pressed, released, move_x))
+            previous_held = held
     print(f"wrote {len(steps)} steps to {sys.argv[1]}")
     return 0
 

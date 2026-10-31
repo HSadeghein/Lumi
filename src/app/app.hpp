@@ -11,7 +11,9 @@
 #include "editor/prefab_browser.hpp"
 #include "editor/profiler_panel.hpp"
 #include "editor/scene_editor.hpp"
-#include "input/input.hpp"
+#include "input/action_tracker.hpp"
+#include "input/bindings.hpp"
+#include "input/device_state.hpp"
 #include "render/imgui_overlay.hpp"
 #include "render/render_list.hpp"
 #include "render/render_resources.hpp"
@@ -40,10 +42,12 @@ class app {
     app(const app_options& options, lumi::vulkan_backend&& backend,
         lumi::imgui_overlay&& overlay, lumi::assets&& asset_store,
         lumi::render_resources&& resources, lumi::renderer&& renderer,
-        lumi::world&& world, const std::filesystem::path& scene_path);
+        lumi::world&& world, const std::filesystem::path& scene_path,
+        const lumi::input::binding_set& bindings);
 
-    // Reads this frame's window events and keyboard state into m_input and
-    // handles the app-level keys: quit, shader reload, free camera.
+    // Reads this frame's events and device state, resolves them into actions
+    // for the active contexts, and handles the app actions: shader reload,
+    // free camera. Game actions wait in m_tracker for the steps.
     void pump_events();
     // The F1 tools window: one tab per group of panels.
     void draw_tools(lumi::camera& cam);
@@ -87,8 +91,16 @@ class app {
     // m_world.particle_emissions; see sync_particle_emissions.
     uint32_t m_synced_particle_effects = UINT32_MAX;
 
-    lumi::input_state m_input{};
-    bool              m_running = true;
+    // Input (docs/input.md): the bindings loaded at startup, the hardware as
+    // of this frame, and what it resolved to. The game half waits in
+    // m_tracker until a step takes it.
+    lumi::input::binding_set     m_bindings;
+    lumi::input::device_state    m_devices;
+    lumi::input::raw_event_queue m_events;
+    lumi::input::action_tracker  m_tracker;
+    lumi::input::app_actions     m_app_actions;
+
+    bool m_running = true;
     // The window's close button or Esc this frame: quitting, unless the
     // editor uses the key or asks about unsaved changes first.
     bool m_quit_asked = false;

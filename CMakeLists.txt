@@ -130,7 +130,9 @@ target_link_libraries(ImGui PUBLIC SDL3::SDL3-static Vulkan::Headers)
 # runs as a ctest), because all targets share the src/ include root.
 # -----------------------------------------------------------------------------
 add_library(lumi_core STATIC
-    src/input/input.cpp
+    src/input/input_source.cpp
+    src/input/bindings.cpp
+    src/input/action_tracker.cpp
     src/input/input_recording.cpp
     src/core/shadow_cascades.cpp
     src/core/particle_effect.cpp
@@ -226,7 +228,8 @@ target_compile_definitions(lumi_render PRIVATE
     LUMI_SHADER_INCLUDE_SOURCE_DIR="${CMAKE_SOURCE_DIR}/src/shared"
     LUMI_PREFAB_SOURCE_DIR="${CMAKE_SOURCE_DIR}/assets/prefabs"
     LUMI_PARTICLE_SOURCE_DIR="${CMAKE_SOURCE_DIR}/assets/particles"
-    LUMI_SCENE_SOURCE_DIR="${CMAKE_SOURCE_DIR}/assets/scenes")
+    LUMI_SCENE_SOURCE_DIR="${CMAKE_SOURCE_DIR}/assets/scenes"
+    LUMI_INPUT_SOURCE_DIR="${CMAKE_SOURCE_DIR}/assets/input")
 target_link_libraries(lumi_render PUBLIC lumi_core lumi_assets SDL3::SDL3-static
                                          Vulkan::Headers ImGui
                                   PRIVATE Vulkan::dxc_lib)
@@ -295,6 +298,8 @@ add_executable(lumi_tests
     tests/test_particles.cpp
     tests/test_smoke.cpp
     tests/test_gpu_core.cpp
+    tests/test_input.cpp
+    tests/test_key_repeat.cpp
 )
 target_include_directories(lumi_tests PRIVATE ${doctest_SOURCE_DIR}/doctest tests)
 # Include the real <tuple>/<string> instead of doctest forward-declaring std
@@ -304,7 +309,8 @@ target_compile_definitions(lumi_tests PRIVATE DOCTEST_CONFIG_USE_STD_HEADERS
     # so they cannot go stale.
     LUMI_PREFAB_SOURCE_DIR="${CMAKE_SOURCE_DIR}/assets/prefabs"
     LUMI_PARTICLE_SOURCE_DIR="${CMAKE_SOURCE_DIR}/assets/particles"
-    LUMI_SCENE_SOURCE_DIR="${CMAKE_SOURCE_DIR}/assets/scenes")
+    LUMI_SCENE_SOURCE_DIR="${CMAKE_SOURCE_DIR}/assets/scenes"
+    LUMI_INPUT_SOURCE_DIR="${CMAKE_SOURCE_DIR}/assets/input")
 target_link_libraries(lumi_tests PRIVATE lumi_sim lumi_assets)
 add_test(NAME lumi_tests COMMAND lumi_tests)
 
@@ -364,6 +370,15 @@ add_custom_command(TARGET TestSDL POST_BUILD
         "${CMAKE_SOURCE_DIR}/assets/particles"
         "$<TARGET_FILE_DIR:TestSDL>/particles"
     COMMENT "Staging assets/particles next to TestSDL.exe"
+    VERBATIM
+)
+
+# Input bindings, likewise; see get_input_dir.
+add_custom_command(TARGET TestSDL POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_SOURCE_DIR}/assets/input"
+        "$<TARGET_FILE_DIR:TestSDL>/input"
+    COMMENT "Staging assets/input next to TestSDL.exe"
     VERBATIM
 )
 

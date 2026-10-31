@@ -702,7 +702,8 @@ std::optional<vulkan_backend> vulkan_backend::create(
     SDL_SetLogOutputFunction(log_message_once, nullptr);
 
     vulkan_backend backend;
-    if (!SDL_Init(SDL_INIT_VIDEO)) {
+    // Gamepads too: platform/sdl_input opens them as they connect.
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         SDL_Log("SDL_Init failed: %s", SDL_GetError());
         return std::nullopt;
     }

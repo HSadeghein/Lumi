@@ -5,15 +5,15 @@
 #include <cstdint>
 #include <span>
 
-#include "input/input.hpp"
+#include "input/action_frame.hpp"
 #include "sim/world.hpp"
 
 namespace lumi {
 
 // What every system is given for one fixed step, besides the world.
 struct step_context {
-    const input_state& input;
-    float              delta_seconds;
+    const input::action_frame& actions;
+    float                      delta_seconds;
 };
 
 // Every system has this signature, so the schedule can be a plain table and
@@ -45,7 +45,7 @@ struct sim_timings {
 // the deferred entity destruction queued during it (see queue_destroy).
 // Systems never create or destroy the entities a view is iterating; anything
 // structural goes through the queue and happens here, once, at the end.
-void simulate(world& w, const input_state& input, float delta_seconds,
+void simulate(world& w, const input::action_frame& actions, float delta_seconds,
               sim_timings* timings = nullptr);
 
 }  // namespace lumi

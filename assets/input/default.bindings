@@ -1,0 +1,39 @@
+# The shipped input bindings (docs/input.md). Each [section] is an input
+# context; each line binds an action (or axis) of that context to controls:
+#
+#   action = [+|-]device:control[*gain] [options], ...
+#
+#   devices   key:<name>   mouse:left|middle|right|x1|x2|x|y|wheel_x|wheel_y
+#             pad:south|east|west|north|start|back|dpad_up|...|leftx|lefty|...
+#   sign      on an axis, what a held key adds: -key:A, +key:D
+#   options   ctrl alt shift gui (required modifiers), dead_zone=, press_at=,
+#             release_at=
+#
+# Contexts in priority order: a context consumes the controls it binds for the
+# ones below it. A player override goes in input.bindings in the pref dir;
+# each action it names replaces that action's lines here.
+
+[app]
+# quit has no key: closing the window raises it.
+back               = key:Escape
+pause              = key:Space, pad:start
+reload_shaders     = key:Y
+toggle_free_camera = key:F
+
+[free_camera]
+fly_forward  = key:W
+fly_backward = key:S
+fly_left     = key:A
+fly_right    = key:D
+fly_up       = key:E
+fly_down     = key:Q
+fly_fast     = key:LShift, key:RShift
+mouse_look   = mouse:right
+look_x       = mouse:x
+look_y       = mouse:y
+
+[gameplay]
+move_x   = -key:A, +key:D, -key:Left, +key:Right, pad:leftx dead_zone=0.2
+jump     = key:W, key:Up, pad:south
+lane_in  = key:S, key:Down, pad:dpad_down, pad:lefty press_at=0.6
+lane_out = pad:dpad_up, -pad:lefty press_at=0.6

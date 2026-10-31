@@ -1050,8 +1050,9 @@ bool renderer::reload_shaders(vulkan_backend& backend)
 }
 
 void renderer::begin_frame(vulkan_backend& backend, imgui_overlay& overlay,
-                           const camera_focus& focus, const input_state& input,
-                           float delta_seconds)
+                           const camera_focus&       focus,
+                           const input::app_actions& actions,
+                           float                     delta_seconds)
 {
     overlay.new_frame();
 
@@ -1059,7 +1060,7 @@ void renderer::begin_frame(vulkan_backend& backend, imgui_overlay& overlay,
     // draw() acquires it; the two match outside the frame a resize lands in.
     int window_width = 0, window_height = 0;
     backend.get_window_size_in_pixels(&window_width, &window_height);
-    camera_update(m_camera, focus, input, delta_seconds,
+    camera_update(m_camera, focus, actions, delta_seconds,
                   static_cast<float>(window_width),
                   static_cast<float>(window_height));
 }

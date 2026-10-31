@@ -9,7 +9,7 @@
 #include "core/math.hpp"
 #include "core/profiler.hpp"
 #include "core/shadow_cascades.hpp"
-#include "input/input.hpp"
+#include "input/action_tracker.hpp"
 #include "render/camera.hpp"
 #include "render/frame_state.hpp"
 #include "render/gbuffer.hpp"
@@ -98,8 +98,8 @@ class renderer {
     // editor's gizmos, which need ImGui running and this frame's camera.
     //
     void begin_frame(vulkan_backend& backend, imgui_overlay& overlay,
-                     const camera_focus& focus, const input_state& input,
-                     float delta_seconds);
+                     const camera_focus&       focus,
+                     const input::app_actions& actions, float delta_seconds);
 
     // Renders the frame begin_frame() started, from `list`: uploads the
     // boxes, mesh draws, sprites and lights it carries, draws every caster

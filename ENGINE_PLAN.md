@@ -104,7 +104,9 @@ running. There is never a "big rewrite" branch.
 - [ ] `lane` component `{current, target, t}` and a `lane_switch_system` with
       a visual lerp between z positions.
 - [ ] Lane filter in collision: entities only collide on the same lane.
-- [ ] Lane input in `input_state` (+ recording format version bump).
+- [x] Action-based input (`docs/input.md`): bindings file, contexts, named
+      recordings, so lane actions need no format bump.
+- [ ] Lane input: `lane_in` / `lane_out` are bound; a system reads them.
 
 ### Phase 3 - Collision
 

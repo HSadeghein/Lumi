@@ -11,6 +11,7 @@
 // ImGuizmo expects imgui.h to be included first.
 #include <ImGuizmo.h>
 
+#include "core/grid_snap.hpp"
 #include "editor/component_widgets.hpp"
 #include "sim/components.hpp"
 #include "sim/scene_io.hpp"
@@ -226,17 +227,6 @@ void draw_box(const camera& cam, const ImVec2& display, const float3& position,
                 list->AddLine(screen[i], screen[i | bit], color, 1.5f);
 }
 
-float snap_value(float value, float step)
-{
-    return std::round(value / step) * step;
-}
-
-float3 snap_point(const float3& p, float step)
-{
-    return {snap_value(p.x, step), snap_value(p.y, step),
-            snap_value(p.z, step)};
-}
-
 float column_length(const float* m, int column)
 {
     const float* c = m + column * 4;
@@ -278,20 +268,23 @@ void draw_gizmo(const camera& cam, bool enabled, bool resize, float snap_step,
         return;
 
     if (resize) {
-        float3 size{column_length(model.m, 0), column_length(model.m, 1),
-                    column_length(model.m, 2)};
-        if (snap_step > 0.0f)
-            size = snap_point(size, snap_step);
-        const float least = snap_step > 0.0f ? snap_step : 1.0f;
-        size              = {std::max(size.x, least), std::max(size.y, least),
-                             std::max(size.z, least)};
-        t.size            = size;
-        t.position        = centre - size * 0.5f;
+        const float3 size{column_length(model.m, 0), column_length(model.m, 1),
+                          column_length(model.m, 2)};
+        if (snap_step > 0.0f) {
+            const snapped_box box =
+                snap_box_about_centre(centre, size, snap_step);
+            t.position = box.position;
+            t.size     = box.size;
+        } else {
+            t.size     = {std::max(size.x, 1.0f), std::max(size.y, 1.0f),
+                          std::max(size.z, 1.0f)};
+            t.position = centre - t.size * 0.5f;
+        }
     } else {
         t.position += float3{model.m[12], model.m[13], model.m[14]} - centre;
+        if (snap_step > 0.0f)
+            t.position = snap_point(t.position, snap_step);
     }
-    if (snap_step > 0.0f)
-        t.position = snap_point(t.position, snap_step);
     if (previous)
         previous->position = t.position;
 }
@@ -802,9 +795,28 @@ void scene_editor::draw_menu_bar(world& w, camera& cam,
 scene_command scene_editor::read_shortcuts(world&                    w,
                                            const prefab_asset_names& names)
 {
-    if (ImGui::GetIO().WantTextInput ||
+    const ImGuiIO& io = ImGui::GetIO();
+    const bool     blocked =
+        io.WantTextInput ||
         ImGui::IsPopupOpen(
-            "", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+            "", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+
+    // Undo and redo repeat while held, so they read the chord's down state
+    // every frame rather than its press; anything that blocks them restarts
+    // the repeat.
+    const bool ctrl_only  = io.KeyMods == ImGuiMod_Ctrl;
+    const bool ctrl_shift = io.KeyMods == (ImGuiMod_Ctrl | ImGuiMod_Shift);
+    const bool can_step   = m_editing && !blocked;
+    const bool undo_fired = key_repeat_update(
+        m_undo_repeat, can_step && ctrl_only && ImGui::IsKeyDown(ImGuiKey_Z),
+        io.DeltaTime);
+    const bool redo_fired = key_repeat_update(
+        m_redo_repeat,
+        can_step && ((ctrl_only && ImGui::IsKeyDown(ImGuiKey_Y)) ||
+                     (ctrl_shift && ImGui::IsKeyDown(ImGuiKey_Z))),
+        io.DeltaTime);
+
+    if (blocked)
         return scene_command::none;
 
     if (ImGui::IsKeyPressed(ImGuiKey_F3, false)) {
@@ -844,10 +856,9 @@ scene_command scene_editor::read_shortcuts(world&                    w,
         return scene_command::copy;
     if (pressed(ImGuiMod_Ctrl | ImGuiKey_V))
         return scene_command::paste;
-    if (pressed(ImGuiMod_Ctrl | ImGuiKey_Z))
+    if (undo_fired)
         return scene_command::undo;
-    if (pressed(ImGuiMod_Ctrl | ImGuiKey_Y) ||
-        pressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z))
+    if (redo_fired)
         return scene_command::redo;
     return scene_command::none;
 }
@@ -1015,7 +1026,7 @@ void scene_editor::draw_dialogs(world& w, const prefab_asset_names& names)
                 {"Del", "Delete the selection"},
                 {"Ctrl+D", "Duplicate"},
                 {"Ctrl+C / Ctrl+V", "Copy / paste under the mouse"},
-                {"Ctrl+Z / Ctrl+Y", "Undo / redo"},
+                {"Ctrl+Z / Ctrl+Y", "Undo / redo (hold to repeat)"},
                 {"Ctrl+S / Ctrl+Shift+S", "Save scene / save as"},
                 {"Ctrl+N", "New scene"},
                 {"Esc", "Deselect, else quit"},
@@ -1095,9 +1106,12 @@ void scene_editor::draw(world& w, camera& cam, const prefab_asset_names& names,
         run(w, cam, command);
 
     // Everything above may have edited the world; so may any other panel
-    // this frame. Recorded once nothing is held mid-drag.
+    // this frame. Recorded once nothing is held mid-drag. IsUsingAny, not
+    // IsUsing: the latter only answers for the gizmo ID on ImGuizmo's stack,
+    // which is popped by now, so every frame of a drag became its own step.
     if (m_editing)
-        m_history.track(w, !ImGui::IsAnyItemActive() && !ImGuizmo::IsUsing());
+        m_history.track(w,
+                        !ImGui::IsAnyItemActive() && !ImGuizmo::IsUsingAny());
 }
 
 }  // namespace lumi

@@ -1,6 +1,6 @@
 // Enforces the engine's main performance rule: once a level is loaded and the
 // first frames have sized every buffer, a simulation step and a render-list
-// extraction allocate nothing. A failure here means something in the hot path
+// extraction allocate nothing, and neither does resolving that frame's input. A failure here means something in the hot path
 // started growing a container or creating temporaries on the heap; find it
 // rather than loosening the test.
 #include <doctest.h>
@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <new>
 
+#include "input/action_tracker.hpp"
 #include "sim/extract_render_list.hpp"
 #include "test_world.hpp"
 
@@ -56,6 +57,29 @@ void queue_smoke(lumi::world& w, int frame)
     }
 }
 
+// One frame of input: D held throughout, W tapped every 90 frames, resolved
+// and sliced into a step the way app::run does.
+lumi::input::action_frame input_frame(lumi::input::action_tracker&    tracker,
+                                      const lumi::input::binding_set& bindings,
+                                      lumi::input::device_state&      devices,
+                                      int                             frame)
+{
+    lumi::input::raw_event_queue events;
+    lumi::input::set_key(devices, lumi::input::key::D, true);
+    const bool jump = frame % 90 == 0;
+    lumi::input::set_key(devices, lumi::input::key::W, jump);
+    if (jump)
+        lumi::input::push_event(
+            events, {{lumi::input::input_device::keyboard, lumi::input::key::W},
+                     true,
+                     0});
+    (void)lumi::input::input_resolve_frame(
+        tracker, bindings, devices, events,
+        lumi::input::context_bit(lumi::input::input_context::app) |
+            lumi::input::context_bit(lumi::input::input_context::gameplay));
+    return lumi::input::input_take_step(tracker);
+}
+
 }  // namespace
 
 TEST_CASE("simulate and extract do not allocate after warm-up")
@@ -73,14 +97,19 @@ TEST_CASE("simulate and extract do not allocate after warm-up")
         lumi::spawn_box(w, {300.0f + i * 200.0f, 0.0f, -12.0f},
                         {100.0f, 50.0f, 48.0f}, {1, 1, 1, 1});
 
-    lumi::render_list list;
-    lumi::input_state input{};
-    input.move_right = true;
+    lumi::render_list           list;
+    lumi::input::binding_set    bindings;
+    lumi::input::action_tracker tracker;
+    lumi::input::device_state   devices;
+    REQUIRE(lumi::input::load_bindings_file(
+        LUMI_INPUT_SOURCE_DIR "/default.bindings", bindings));
 
     // Warm-up: the first steps size the collision scratch, the render list
     // and EnTT's view caches.
     for (int i = 0; i < 10; ++i) {
-        lumi::simulate(w, input, test::STEP);
+        const lumi::input::action_frame actions =
+            input_frame(tracker, bindings, devices, i);
+        lumi::simulate(w, actions, test::STEP);
         lumi::extract_render_list(w.registry, w.bounds, w.environment, 0.5f,
                                   list);
         lumi::extract_particles(w, 0.5f, list);
@@ -93,8 +122,9 @@ TEST_CASE("simulate and extract do not allocate after warm-up")
     g_allocations = 0;
     g_counting    = true;
     for (int i = 0; i < 600; ++i) {
-        input.jump_pressed = (i % 90) == 0;
-        lumi::simulate(w, input, test::STEP);
+        const lumi::input::action_frame actions =
+            input_frame(tracker, bindings, devices, i);
+        lumi::simulate(w, actions, test::STEP);
         lumi::extract_render_list(w.registry, w.bounds, w.environment, 0.5f,
                                   list);
         lumi::extract_particles(w, 0.5f, list);
