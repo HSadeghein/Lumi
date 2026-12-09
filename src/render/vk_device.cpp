@@ -108,7 +108,7 @@ bool pick_features(const vk::raii::PhysicalDevice& physical,
     const check checks[] = {
         {v13.dynamicRendering == VK_TRUE, "dynamicRendering"},
         {v13.synchronization2 == VK_TRUE, "synchronization2"},
-        // DXC turns HLSL discard into demote for Vulkan 1.3 SPIR-V.
+        // Slang turns HLSL discard into demote for Vulkan 1.3 SPIR-V.
         {v13.shaderDemoteToHelperInvocation == VK_TRUE,
          "shaderDemoteToHelperInvocation"},
         {v12.timelineSemaphore == VK_TRUE, "timelineSemaphore"},

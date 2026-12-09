@@ -156,8 +156,8 @@ bool reflect_spirv(const uint32_t* words, size_t word_count,
             continue;
         const id_info& pointer = ids[var.type];
         uint32_t       type    = pointer.type;
-        // Arrays of resources: the element decides the kind (DXC flattens
-        // them with -fspv-flatten-resource-arrays anyway).
+        // Arrays of resources (the bindless heap's runtime arrays): the
+        // element decides the kind.
         while (type < bound && (ids[type].opcode == OP_TYPE_ARRAY ||
                                 ids[type].opcode == OP_TYPE_RUNTIME_ARRAY))
             type = ids[type].type;

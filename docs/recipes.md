@@ -42,7 +42,7 @@ same change. Finish every recipe with `pwsh scripts/check.ps1`.
    the point in the step where its inputs are ready.
 4. `tests/test_systems.cpp` - simulate a few steps, check the result. The
    zero-allocation test covers it automatically.
-5. `TestSDL --bench --frames 600 --fixed-frame --hidden` - its cost appears
+5. `lumi --bench --frames 600 --fixed-frame --hidden` - its cost appears
    under `system_ms_per_step`.
 
 ## Add a game action
@@ -79,7 +79,7 @@ change that breaks one fails `check.ps1`.
 
 ## Build a level in the editor
 
-Run `TestSDL` (it opens in Edit mode, F3 toggles the editor windows):
+Run `lumi` (it opens in Edit mode, F3 toggles the editor windows):
 
 1. Drag prefabs from the **Prefabs** window into the scene: each lands
    against the surface under the mouse (on the floor, against a wall), or on
@@ -90,7 +90,7 @@ Run `TestSDL` (it opens in Edit mode, F3 toggles the editor windows):
    while dragging), edit values in the **Inspector**. Ctrl+D duplicates next
    to the original, which tiles platforms; Ctrl+Z undoes anything.
 3. **Ctrl+S** saves `assets/scenes/<name>.scene`; F5 plays it, Shift+F5
-   resets. File > Open loads a scene, `TestSDL --scene <name>` starts in one.
+   resets. File > Open loads a scene, `lumi --scene <name>` starts in one.
 
 The format is at the top of `src/sim/scene_io.hpp`: each entity's components
 in full (prefab file syntax) plus its position, so editing a prefab later
@@ -145,7 +145,7 @@ The checklist lives with the enum, in `src/core/tonemap_operator.hpp`:
 3. Its curve and its case in `apply_tonemap`, in `src/shared/tonemap.h`. It
    takes exposed linear HDR and returns linear 0..1; the post pass encodes
    to sRGB afterwards. Press **Y** in game to reload.
-4. Compare: `TestSDL --frames 120 --fixed-frame --hidden --tonemap NAME
+4. Compare: `lumi --frames 120 --fixed-frame --hidden --tonemap NAME
    --exposure 2 --screenshot out.png` against `--tonemap agx`.
 
 ## Add a snap palette
@@ -188,7 +188,7 @@ listed in the tools window's Look tab, and selectable with
      `gpu_zone zone(backend, cmd_buf, "Name");` so the profiler shows it.
 3. `src/render/renderer.hpp` - `gpu_graphics_pipeline m_name_pipeline;` and
    `pipeline_shaders m_name_shaders;`.
-4. Check: `TestSDL --frames 30 --hidden --validate --screenshot out.png`
+4. Check: `lumi --frames 30 --hidden --validate --screenshot out.png`
    (exit 0, no validation errors), then `pwsh scripts/golden.ps1`.
 
 ## Profile a new pass or phase

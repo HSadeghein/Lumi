@@ -2,7 +2,7 @@
 
 C++23 engine for a 2.5D depth-lane side-scroller: a Vulkan 1.3 deferred
 G-buffer renderer on vulkan-hpp RAII + VMA (HLSL compiled to SPIR-V at runtime
-by the Vulkan SDK's DXC, cached on disk), SDL3 for the window, input and the
+by the Vulkan SDK's Slang, cached on disk), SDL3 for the window, input and the
 Vulkan surface, EnTT for entities, Dear ImGui for tools. Two goals rule every change: **fast to run** (nothing
 allocates per frame, no virtual calls on the hot path) and **fast to edit**
 (one obvious place for each kind of change, a check that proves it works).
@@ -23,12 +23,12 @@ pwsh scripts/check.ps1 -Fix      # clang-format everything, then check
 developer shell: `cmake --build build`, `ctest --test-dir build`,
 `build/lumi_tests.exe -tc="*jump*"` for one test. First-time setup of the
 prebuilt SDL deps: `pwsh scripts/build_deps.ps1` (see `good-to-know.txt`).
-Needs the Vulkan SDK (`VULKAN_SDK`; 1.4.341 here) for the headers, VMA and
-DXC.
+Needs the Vulkan SDK (`VULKAN_SDK`; 1.4.363 or newer, for Slang 2026.17) for
+the headers, VMA and Slang.
 
 ### Running the game unattended
 
-`build/TestSDL.exe` takes flags so a change can be verified without a person:
+`build/lumi.exe` takes flags so a change can be verified without a person:
 
 | Flag | Effect |
 |---|---|
@@ -52,7 +52,7 @@ DXC.
 
 Scripted input: `python scripts/make_input_recording.py jump.lumiinput
 "right:60 jump right:30"`, then `--replay jump.lumiinput`. Typical visual
-check: `TestSDL --frames 120 --fixed-frame --hidden --screenshot out.png`,
+check: `lumi --frames 120 --fixed-frame --hidden --screenshot out.png`,
 then open the PNG. Exit codes: 1 init/replay failure, 2 screenshot failed,
 3 recording not written, 4 Vulkan validation error (`--validate`), 64 bad
 command line.
@@ -69,7 +69,7 @@ Each directory is a CMake library and may only use the layers listed for it.
 | `sim/` | lumi_sim | core, EnTT, `render/render_list.hpp` | components, systems, schedule, render-list extraction. **No SDL.** |
 | `render/` `platform/` | lumi_render | core, assets, SDL, Vulkan | GPU owners, renderer, ImGui overlay, SDL input/paths; `vk_*.cpp` + `vk_internal.hpp` are the Vulkan backend |
 | `editor/` | lumi_editor | sim, render, assets, ImGui | in-game tools |
-| `app/` | TestSDL | everything | `app` class (frame loop), `demo_level.cpp` (content in code), options |
+| `app/` | lumi | everything | `app` class (frame loop), `demo_level.cpp` (content in code), options |
 | `tests/` | lumi_tests | core, assets, sim | doctest; headless, < 1 s |
 
 The renderer never sees the world. `sim/extract_render_list.cpp` turns the
@@ -183,7 +183,7 @@ class gbuffer {
   exceptions in per-frame code. Strings are for load time and logging.
 - Systems never create or destroy entities a view is iterating: use
   `queue_destroy(world, e)`; the queue is flushed at the end of each step.
-- Measure, don't guess: `TestSDL --bench --frames 600 --fixed-frame --hidden`.
+- Measure, don't guess: `lumi --bench --frames 600 --fixed-frame --hidden`.
 
 ## Naming (enforced by `.clang-tidy` and `.clang-format`)
 
@@ -208,7 +208,7 @@ class gbuffer {
 
 ## Gotchas
 
-- Shaders compile at runtime from `assets/shaders/` (DXC to SPIR-V,
+- Shaders compile at runtime from `assets/shaders/` (Slang to SPIR-V,
   `render/vk_shader_compiler.cpp`); **Y** hot-reloads them, **F** toggles the
   free camera. A shader that fails at startup makes `renderer::create` fail
   (exit code 1, error in the log). Compiled SPIR-V is cached in
@@ -240,7 +240,7 @@ class gbuffer {
 - Vulkan's clip space is y-down; `set_viewport` flips it with a negative
   height, so the matrices and shaders keep the D3D/SDL_GPU y-up convention.
   The swapchain is UNORM: `post/post.hlsl` encodes sRGB itself.
-- `src/shared/*.h` is also read by DXC: no C++-only syntax outside
+- `src/shared/*.h` is also read by Slang: no C++-only syntax outside
   `#ifdef __cplusplus`.
 - Colours authored in code or picked in the editor are sRGB; never feed them
   to a shader without the renderer's `srgb_to_linear` (see `color_space.h`).

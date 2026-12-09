@@ -28,18 +28,25 @@ loader's vkGetInstanceProcAddr from SDL. (A third_party/ built before the
 Vulkan port has SDL_VULKAN=OFF; SDL_CreateWindow then fails with "Vulkan
 support is either not configured in SDL..." - re-run the script.) The deps
 project used to build SDL_shadercross and its DirectXShaderCompiler/LLVM fork
-too, for the SDL_GPU renderer; that is gone, and extern/SDL_shadercross is no
-longer used by any build. Configuring this project stays fast because SDL3's
+too, for the SDL_GPU renderer; that is gone, along with the extern/
+submodule. Configuring this project stays fast because SDL3's
 file(GLOB ... CONFIGURE_DEPENDS) is out of the build tree.
 
 === Vulkan SDK ===
 
-The renderer needs the Vulkan SDK (VULKAN_SDK set; developed against
-1.4.341.1): vulkan-hpp (Include/vulkan/vulkan_raii.hpp), VMA
-(Include/vma/vk_mem_alloc.h), DXC (Include/dxc/dxcapi.h, Lib/dxcompiler.lib,
-Bin/dxcompiler.dll - copied next to TestSDL.exe after every build) and the
-validation layer for --validate. CMake finds it with
-find_package(Vulkan COMPONENTS dxc).
+The renderer needs the Vulkan SDK (VULKAN_SDK set; 1.4.363.0 or newer):
+vulkan-hpp (Include/vulkan/vulkan_raii.hpp), VMA (Include/vma/vk_mem_alloc.h),
+Slang (Include/slang/slang.h, Lib/slang.lib, and Bin/slang.dll,
+slang-compiler.dll and slang-glslang.dll - copied next to lumi.exe after
+every build) and the validation layer for --validate. CMake finds the SDK
+with find_package(Vulkan); FindVulkan has no Slang component, so
+CMakeLists.txt finds slang.lib next to the headers itself.
+
+  - Slang must be 2026.17 or newer (SDK 1.4.363): 2026.1, in SDK 1.4.341,
+    crashes generating SPIR-V for the smoke shaders. Configure checks the
+    version. A build tree configured against an older SDK keeps its paths
+    in the cache even after VULKAN_SDK changes: delete build/CMakeCache.txt
+    (or cmake -U "Vulkan_*" -U "LUMI_SLANG_*" build).
 
   - vulkan-hpp is configured once, in CMakeLists.txt, for the whole of
     lumi_render: VULKAN_HPP_NO_EXCEPTIONS + VULKAN_HPP_USE_STD_EXPECTED
@@ -73,7 +80,7 @@ Gotchas worth remembering:
     its targets from ALL. That produced a "successful" install with nothing in it.
     deps/CMakeLists.txt deliberately omits it.
   - Ninja does not auto-copy imported DLLs the way MSBuild does, hence the
-    explicit dxcompiler.dll copy step.
+    explicit Slang DLL copy step.
   - If you change compiler or generator, delete build/ once. A stale cache can keep
     resolving SDL3_DIR to a previous tree.
   - EnTT, stb and tinygltf are still FetchContent on purpose - they are cheap to

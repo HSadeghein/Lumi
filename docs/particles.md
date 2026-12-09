@@ -165,7 +165,7 @@ it are not drawn), light cells 64 x 48 x 8. Effects: `MAX_PARTICLE_EFFECTS`
 everything is fixed-size and the zero-allocation test covers spawning and
 extraction.
 
-Measured with `TestSDL --bench --frames 600 --fixed-frame --hidden` on the
+Measured with `lumi --bench --frames 600 --fixed-frame --hidden` on the
 development machine (D3D12): the demo level costs nothing measurable
 (6.96 ms per frame with particles on or off). With the sparks at 100,000 per
 second - the 262k pool full, collisions, sub-emitters, light injection and
@@ -181,7 +181,7 @@ are idle (`particle_stats::active`), nothing is recorded at all.
   the file format round trip, every shipped effect loads.
 - `tests/test_shared_layout.cpp`: every particle GPU struct.
 - `tests/test_allocations.cpp`: an emitter spawning every step.
-- Visual: `TestSDL --frames 120 --fixed-frame --hidden --screenshot out.png`
+- Visual: `lumi --frames 120 --fixed-frame --hidden --screenshot out.png`
   shows the showcase; `--view 7` shows only particle light, `--view 8`
   particle overdraw. Two runs' screenshots are byte-identical.
 

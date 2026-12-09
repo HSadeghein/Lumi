@@ -8,7 +8,7 @@
 //   C++  : #include "shared/camera_constants.h"   (src/ is on the include path)
 //   HLSL : #include "camera_constants.h"          (the shared/ tree is staged
 //                                                  next to the executable and
-//                                                  passed to DXC as -I)
+//                                                  passed to Slang as -I)
 //
 // Rules for anything declared in a shared header:
 //   * only float2/float3/float4/float4x4/uint/uint4/int members - no methods, no
@@ -131,11 +131,16 @@ struct gpu_bindless_push {
 //   LUMI_FRAGMENT_TEXTURE2D(float4, AlbedoTexture, AlbedoSampler, 0);
 //   ...  AlbedoTexture.Sample(AlbedoSampler, uv) * Composite.exposure ...
 //
-// Each one aliases its heap array with a declaration of its own type and
-// picks its element once, at entry; the compiler folds that into direct
-// loads (no copy, not even of a uniform block's arrays). The indices are the
-// same across a draw, so no NonUniformResourceIndex is needed. A slot
-// nothing bound reads index 0: a harmless zero stand-in.
+// Each one aliases its heap array with a declaration of its own type, and
+// the name is a global property whose getter picks the element. Slang
+// rejects a static global of resource type, or one whose initializer is not
+// a compile-time constant, so a property is what stands in for an alias.
+// The getters are [ForceInline]: inlined, a uniform block read folds into
+// direct loads, while a getter left as a call returns the whole block by
+// value and copies its arrays (palette, cascades) into function memory at
+// every use. The indices are the same across a draw, so no
+// NonUniformResourceIndex is needed. A slot nothing bound reads index 0: a
+// harmless zero stand-in.
 //
 // Kinds, and the call whose slot numbers they use (per stage):
 //   *_CONSTANT_BUFFER          uniform block: push_*_uniform_data
@@ -153,42 +158,58 @@ struct gpu_bindless_push {
 
 [[vk::binding(BINDLESS_BUFFERS, 0)]]
 StructuredBuffer<gpu_stage_bindings> g_lumi_sections[];
-static const gpu_stage_bindings      g_lumi_vertex =
-    g_lumi_sections[g_lumi_push.sections.x][g_lumi_push.sections.y];
-static const gpu_stage_bindings g_lumi_fragment =
-    g_lumi_sections[g_lumi_push.sections.x][g_lumi_push.sections.z];
+property                             gpu_stage_bindings g_lumi_vertex
+{
+    [ForceInline] get {
+        return g_lumi_sections[g_lumi_push.sections.x][g_lumi_push.sections.y];
+    }
+}
+property gpu_stage_bindings g_lumi_fragment
+{
+    [ForceInline] get {
+        return g_lumi_sections[g_lumi_push.sections.x][g_lumi_push.sections.z];
+    }
+}
 // A dispatch has one stage; its bindings are the first section.
 #define g_lumi_compute g_lumi_vertex
 
 // Slot `slot` of a uint4[] row set of gpu_stage_bindings.
 #define LUMI_SLOT(rows, slot) rows[(slot) / 4][(slot) % 4]
+// A global name for `value`, which is evaluated where the name is used.
+#define LUMI_ALIAS(type, name, value) \
+    property type name                \
+    {                                 \
+        [ForceInline] get {           \
+            return value;             \
+        }                             \
+    }
 
 // The building blocks; the macros after them pick the stage.
-#define LUMI_UNIFORM_IN(stage, type, name, slot)                      \
-    [[vk::binding(BINDLESS_BUFFERS, 0)]]                              \
-    StructuredBuffer<type> lumi_heap_##name[];                        \
-    static const type name = lumi_heap_##name[g_lumi_push.sections.x] \
-                                             [LUMI_SLOT(stage.uniforms, slot)]
+#define LUMI_UNIFORM_IN(stage, type, name, slot)        \
+    [[vk::binding(BINDLESS_BUFFERS, 0)]]                \
+    StructuredBuffer<type> lumi_heap_##name[];          \
+    LUMI_ALIAS(type, name,                              \
+               lumi_heap_##name[g_lumi_push.sections.x] \
+                               [LUMI_SLOT(stage.uniforms, slot)])
 #define LUMI_TEXTURE_IN(stage, heap, texture_type, name, sampler_type, \
                         sampler, slot)                                 \
     [[vk::binding(heap, 0)]] texture_type lumi_heap_##name[];          \
     [[vk::binding(BINDLESS_SAMPLERS, 0)]]                              \
-    sampler_type              lumi_heap_##sampler[];                   \
-    static const texture_type name =                                   \
-        lumi_heap_##name[LUMI_SLOT(stage.textures, slot)];             \
-    static const sampler_type sampler =                                \
-        lumi_heap_##sampler[LUMI_SLOT(stage.samplers, slot)]
-// Written resources cannot be const; read-only buffers are plain static too,
-// so one macro serves both.
+    sampler_type lumi_heap_##sampler[];                                \
+    LUMI_ALIAS(texture_type, name,                                     \
+               lumi_heap_##name[LUMI_SLOT(stage.textures, slot)])      \
+    LUMI_ALIAS(sampler_type, sampler,                                  \
+               lumi_heap_##sampler[LUMI_SLOT(stage.samplers, slot)])
 #define LUMI_BUFFER_IN(stage, rows, buffer_type, name, slot) \
     [[vk::binding(BINDLESS_BUFFERS, 0)]]                     \
-    buffer_type        lumi_heap_##name[];                   \
-    static buffer_type name = lumi_heap_##name[LUMI_SLOT(stage.rows, slot)]
+    buffer_type lumi_heap_##name[];                          \
+    LUMI_ALIAS(buffer_type, name, lumi_heap_##name[LUMI_SLOT(stage.rows, slot)])
 #define LUMI_RW_TEXTURE_IN(heap, texture_type, format, name, slot) \
     [[vk::binding(heap, 0)]] [[vk::image_format(format)]]          \
-    texture_type        lumi_heap_##name[];                        \
-    static texture_type name =                                     \
-        lumi_heap_##name[LUMI_SLOT(g_lumi_compute.storage_textures, slot)]
+    texture_type lumi_heap_##name[];                               \
+    LUMI_ALIAS(                                                    \
+        texture_type, name,                                        \
+        lumi_heap_##name[LUMI_SLOT(g_lumi_compute.storage_textures, slot)])
 
 // ---- Vertex stage -------------------------------------------------------------
 #define LUMI_CONSTANT_BUFFER(type, name, slot) \

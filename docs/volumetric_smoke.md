@@ -578,8 +578,8 @@ Then the planned optimisations (phase 8f).
 
 ```
 python scripts/make_input_recording.py smoke.lumiinput "right:240 jump right:60"
-TestSDL --replay smoke.lumiinput --frames 400 --fixed-frame --hidden --screenshot smoke.png
-TestSDL ... --view 9 / 10 / 11 / 12
+lumi --replay smoke.lumiinput --frames 400 --fixed-frame --hidden --screenshot smoke.png
+lumi ... --view 9 / 10 / 11 / 12
 ```
 
 Run twice and compare: the screenshots must be byte-identical (they are,

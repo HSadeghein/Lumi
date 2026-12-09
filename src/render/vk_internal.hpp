@@ -400,9 +400,9 @@ struct retired_object {
 inline constexpr uint32_t MAX_RETIRED_OBJECTS = 4096;
 
 // The shader compiler and its cache; defined in vk_shader_compiler.cpp so
-// the DXC and Windows headers stay there.
+// the Slang headers stay there.
 struct shader_compiler;
-// Null (after logging) when DXC cannot be loaded.
+// Null (after logging) when Slang cannot be loaded.
 shader_compiler* create_shader_compiler();
 void             destroy_shader_compiler(shader_compiler* compiler);
 struct shader_compiler_deleter {

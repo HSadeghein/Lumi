@@ -104,7 +104,7 @@ if (-not $Fast) {
     # inspection.
     Step 'smoke run' {
         $shot = Join-Path $build 'smoke.png'
-        & (Join-Path $build 'TestSDL.exe') --frames 30 --fixed-frame --hidden `
+        & (Join-Path $build 'lumi.exe') --frames 30 --fixed-frame --hidden `
             --validate --screenshot $shot 2>&1 | Out-Null
         if ($LASTEXITCODE -eq 0) { Write-Host "screenshot: $shot" }
     }

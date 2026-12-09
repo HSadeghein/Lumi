@@ -7,8 +7,8 @@
 # Why it was split out: SDL3 uses file(GLOB ... CONFIGURE_DEPENDS), which made
 # CMake re-run on essentially every build even when nothing changed. (This
 # project also used to build SDL_shadercross and its LLVM-based DXC fork for
-# the SDL_GPU renderer; the Vulkan renderer uses the Vulkan SDK's DXC
-# instead, so that is gone.)
+# the SDL_GPU renderer; the Vulkan renderer compiles shaders with the Vulkan
+# SDK's Slang instead, so that is gone.)
 #
 # Nothing in the main build references this project. Re-run the script after
 # editing this file or bumping a version; rebuilds are incremental.

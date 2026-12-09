@@ -1,10 +1,10 @@
-"""Writes a TestSDL input recording from a short script, for --replay.
+"""Writes a lumi input recording from a short script, for --replay.
 
 A scripted recording drives the game with no keyboard at all, which is how an
 automated check (or an AI agent) exercises gameplay end to end:
 
     python scripts/make_input_recording.py out.lumiinput "right:60 jump right:30 none:60"
-    TestSDL --replay out.lumiinput --frames 150 --fixed-frame --hidden --screenshot out.png
+    lumi --replay out.lumiinput --frames 150 --fixed-frame --hidden --screenshot out.png
 
 Each token is `word[+word...][:steps]` (steps defaults to 1). Words: left,
 right (move_x at -1 / +1), jump (a press, seen on the first step of its token

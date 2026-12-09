@@ -150,10 +150,13 @@ void target_shadow_map(gpu_graphics_pipeline_desc& desc,
     desc.depth_bias_slope_factor    = SHADOW_CASTER_BIAS_SLOPE;
 }
 
-// The mesh vertex layout plus the instance-rate draw id, shared by the mesh
-// and shadow pipelines. Mirrors mesh_vertex field for field; the loader
-// converts every source file to that layout so this never has to vary per
-// mesh.
+// The mesh vertex layout plus the instance-rate draw id, for the mesh
+// pipeline. Reads mesh_vertex as the loader writes it (every source file is
+// converted to that layout, so this never varies per mesh), minus uv: the
+// shader has no texture to read it with, and Slang drops vertex inputs a
+// shader never reads, which leaves a described attribute nothing consumes.
+// The shader still declares uv: locations follow declaration order, not the
+// TEXCOORD numbers, so dropping it there would move color and the draw id.
 struct mesh_vertex_input {
     gpu_vertex_buffer_desc buffers[2]{
         {0, sizeof(mesh_vertex), false},
@@ -163,10 +166,9 @@ struct mesh_vertex_input {
         // by a draw's first_instance, unlike SV_InstanceID on every backend.
         {1, sizeof(uint32_t), true},
     };
-    gpu_vertex_attribute attributes[5]{
+    gpu_vertex_attribute attributes[4]{
         {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(mesh_vertex, position)},
         {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(mesh_vertex, normal)},
-        {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(mesh_vertex, uv)},
         {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(mesh_vertex, color)},
         {4, 1, VK_FORMAT_R32_UINT, 0},
     };
@@ -190,7 +192,7 @@ vk_graphics_pipeline* create_mesh_pipeline(vulkan_backend&       backend,
     desc.vertex_buffers         = input.buffers;
     desc.vertex_buffer_count    = 2;
     desc.vertex_attributes      = input.attributes;
-    desc.vertex_attribute_count = 5;
+    desc.vertex_attribute_count = 4;
     // Nothing here depends on winding, and culling would hide geometry from any
     // mesh authored with the other one.
     desc.cull_mode = VK_CULL_MODE_NONE;

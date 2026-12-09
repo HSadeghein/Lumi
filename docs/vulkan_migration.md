@@ -5,8 +5,8 @@ Replace SDL_GPU (and SDL_shadercross) with a Vulkan 1.3 renderer written on
 input, paths, timing and logging. Shaders move from HLSL through
 SDL_shadercross to HLSL through DXC, then to Slang.
 
-Status: **phases 0-7 done** (on branch `vulkan`); Slang (section 4) not
-started. The plan below was written first; this section records what was
+Status: **phases 0-7 done** (on branch `vulkan`); Slang (section 4): S1,
+the compiler swap, done; S2 and S3 not started. The plan below was written first; this section records what was
 actually built and where it differs.
 
 ## Outcome
@@ -129,7 +129,7 @@ Other vulkan-hpp settings:
   There is no link-time dependency on `vulkan-1.lib`, and SDL already knows
   where the loader is.
 - `vulkan_raii.hpp` is a very large header. Give `lumi_render`, `lumi_editor`
-  and `TestSDL` a precompiled header (`target_precompile_headers`). Keep Vulkan
+  and `lumi` a precompiled header (`target_precompile_headers`). Keep Vulkan
   types out of headers that `sim/` or `tests/` could include; the layer check
   already enforces that. The `vulkan_hpp` C++20 module is a later option, once
   clang-cl and CMake handle it reliably.
@@ -542,7 +542,7 @@ time.
 |---|---|
 | `--frames 120 --fixed-frame --hidden --validate` (with sync validation) | no validation or sync errors |
 | golden compare (`scripts/golden.ps1 -Compare`) | the image didn't change unintentionally |
-| allocation guard: a counting `operator new` in TestSDL, armed after frame 10 under `--frames`, exits non-zero when `renderer::draw` allocates | the "nothing allocates per frame" rule now covers the renderer, not only sim + extraction. Watch for `vk::raii` calls that return `std::vector` (`getQueryPoolResults`, `allocateCommandBuffers`) and use the array or C overloads in per-frame code |
+| allocation guard: a counting `operator new` in lumi, armed after frame 10 under `--frames`, exits non-zero when `renderer::draw` allocates | the "nothing allocates per frame" rule now covers the renderer, not only sim + extraction. Watch for `vk::raii` calls that return `std::vector` (`getQueryPoolResults`, `allocateCommandBuffers`) and use the array or C overloads in per-frame code |
 
 ---
 
@@ -558,6 +558,27 @@ accepts most HLSL as-is, so this can happen one file at a time.
    then drops DXC. Check the goldens. Watch for reserved-word clashes (the
    smoke notes list `point`, `sampler_state`, `step`, `length` for HLSL;
    Slang adds a few more, such as `this`, `extension`, `import`, `module`).
+
+   **Done** (Slang 2026.17, Vulkan SDK 1.4.363). As built:
+   - Every file compiled unchanged except for `shader_shared.h`, so there
+     was no per-file DXC fallback; DXC and SDL_shadercross are gone.
+   - Slang rejects the `static const` aliases DXC folded (initializers must
+     be compile-time constants, and resource-typed globals cannot be
+     `static`). The `LUMI_*` macros now declare `[ForceInline]` global
+     properties. Without `ForceInline` a getter returns the uniform block by
+     value and copies its arrays into function memory; inlined, the reads
+     are direct loads as before.
+   - One fresh `ISession` per compile, the global session shared; a
+     recording `ISlangFileSystem` gives the cache its dependency hashes the
+     way DXC's include handler did.
+   - Slang drops vertex inputs nothing reads (DXC kept them with
+     `-fspv-preserve-interface`; Slang has no equivalent), so the mesh
+     pipeline no longer describes the unread `uv` attribute.
+   - Goldens match the DXC build (no pixel over tolerance) and `--bench` GPU
+     time is unchanged (1.52 vs 1.53 ms). Cold compile of every entry point
+     ~4.9 s with validation on.
+   - Slang 2026.1 (SDK 1.4.341) crashes generating SPIR-V for the smoke
+     shaders; CMake requires 2026.17.
 2. **S2, modules.** Rename the files to `.slang`. `src/shared/*.h` keeps
    working as `#include` for structs shared with C++. Shader-only libraries
    (`lighting.h`, `sky.h`, `tonemap.h`, `particle_math.h`, the smoke maths)

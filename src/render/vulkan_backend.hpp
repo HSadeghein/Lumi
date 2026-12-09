@@ -89,7 +89,7 @@ class vulkan_backend {
 
     // ---- Shaders ---------------------------------------------------------
     // Compiles `file_name` (in get_shader_dir(), #include resolved against
-    // get_shader_include_dir()) to SPIR-V with DXC, or loads it from the
+    // get_shader_include_dir()) to SPIR-V with Slang, or loads it from the
     // shader cache when neither it nor anything it includes changed since.
     // Returns nullptr after logging the compiler's errors.
     vk_shader* compile_shader(const char* file_name, const char* entry_point,

@@ -1,13 +1,13 @@
-// HLSL to SPIR-V through DXC (the Vulkan SDK's dxcompiler.dll), and the
+// HLSL to SPIR-V through Slang (the Vulkan SDK's slang.dll), and the
 // on-disk SPIR-V cache in get_shader_cache_dir().
 //
 // A cache entry is one file per (shader file, entry point, stage). It
 // records the hash of every file the compile read - the shader and each
-// header it #included, found by watching DXC's include callbacks - and the
-// hash of the compiler version and options. At startup an entry is used when
-// all of those still match, so a cold start compiles every shader once and
-// every later start compiles only what changed. Hot reload (Y) goes through
-// the same path.
+// header it #included, found by giving Slang a file system that watches
+// every load - and the hash of the compiler version and options. At startup
+// an entry is used when all of those still match, so a cold start compiles
+// every shader once and every later start compiles only what changed. Hot
+// reload (Y) goes through the same path.
 
 #include <cstdio>
 #include <filesystem>
@@ -16,15 +16,8 @@
 #include <string_view>
 #include <vector>
 
-#include <SDL3/SDL.h>
-
-// The full windows.h, not the lean one: dxcapi.h needs COM (IUnknown, BSTR).
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-
-#include <dxc/dxcapi.h>
+#include <slang/slang-com-ptr.h>
+#include <slang/slang.h>
 
 #include "core/hash.hpp"
 #include "core/log.hpp"
@@ -36,77 +29,12 @@ namespace lumi {
 
 namespace {
 
-// The arguments every compile shares, and why: SPIR-V for Vulkan 1.3 (the
-// bindless heap's runtime arrays), and every interface variable kept, so a
-// vertex stage's outputs always match what its fragment stage reads. Unused
-// resources are dropped: the heap's layout is fixed, not reflected.
-constexpr const wchar_t* COMMON_ARGUMENTS[] = {
-    L"-spirv",
-    L"-fspv-target-env=vulkan1.3",
-    L"-fspv-preserve-interface",
-};
-// Bump when the arguments above change: it invalidates every cache entry.
-constexpr uint32_t ARGUMENTS_VERSION = 2;
-
-// A COM reference released when it goes out of scope.
-template <typename T>
-class com_ptr {
-   public:
-    com_ptr()                          = default;
-    com_ptr(const com_ptr&)            = delete;
-    com_ptr& operator=(const com_ptr&) = delete;
-    com_ptr(com_ptr&& other) noexcept
-        : m_ptr(std::exchange(other.m_ptr, nullptr))
-    {}
-    com_ptr& operator=(com_ptr&& other) noexcept
-    {
-        if (this != &other) {
-            reset();
-            m_ptr = std::exchange(other.m_ptr, nullptr);
-        }
-        return *this;
-    }
-    ~com_ptr() { reset(); }
-    void reset()
-    {
-        if (m_ptr)
-            m_ptr->Release();
-        m_ptr = nullptr;
-    }
-    T*  get() const { return m_ptr; }
-    T*  operator->() const { return m_ptr; }
-    T** put()
-    {
-        reset();
-        return &m_ptr;
-    }
-    explicit operator bool() const { return m_ptr != nullptr; }
-
-   private:
-    T* m_ptr = nullptr;
-};
-
-std::wstring widen(const std::string& text)
-{
-    if (text.empty())
-        return {};
-    const int length = MultiByteToWideChar(
-        CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), nullptr, 0);
-    std::wstring wide(static_cast<size_t>(length), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()),
-                        wide.data(), length);
-    return wide;
-}
-
-std::string narrow(const wchar_t* text)
-{
-    const int length =
-        WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr);
-    std::string out(static_cast<size_t>(std::max(length - 1, 0)), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, text, -1, out.data(), length, nullptr,
-                        nullptr);
-    return out;
-}
+// SPIR-V 1.6, the version Vulkan 1.3 guarantees (the bindless heap's runtime
+// arrays need nothing newer).
+constexpr const char* SPIRV_PROFILE = "spirv_1_6";
+// Bump when the options in make_session change: it invalidates every cache
+// entry.
+constexpr uint32_t OPTIONS_VERSION = 1;
 
 bool read_file(const std::filesystem::path& path, std::vector<uint8_t>& bytes)
 {
@@ -123,17 +51,17 @@ uint64_t hash_file_bytes(const std::vector<uint8_t>& bytes)
     return hash_bytes(bytes.data(), bytes.size());
 }
 
-const wchar_t* target_profile(gpu_shader_stage stage)
+SlangStage slang_stage(gpu_shader_stage stage)
 {
     switch (stage) {
         case gpu_shader_stage::vertex:
-            return L"vs_6_0";
+            return SLANG_STAGE_VERTEX;
         case gpu_shader_stage::fragment:
-            return L"ps_6_0";
+            return SLANG_STAGE_FRAGMENT;
         case gpu_shader_stage::compute:
-            return L"cs_6_0";
+            return SLANG_STAGE_COMPUTE;
     }
-    return L"cs_6_0";
+    return SLANG_STAGE_COMPUTE;
 }
 
 const char* stage_tag(gpu_shader_stage stage)
@@ -149,100 +77,118 @@ const char* stage_tag(gpu_shader_stage stage)
     return "cs";
 }
 
-// DXC's include callback: loads each #include through DXC's default
-// handler and records the file and the hash of its bytes, which is what the
-// cache entry depends on.
-class recording_include_handler final : public IDxcIncludeHandler {
+// Slang's diagnostics, which can be long: written whole, minus the newline
+// they end with.
+void log_diagnostics(ISlangBlob* diagnostics, log_level level)
+{
+    if (!diagnostics)
+        return;
+    std::string_view text(
+        static_cast<const char*>(diagnostics->getBufferPointer()),
+        diagnostics->getBufferSize());
+    while (!text.empty() &&
+           (text.back() == '\n' || text.back() == '\r' || text.back() == '\0'))
+        text.remove_suffix(1);
+    if (!text.empty())
+        log_write(level, text);
+}
+
+// The file system a compile reads through: every #include Slang resolves
+// lands here, and each file it finds is recorded with the hash of its bytes,
+// which is what the cache entry depends on.
+class recording_file_system final : public ISlangFileSystem {
    public:
-    recording_include_handler(
-        IDxcUtils* utils, std::vector<shader_cache_dependency>& dependencies)
-        : m_utils(utils), m_dependencies(dependencies)
+    explicit recording_file_system(
+        std::vector<shader_cache_dependency>& dependencies)
+        : m_dependencies(dependencies)
     {}
 
-    HRESULT STDMETHODCALLTYPE LoadSource(LPCWSTR    filename,
-                                         IDxcBlob** include_source) override
+    // Only std::bad_alloc can escape; the engine uses no exceptions, so that
+    // ends the process either way.
+    // NOLINTNEXTLINE(bugprone-exception-escape)
+    SLANG_NO_THROW SlangResult SLANG_MCALL loadFile(char const*  path,
+                                                    ISlangBlob** out) override
     {
-        const std::string    path = narrow(filename);
+        *out = nullptr;
         std::vector<uint8_t> bytes;
-        if (!read_file(std::filesystem::path(filename), bytes)) {
-            *include_source = nullptr;
-            return E_FAIL;  // DXC tries the next include directory
-        }
-        IDxcBlobEncoding* blob   = nullptr;
-        const HRESULT     result = m_utils->CreateBlob(
-            bytes.data(), static_cast<UINT32>(bytes.size()), CP_UTF8, &blob);
-        if (FAILED(result))
-            return result;
+        if (!read_file(std::filesystem::path(path), bytes))
+            return SLANG_E_NOT_FOUND;  // Slang tries the next search path
         bool seen = false;
         for (const shader_cache_dependency& d : m_dependencies)
             seen = seen || d.path == path;
         if (!seen)
             m_dependencies.push_back({path, hash_file_bytes(bytes)});
-        *include_source = blob;
-        return S_OK;
+        // slang_createBlob refuses zero bytes; an empty header reads as one
+        // blank line, which compiles the same.
+        if (bytes.empty())
+            bytes.push_back('\n');
+        *out = slang_createBlob(bytes.data(), bytes.size());
+        return *out ? SLANG_OK : SLANG_FAIL;
     }
 
-    // Lives on the stack for one compile: reference counting is a formality.
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** object) override
+    // Lives on the stack for one compile, past the session that uses it:
+    // reference counting is a formality.
+    SLANG_NO_THROW SlangResult SLANG_MCALL
+    queryInterface(SlangUUID const& id, void** object) override
     {
-        if (id == __uuidof(IDxcIncludeHandler) || id == __uuidof(IUnknown)) {
-            *object = static_cast<IDxcIncludeHandler*>(this);
-            return S_OK;
-        }
-        *object = nullptr;
-        return E_NOINTERFACE;
+        *object = castAs(id);
+        return *object ? SLANG_OK : SLANG_E_NO_INTERFACE;
     }
-    ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
-    ULONG STDMETHODCALLTYPE Release() override { return 1; }
+    SLANG_NO_THROW uint32_t SLANG_MCALL addRef() override { return 1; }
+    SLANG_NO_THROW uint32_t SLANG_MCALL release() override { return 1; }
+    SLANG_NO_THROW void* SLANG_MCALL    castAs(const SlangUUID& id) override
+    {
+        if (id == ISlangFileSystem::getTypeGuid() ||
+            id == ISlangCastable::getTypeGuid() ||
+            id == ISlangUnknown::getTypeGuid())
+            return static_cast<ISlangFileSystem*>(this);
+        return nullptr;
+    }
 
    private:
-    IDxcUtils*                            m_utils;
     std::vector<shader_cache_dependency>& m_dependencies;
 };
 
 }  // namespace
 
-// The DXC instances, loaded once, and what makes a cache entry valid.
+// The Slang global session, created once (it loads Slang's core module,
+// the slow part), and what makes a cache entry valid.
 struct shader_compiler {
-    com_ptr<IDxcUtils>     utils;
-    com_ptr<IDxcCompiler3> compiler;
-    // Hash of the compiler's version and the arguments every compile
-    // shares.
+    Slang::ComPtr<slang::IGlobalSession> global;
+    SlangProfileID                       profile = SLANG_PROFILE_UNKNOWN;
+    // Hash of Slang's build tag and the options every compile shares.
     uint64_t              options_hash = 0;
     std::filesystem::path cache_dir;
 };
 
 shader_compiler* create_shader_compiler()
 {
-    auto compiler = std::make_unique<shader_compiler>();
-    if (FAILED(DxcCreateInstance(CLSID_DxcUtils,
-                                 IID_PPV_ARGS(compiler->utils.put()))) ||
-        FAILED(DxcCreateInstance(CLSID_DxcCompiler,
-                                 IID_PPV_ARGS(compiler->compiler.put())))) {
+    auto                   compiler = std::make_unique<shader_compiler>();
+    SlangGlobalSessionDesc desc     = {};
+    if (SLANG_FAILED(
+            slang::createGlobalSession(&desc, compiler->global.writeRef()))) {
         log_error(
-            "DxcCreateInstance failed: is dxcompiler.dll next to "
-            "the executable?");
+            "slang::createGlobalSession failed: are slang.dll and "
+            "slang-compiler.dll next to the executable?");
+        return nullptr;
+    }
+    compiler->profile = compiler->global->findProfile(SPIRV_PROFILE);
+    if (compiler->profile == SLANG_PROFILE_UNKNOWN) {
+        log_error("Slang does not know the profile '{}'", SPIRV_PROFILE);
         return nullptr;
     }
 
-    // A different DXC build may produce different SPIR-V for the same
-    // source, so its version is part of every entry's key.
-    uint32_t                 major = 0, minor = 0;
-    com_ptr<IDxcVersionInfo> version;
-    if (SUCCEEDED(
-            compiler->compiler->QueryInterface(IID_PPV_ARGS(version.put()))))
-        version->GetVersion(&major, &minor);
-    uint64_t hash = hash_bytes(&major, sizeof(major));
-    hash          = hash_bytes(&minor, sizeof(minor), hash);
-    hash = hash_bytes(&ARGUMENTS_VERSION, sizeof(ARGUMENTS_VERSION), hash);
-    for (const wchar_t* argument : COMMON_ARGUMENTS)
-        hash = hash_bytes(argument, wcslen(argument) * sizeof(wchar_t), hash);
+    // A different Slang build may produce different SPIR-V for the same
+    // source, so its build tag is part of every entry's key.
+    const std::string_view tag  = compiler->global->getBuildTagString();
+    uint64_t               hash = hash_bytes(tag.data(), tag.size());
+    hash = hash_bytes(&OPTIONS_VERSION, sizeof(OPTIONS_VERSION), hash);
     compiler->options_hash = hash;
     compiler->cache_dir    = get_shader_cache_dir();
 
     std::error_code error;
     std::filesystem::create_directories(compiler->cache_dir, error);
-    log_info("shaders: DXC {}.{}, SPIR-V cache in '{}'", major, minor,
+    log_info("shaders: Slang {}, SPIR-V cache in '{}'", tag,
              compiler->cache_dir.string().c_str());
     return compiler.release();
 }
@@ -291,6 +237,48 @@ void store_cached(const shader_compiler&               compiler,
               static_cast<std::streamsize>(bytes.size()));
 }
 
+// A session for one compile. Slang caches every module a session loads, so
+// a fresh one per compile is what makes a hot reload see edited files; the
+// global session, the expensive part, is shared.
+//
+// The options, and why: SPIR-V straight from Slang (no GLSL step);
+// column-major matrices, which is how float4x4 is stored on the C++ side
+// (SessionDesc defaults to row-major); each entry point keeps its own name
+// in the module, since the pipelines ask for "vertex_main", not "main"; and
+// no warning for overlapping bindings, because aliasing one heap binding
+// with several resource types is how the bindless model works
+// (shader_shared.h).
+Slang::ComPtr<slang::ISession> make_session(const shader_compiler& compiler,
+                                            ISlangFileSystem&      files,
+                                            const char*            include_dir)
+{
+    slang::CompilerOptionEntry options[] = {
+        {.name  = slang::CompilerOptionName::VulkanUseEntryPointName,
+         .value = {.intValue0 = 1}},
+        {.name  = slang::CompilerOptionName::DisableWarning,
+         .value = {.kind         = slang::CompilerOptionValueKind::String,
+                   .stringValue0 = "39001"}},
+    };
+    const slang::TargetDesc target = {
+        .format  = SLANG_SPIRV,
+        .profile = compiler.profile,
+    };
+    const slang::SessionDesc desc = {
+        .targets                  = &target,
+        .targetCount              = 1,
+        .defaultMatrixLayoutMode  = SLANG_MATRIX_LAYOUT_COLUMN_MAJOR,
+        .searchPaths              = &include_dir,
+        .searchPathCount          = 1,
+        .fileSystem               = &files,
+        .compilerOptionEntries    = options,
+        .compilerOptionEntryCount = static_cast<uint32_t>(std::size(options)),
+    };
+    Slang::ComPtr<slang::ISession> session;
+    if (SLANG_FAILED(compiler.global->createSession(desc, session.writeRef())))
+        return {};
+    return session;
+}
+
 }  // namespace
 
 bool compile_hlsl_to_spirv(shader_compiler& compiler, const char* file_name,
@@ -326,61 +314,69 @@ bool compile_hlsl_to_spirv(shader_compiler& compiler, const char* file_name,
     log_info("Compiling shader '{}' ({})", file_name, entry_point);
 
     std::vector<shader_cache_dependency> dependencies;
-    dependencies.push_back({source_path.string(), hash_file_bytes(source)});
-    recording_include_handler includes(compiler.utils.get(), dependencies);
-
-    // Passed as the bare file name, as SDL_shadercross did: DXC treats it as
-    // the source's own location when resolving quoted #includes, and the
-    // shared headers are meant to come from the include directory.
-    const std::wstring          entry       = widen(entry_point);
-    const std::wstring          include_dir = widen(get_shader_include_dir());
-    const std::wstring          name        = widen(file_name);
-    std::vector<const wchar_t*> arguments   = {
-        name.c_str(),          L"-E", entry.c_str(),       L"-T",
-        target_profile(stage), L"-I", include_dir.c_str(),
-    };
-    arguments.insert(arguments.end(), std::begin(COMMON_ARGUMENTS),
-                     std::end(COMMON_ARGUMENTS));
-
-    const DxcBuffer     buffer{source.data(), source.size(), DXC_CP_UTF8};
-    com_ptr<IDxcResult> result;
-    if (FAILED(compiler.compiler->Compile(
-            &buffer, arguments.data(), static_cast<UINT32>(arguments.size()),
-            &includes, IID_PPV_ARGS(result.put())))) {
-        log_error("{}: DXC did not run", file_name);
+    const std::string                    path = source_path.string();
+    dependencies.push_back({path, hash_file_bytes(source)});
+    // Declared before the session, which reads through it: destroyed after.
+    recording_file_system          files(dependencies);
+    const std::string              include_dir = get_shader_include_dir();
+    Slang::ComPtr<slang::ISession> session =
+        make_session(compiler, files, include_dir.c_str());
+    if (!session) {
+        log_error("{}: Slang could not create a session", file_name);
         return false;
     }
 
-    com_ptr<IDxcBlobUtf8> errors;
-    result->GetOutput(DXC_OUT_ERRORS, IID_PPV_ARGS(errors.put()), nullptr);
-    HRESULT status = E_FAIL;
-    result->GetStatus(&status);
-    if (errors && errors->GetStringLength() > 0) {
-        // DXC's own diagnostics, which can be long: written whole, minus the
-        // newline it ends with.
-        std::string_view diagnostics(errors->GetStringPointer(),
-                                     errors->GetStringLength());
-        while (!diagnostics.empty() &&
-               (diagnostics.back() == '\n' || diagnostics.back() == '\r'))
-            diagnostics.remove_suffix(1);
-        log_write(FAILED(status) ? log_level::error : log_level::warning,
-                  diagnostics);
+    // The source's own path names it in diagnostics and is where quoted
+    // #includes are looked for first; the shared headers come from the
+    // include directory.
+    const std::string             text(source.begin(), source.end());
+    Slang::ComPtr<ISlangBlob>     diagnostics;
+    Slang::ComPtr<slang::IModule> module(session->loadModuleFromSourceString(
+        file_name, path.c_str(), text.c_str(), diagnostics.writeRef()));
+    log_diagnostics(diagnostics,
+                    module ? log_level::warning : log_level::error);
+    Slang::ComPtr<slang::IEntryPoint> entry;
+    if (module) {
+        diagnostics.setNull();
+        module->findAndCheckEntryPoint(entry_point, slang_stage(stage),
+                                       entry.writeRef(),
+                                       diagnostics.writeRef());
+        log_diagnostics(diagnostics,
+                        entry ? log_level::warning : log_level::error);
     }
-    if (FAILED(status)) {
+    Slang::ComPtr<slang::IComponentType> linked;
+    Slang::ComPtr<ISlangBlob>            code;
+    if (entry) {
+        slang::IComponentType*               parts[] = {module, entry};
+        Slang::ComPtr<slang::IComponentType> program;
+        diagnostics.setNull();
+        if (SLANG_SUCCEEDED(session->createCompositeComponentType(
+                parts, static_cast<SlangInt>(std::size(parts)),
+                program.writeRef(), diagnostics.writeRef()))) {
+            log_diagnostics(diagnostics, log_level::warning);
+            diagnostics.setNull();
+            program->link(linked.writeRef(), diagnostics.writeRef());
+        }
+        log_diagnostics(diagnostics,
+                        linked ? log_level::warning : log_level::error);
+    }
+    if (linked) {
+        diagnostics.setNull();
+        linked->getEntryPointCode(0, 0, code.writeRef(),
+                                  diagnostics.writeRef());
+        log_diagnostics(diagnostics,
+                        code ? log_level::warning : log_level::error);
+    }
+    if (!code) {
         log_error("Shader '{}' ({}) failed to compile", file_name, entry_point);
         return false;
     }
-
-    com_ptr<IDxcBlob> object;
-    result->GetOutput(DXC_OUT_OBJECT, IID_PPV_ARGS(object.put()), nullptr);
-    if (!object || object->GetBufferSize() % 4 != 0 ||
-        object->GetBufferSize() == 0) {
-        log_error("{}: DXC produced no SPIR-V", file_name);
+    if (code->getBufferSize() % 4 != 0 || code->getBufferSize() == 0) {
+        log_error("{}: Slang produced no SPIR-V", file_name);
         return false;
     }
-    const auto* words =
-        static_cast<const uint32_t*>(object->GetBufferPointer());
-    spirv.assign(words, words + object->GetBufferSize() / 4);
+    const auto* words = static_cast<const uint32_t*>(code->getBufferPointer());
+    spirv.assign(words, words + code->getBufferSize() / 4);
     store_cached(compiler, cache_path, std::move(dependencies), spirv);
     return true;
 }

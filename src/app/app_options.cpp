@@ -12,7 +12,7 @@
 namespace {
 
 constexpr const char* USAGE =
-    "usage: TestSDL [options]\n"
+    "usage: lumi [options]\n"
     "  --frames N           exit after N frames (exit code 0 on success)\n"
     "  --fixed-frame        one simulation step per frame (deterministic)\n"
     "  --hidden             do not show the window\n"

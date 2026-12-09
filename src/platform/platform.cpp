@@ -89,7 +89,7 @@ std::string get_input_dir()
 
 std::string get_user_bindings_path()
 {
-    char* pref = SDL_GetPrefPath("lumi", "TestSDL");
+    char* pref = SDL_GetPrefPath("lumi", "lumi");
     if (!pref)
         return {};
     std::string path = std::string(pref) + "input.bindings";

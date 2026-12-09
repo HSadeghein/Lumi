@@ -28,7 +28,9 @@ SCOOP_TIDY = pathlib.Path.home() / "scoop/apps/llvm/current/bin/clang-tidy.exe"
 
 # MSVC flags that use the binary .pch clang cannot read.
 PCH_FLAGS = re.compile(r"\s/(Yu|Fp)\S*")
-OWN_CODE = re.compile(r"[/\\]TestSDL[/\\](src|tests)[/\\]", re.IGNORECASE)
+# Keyed on the checkout's own folder name, so renaming the folder cannot
+# silently leave clang-tidy checking nothing.
+OWN_CODE = re.compile(rf"[/\\]{re.escape(ROOT.name)}[/\\](src|tests)[/\\]", re.IGNORECASE)
 DIAGNOSTIC = re.compile(r"^(.*?):(\d+):(\d+): (warning|error): (.*)$")
 
 

@@ -133,7 +133,7 @@ TEST_CASE("reflect_spirv rejects what is not a whole SPIR-V module")
 TEST_CASE("shader cache entries round-trip and reject damage")
 {
     shader_cache_entry entry;
-    entry.options_hash = hash_string("dxc -spirv");
+    entry.options_hash = hash_string("slang spirv");
     entry.dependencies = {{"lighting/composite.hlsl", 11}, {"lighting.h", 22}};
     entry.spirv        = {0x07230203, 1, 2, 3, 4, 5};
 

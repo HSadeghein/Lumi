@@ -28,6 +28,8 @@ struct VertexInput
 {
     float3 Position : TEXCOORD0;
     float3 Normal : TEXCOORD1;
+    // Unread, but declared: locations follow declaration order, so it keeps
+    // Color and DrawID on the locations mesh_vertex_input gives them.
     float2 UV : TEXCOORD2;
     float4 Color : TEXCOORD3;
     uint DrawID : TEXCOORD4;

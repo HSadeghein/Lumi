@@ -4,7 +4,7 @@
     reference images or compares a new render against them.
 
 .DESCRIPTION
-    Each case is one TestSDL run with --frames --fixed-frame --hidden
+    Each case is one lumi run with --frames --fixed-frame --hidden
     --screenshot plus the case's own flags, so the output is the same every
     run on one machine and build. Reference images are kept out of the repo
     (they depend on the GPU and driver): they live in -Dir, build/golden by
@@ -29,7 +29,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 if (-not $Dir) { $Dir = Join-Path $root 'build/golden' }
-$exe = Join-Path $root 'build/TestSDL.exe'
+$exe = Join-Path $root 'build/lumi.exe'
 
 # name, frames, extra flags. Keep them short: the whole set should run in
 # well under a minute.
@@ -57,7 +57,7 @@ foreach ($c in $cases) {
               '--screenshot', $png) + $c.flags
     & $exe @args 2>$null | Out-Null
     if ($LASTEXITCODE -ne 0) {
-        Write-Host ("FAIL  {0,-14} TestSDL exit code {1}" -f $c.name, $LASTEXITCODE) -ForegroundColor Red
+        Write-Host ("FAIL  {0,-14} lumi exit code {1}" -f $c.name, $LASTEXITCODE) -ForegroundColor Red
         $failed++
         continue
     }

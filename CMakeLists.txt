@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(TestSDL LANGUAGES CXX C)
+project(lumi LANGUAGES CXX C)
 
 include(FetchContent)
 
@@ -12,10 +12,45 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # The renderer is Vulkan 1.3 on vulkan-hpp's RAII layer. Everything comes from
-# the Vulkan SDK (VULKAN_SDK): the headers, VMA (Include/vma) and DXC, which
+# the Vulkan SDK (VULKAN_SDK): the headers, VMA (Include/vma) and Slang, which
 # compiles the HLSL shaders to SPIR-V at runtime. The loader itself is not
 # linked: SDL loads it and hands vulkan-hpp vkGetInstanceProcAddr.
-find_package(Vulkan REQUIRED COMPONENTS dxc)
+find_package(Vulkan REQUIRED)
+
+# FindVulkan has no Slang component, so the SDK's copy is found here, next to
+# the headers FindVulkan found. slang.dll is a small loader: it opens
+# slang-compiler.dll at runtime, and the SPIR-V optimizer lives in
+# slang-glslang.dll, so all three are copied next to lumi.exe.
+get_filename_component(LUMI_VULKAN_SDK_DIR "${Vulkan_INCLUDE_DIR}" DIRECTORY)
+find_library(LUMI_SLANG_LIBRARY NAMES slang REQUIRED NO_DEFAULT_PATH
+    HINTS "${LUMI_VULKAN_SDK_DIR}/Lib")
+set(LUMI_SLANG_RUNTIME_DLLS
+    "${LUMI_VULKAN_SDK_DIR}/Bin/slang.dll"
+    "${LUMI_VULKAN_SDK_DIR}/Bin/slang-compiler.dll"
+    "${LUMI_VULKAN_SDK_DIR}/Bin/slang-glslang.dll")
+foreach(dll IN LISTS LUMI_SLANG_RUNTIME_DLLS)
+    if(NOT EXISTS "${dll}")
+        message(FATAL_ERROR "The Vulkan SDK has no ${dll}: install its Slang component")
+    endif()
+endforeach()
+# Slang 2026.1 (Vulkan SDK 1.4.341) crashes generating SPIR-V for the smoke
+# shaders; 2026.17 (SDK 1.4.363) compiles them all. A build tree configured
+# against an older SDK keeps its paths in the cache: delete CMakeCache.txt.
+set(LUMI_SLANG_MIN_VERSION 2026.17)
+file(STRINGS "${Vulkan_INCLUDE_DIR}/slang/slang-tag-version.h" LUMI_SLANG_VERSION
+     REGEX "SLANG_VERSION_NUMERIC")
+string(REGEX REPLACE ".*\"([0-9.]+)\".*" "\\1" LUMI_SLANG_VERSION "${LUMI_SLANG_VERSION}")
+if(LUMI_SLANG_VERSION VERSION_LESS LUMI_SLANG_MIN_VERSION)
+    message(FATAL_ERROR
+        "Slang ${LUMI_SLANG_VERSION} in ${LUMI_VULKAN_SDK_DIR} is older than "
+        "${LUMI_SLANG_MIN_VERSION}: install Vulkan SDK 1.4.363 or newer. If "
+        "VULKAN_SDK already points at a newer SDK, delete build/CMakeCache.txt.")
+endif()
+add_library(lumi_slang SHARED IMPORTED)
+set_target_properties(lumi_slang PROPERTIES
+    IMPORTED_IMPLIB "${LUMI_SLANG_LIBRARY}"
+    IMPORTED_LOCATION "${LUMI_VULKAN_SDK_DIR}/Bin/slang.dll"
+    INTERFACE_INCLUDE_DIRECTORIES "${Vulkan_INCLUDE_DIR}")
 
 # -----------------------------------------------------------------------------
 # Prebuilt dependency: SDL3 (window, input, paths, the Vulkan surface).
@@ -124,7 +159,7 @@ target_link_libraries(ImGui PUBLIC SDL3::SDL3-static Vulkan::Headers)
 #   lumi_sim     sim/                          core + EnTT (+ render_list.hpp)
 #   lumi_render  render/, platform/            core + assets + SDL + Vulkan
 #   lumi_editor  editor/                       sim + render + ImGui
-#   TestSDL      app/, main.cpp                everything
+#   lumi         app/, main.cpp                everything
 #
 # scripts/check_layers.py enforces the same table at the #include level (it
 # runs as a ctest), because all targets share the src/ include root.
@@ -233,7 +268,7 @@ target_compile_definitions(lumi_render PRIVATE
     LUMI_INPUT_SOURCE_DIR="${CMAKE_SOURCE_DIR}/assets/input")
 target_link_libraries(lumi_render PUBLIC lumi_core lumi_assets SDL3::SDL3-static
                                          Vulkan::Headers ImGui
-                                  PRIVATE Vulkan::dxc_lib)
+                                  PRIVATE lumi_slang)
 
 add_library(lumi_editor STATIC
     src/editor/component_widgets.cpp
@@ -259,14 +294,14 @@ target_precompile_headers(lumi_render PRIVATE
     <vector> <string> <cstdint> <SDL3/SDL.h> <vulkan/vulkan_raii.hpp>
     <vma/vk_mem_alloc.h>)
 
-add_executable(TestSDL
+add_executable(lumi
     src/main.cpp
     src/app/app.cpp
     src/app/app_options.cpp
     src/app/demo_level.cpp
 )
 
-target_link_libraries(TestSDL PRIVATE lumi_sim lumi_render lumi_editor)
+target_link_libraries(lumi PRIVATE lumi_sim lumi_render lumi_editor)
 
 # -----------------------------------------------------------------------------
 # Tests. lumi_tests links only the GPU-free layers, so it runs headless in well
@@ -325,11 +360,11 @@ endif()
 
 # Models/textures are loaded relative to the executable (platform get_base_path),
 # so the art tree is staged next to it rather than being read out of the source dir.
-add_custom_command(TARGET TestSDL POST_BUILD
+add_custom_command(TARGET lumi POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_SOURCE_DIR}/art"
-        "$<TARGET_FILE_DIR:TestSDL>/art"
-    COMMENT "Staging art/ next to TestSDL.exe"
+        "$<TARGET_FILE_DIR:lumi>/art"
+    COMMENT "Staging art/ next to lumi.exe"
     VERBATIM
 )
 
@@ -339,72 +374,71 @@ add_custom_command(TARGET TestSDL POST_BUILD
 # (get_shader_cache_dir), outside the source tree. The staged folder is cleared
 # first so a moved or deleted shader does not linger there; the shared headers
 # are staged into it again further down.
-add_custom_command(TARGET TestSDL POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:TestSDL>/shaders"
+add_custom_command(TARGET lumi POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:lumi>/shaders"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_SOURCE_DIR}/assets/shaders"
-        "$<TARGET_FILE_DIR:TestSDL>/shaders"
-    COMMENT "Staging assets/shaders next to TestSDL.exe"
+        "$<TARGET_FILE_DIR:lumi>/shaders"
+    COMMENT "Staging assets/shaders next to lumi.exe"
     VERBATIM
 )
 
 # Prefab files, for builds that cannot see the source tree; see get_prefab_dir.
-add_custom_command(TARGET TestSDL POST_BUILD
+add_custom_command(TARGET lumi POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_SOURCE_DIR}/assets/prefabs"
-        "$<TARGET_FILE_DIR:TestSDL>/prefabs"
-    COMMENT "Staging assets/prefabs next to TestSDL.exe"
+        "$<TARGET_FILE_DIR:lumi>/prefabs"
+    COMMENT "Staging assets/prefabs next to lumi.exe"
     VERBATIM
 )
 
 # Scene files, likewise; see get_scene_dir.
-add_custom_command(TARGET TestSDL POST_BUILD
+add_custom_command(TARGET lumi POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_SOURCE_DIR}/assets/scenes"
-        "$<TARGET_FILE_DIR:TestSDL>/scenes"
-    COMMENT "Staging assets/scenes next to TestSDL.exe"
+        "$<TARGET_FILE_DIR:lumi>/scenes"
+    COMMENT "Staging assets/scenes next to lumi.exe"
     VERBATIM
 )
 
 # Particle effect files, likewise; see get_particle_dir.
-add_custom_command(TARGET TestSDL POST_BUILD
+add_custom_command(TARGET lumi POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_SOURCE_DIR}/assets/particles"
-        "$<TARGET_FILE_DIR:TestSDL>/particles"
-    COMMENT "Staging assets/particles next to TestSDL.exe"
+        "$<TARGET_FILE_DIR:lumi>/particles"
+    COMMENT "Staging assets/particles next to lumi.exe"
     VERBATIM
 )
 
 # Input bindings, likewise; see get_input_dir.
-add_custom_command(TARGET TestSDL POST_BUILD
+add_custom_command(TARGET lumi POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_SOURCE_DIR}/assets/input"
-        "$<TARGET_FILE_DIR:TestSDL>/input"
-    COMMENT "Staging assets/input next to TestSDL.exe"
+        "$<TARGET_FILE_DIR:lumi>/input"
+    COMMENT "Staging assets/input next to lumi.exe"
     VERBATIM
 )
 
 # Those shaders #include the shared CPU/GPU headers (src/shared), so they are
 # staged where get_shader_include_dir() looks for them and handed to the HLSL
 # compiler as its include directory.
-add_custom_command(TARGET TestSDL POST_BUILD
+add_custom_command(TARGET lumi POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_SOURCE_DIR}/src/shared"
-        "$<TARGET_FILE_DIR:TestSDL>/shaders/include"
-    COMMENT "Staging shared CPU/GPU shader headers next to TestSDL.exe"
+        "$<TARGET_FILE_DIR:lumi>/shaders/include"
+    COMMENT "Staging shared CPU/GPU shader headers next to lumi.exe"
     VERBATIM
 )
 
 if(WIN32)
-    # The shader compiler is the Vulkan SDK's DXC, loaded at runtime from
-    # dxcompiler.dll next to the executable (Ninja does not copy imported
-    # DLLs the way MSBuild does). SPIR-V needs no dxil.dll.
-    get_filename_component(DXC_RUNTIME_BIN_DIR "${Vulkan_dxc_EXECUTABLE}" DIRECTORY)
-    add_custom_command(TARGET TestSDL POST_BUILD
+    # The shader compiler is the Vulkan SDK's Slang, loaded at runtime from
+    # the DLLs next to the executable (Ninja does not copy imported DLLs the
+    # way MSBuild does).
+    add_custom_command(TARGET lumi POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${DXC_RUNTIME_BIN_DIR}/dxcompiler.dll"
-            "$<TARGET_FILE_DIR:TestSDL>/dxcompiler.dll"
-        COMMENT "Copying the Vulkan SDK's dxcompiler.dll next to TestSDL.exe"
+            ${LUMI_SLANG_RUNTIME_DLLS}
+            "$<TARGET_FILE_DIR:lumi>"
+        COMMENT "Copying the Vulkan SDK's Slang DLLs next to lumi.exe"
         VERBATIM
     )
 endif()

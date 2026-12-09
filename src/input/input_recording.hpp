@@ -10,7 +10,7 @@ namespace lumi::input {
 
 // A recording is the action_frame the simulation saw on each fixed step, in
 // order. Because the simulation is deterministic given its input, replaying
-// one reproduces the run exactly (TestSDL --record / --replay).
+// one reproduces the run exactly (lumi --record / --replay).
 //
 // File layout, little-endian, no padding:
 //   "LUMIACTN"            8-byte tag
